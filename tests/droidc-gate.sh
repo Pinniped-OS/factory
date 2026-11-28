@@ -575,6 +575,7 @@ for c in "${CANDIDATES[@]}"; do
   path=$(jq -r .path <<<"$c")
   stem=${id%.desktop}
   name=session-$stem
+  argv0=$(jq -r '.argv[0] // empty' <<<"$c")
   STRIED=$((STRIED + 1))
   # As the session's own launcher would: gio launch, on the session's display.
   gbg "launch-$stem" "${JOIN[@]}" WAYLAND_DISPLAY="$SOCK" XDG_SESSION_TYPE=wayland \
@@ -594,6 +595,8 @@ for c in "${CANDIDATES[@]}"; do
   if [[ -z "$ok" ]]; then
     tail_log "launch-$stem" 30
     bus_names | grep -q "'$stem'" || echo "$stem isn't on the session bus: $(bus_names | head -c 2000)"
+    ps -u "$U" -o pid,etimes,args 2>/dev/null | grep -E "gio launch|$stem${argv0:+|$argv0}" | grep -v grep | cut -c1-200 || true
+    diagnose
     problem "$id didn't show in the $SID session in 120s ($(cat "$WORK/$name-diff.json" 2>/dev/null || echo 'no frame'))"
     continue
   fi
