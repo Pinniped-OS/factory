@@ -287,7 +287,7 @@ diagnose() {
   # (DROIDC_JOURNAL=stderr), far above its tail.
   echo "== the session compositor's own log (from the keeper's journal)"
   grep -aE '^journal: (phoc|gnome-shell|mutter|phosh): ' "$WORK/keeper.log" 2>/dev/null |
-    grep -avE 'keybinding|dconf-DEBUG|Remote wayland global' | cut -c1-240 | tail -n 80
+    grep -avE 'keybinding|dconf-DEBUG|Remote wayland global' | cut -c1-240 | tail -n 80 || true
   tail_log keeper 120
 }
 
@@ -607,7 +607,7 @@ for c in "${CANDIDATES[@]}"; do
     # exits without waiting: what the bus and systemd made of it is in the
     # keeper's journal.
     echo "== $stem in the keeper's journal"
-    grep -aF -e "$stem" ${argv0:+-e "$argv0"} "$WORK/keeper.log" 2>/dev/null | cut -c1-240 | tail -n 30
+    grep -aF -e "$stem" ${argv0:+-e "$argv0"} "$WORK/keeper.log" 2>/dev/null | cut -c1-240 | tail -n 30 || true
     diagnose
     problem "$id didn't show in the $SID session in 120s ($(cat "$WORK/$name-diff.json" 2>/dev/null || echo 'no frame'))"
     continue
