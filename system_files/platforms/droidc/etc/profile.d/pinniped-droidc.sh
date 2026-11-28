@@ -16,3 +16,14 @@ if [ ! -x /home/linuxbrew/.linuxbrew/bin/brew ] && [ -x /usr/libexec/pinniped-os
         esac
     fi
 fi
+
+# Every image ships Flathub, and pinniped-flathub-setup.service adds it
+# as a system remote on first boot. Neither systemd nor
+# flatpak-system-helper runs here, so add it as a user remote on the first
+# login instead, so app stores and `flatpak install` have something to show.
+if command -v flatpak >/dev/null 2>&1 \
+    && [ -r /usr/share/flatpak/remotes.d/flathub.flatpakrepo ] \
+    && ! grep -qs '^\[remote "flathub"\]' "${HOME}/.local/share/flatpak/repo/config"; then
+    flatpak remote-add --user --if-not-exists flathub \
+        /usr/share/flatpak/remotes.d/flathub.flatpakrepo >/dev/null 2>&1 || true
+fi

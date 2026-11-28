@@ -1,0 +1,10 @@
+#!/usr/bin/env bash
+# Add Flathub as a system remote from the copy the image ships. Safe to
+# run again: --if-not-exists leaves an existing remote alone.
+set -euo pipefail
+
+repo=/usr/share/flatpak/remotes.d/flathub.flatpakrepo
+[[ -r "${repo}" ]] || { echo "no ${repo}" >&2; exit 1; }
+flatpak remote-add --system --if-not-exists flathub "${repo}"
+mkdir -p /var/lib/pinniped-os
+touch /var/lib/pinniped-os/flathub-setup.done
