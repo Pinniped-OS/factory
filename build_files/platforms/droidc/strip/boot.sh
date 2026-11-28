@@ -13,7 +13,7 @@ du -sh /boot /usr/lib/modules /usr/lib/firmware 2>/dev/null || true
 
 # Every package that owns a file under the kernel module or firmware trees.
 mapfile -t pkgs < <(
-    rpm -qa --qf '[%{NAME} %{FILENAMES}\n]' |
+    rpm -qa --qf '[%{=NAME} %{FILENAMES}\n]' |
         awk '$2 ~ "^/usr/lib/(modules|firmware)/" { print $1 }' |
         sort -u
 )
@@ -37,6 +37,8 @@ fail() {
 [[ ! -e /usr/lib/modules ]] || fail "/usr/lib/modules is still there"
 [[ ! -e /usr/lib/firmware ]] || fail "/usr/lib/firmware is still there"
 [[ -z "$(ls -A /boot)" ]] || fail "/boot is not empty"
+left="$(rpm -qa --qf '[%{=NAME} %{FILENAMES}\n]' | awk '$2 ~ "^/usr/lib/(modules|firmware)/" { print $1 }' | sort -u)"
+[[ -z "${left}" ]] || fail "packages still own kernel or firmware files: ${left//$'\n'/ }"
 rpm -q kernel-core >/dev/null 2>&1 && fail "kernel-core is still installed"
 
 echo "Kernel and firmware stripped for droidc"
