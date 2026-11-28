@@ -593,7 +593,13 @@ if [[ -z "$SID" || "$SID" == - ]]; then
   problem "Selkie would start no session on a $FIRST_DEVICE"
   finish
 fi
-gbg session "${DIAG[@]}" "${SESSION_DEFAULTS[@]}" "${JOIN[@]}" WAYLAND_DISPLAY=wayland-0 \
+# Phosh's session maps phoc's window when started a second time but not on
+# its first start (#66). Until that is understood, log phoc's side of the
+# Wayland protocol on the first start too; it costs nothing when it works.
+FIRST_DEBUG=()
+[[ "$SESSION" == wayland ]] && FIRST_DEBUG=(WAYLAND_DEBUG=client)
+SESSION_FROM=$(wc -l <"$WORK/keeper.log")
+gbg session "${DIAG[@]}" "${SESSION_DEFAULTS[@]}" "${JOIN[@]}" WAYLAND_DISPLAY=wayland-0 "${FIRST_DEBUG[@]}" \
   /usr/bin/droidc supervise --session --systemd auto --session-id "$SID" --width "$W" --height "$H" --scale 1
 up=
 for i in $(seq 100); do
@@ -614,6 +620,15 @@ if [[ -z "$up" ]]; then
   DIAGNOSED=
   diagnose
   stayed=; alive session && stayed=1
+  if [[ ${#FIRST_DEBUG[@]} -gt 0 ]]; then
+    tail -n +"$((SESSION_FROM + 1))" "$WORK/keeper.log" | grep -aE '^journal: phoc: \[' |
+      grep -aE 'wl_registry#[0-9]+\.bind|xdg_toplevel|xdg_surface|wl_surface#[0-9]+\.(attach|commit|frame)|wl_callback#[0-9]+\.done|error' |
+      cut -c1-200 >"$WORK/session-first.wl" || true
+    echo "== phoc's Wayland calls on the first start ($(wc -l <"$WORK/session-first.wl") in all), first and last"
+    head -n 50 "$WORK/session-first.wl"
+    echo "--"
+    tail -n 15 "$WORK/session-first.wl"
+  fi
   [[ "$SESSION" == wayland ]] && { probe_nested; probe_session; }
   if [[ -n "$stayed" ]]; then problem "the $SID session showed nothing in 300s"; else problem "the $SID session exited before it showed anything"; fi
   finish
