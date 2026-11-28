@@ -16,7 +16,9 @@ if rpm -q phosh >/dev/null 2>&1; then
 elif rpm -q gnome-shell >/dev/null 2>&1; then
     grep -qs '^X-Droidc-Renderer=screencast' /usr/share/wayland-sessions/gnome.desktop \
         || fail "GNOME session has no droidc keys"
-    for tool in gst-launch-1.0 pw-link pipewire wireplumber; do
+    grep -qs '^X-Droidc-Services=.*pipewire-pulse' /usr/share/wayland-sessions/gnome.desktop \
+        || fail "GNOME session doesn't start pipewire-pulse"
+    for tool in gst-launch-1.0 pw-link pipewire pipewire-pulse wireplumber; do
         command -v "${tool}" >/dev/null || fail "${tool} is missing (droidc's screencast bridge needs it)"
     done
     gst-inspect-1.0 pipewiresrc >/dev/null 2>&1 || fail "GStreamer has no pipewiresrc"

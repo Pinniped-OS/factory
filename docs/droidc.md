@@ -32,9 +32,11 @@ Adding another base is one entry in `images.toml` with `platform = "droidc"`.
   session"). Phosh runs nested as shipped, so Hooded needs nothing. GNOME
   Shell has no nested mode, so on Harbor the overlay adds
   `X-Droidc-Renderer=screencast`, `X-Droidc-Exec=gnome-shell --headless`
-  and `X-Droidc-Services=pipewire;wireplumber` to `gnome.desktop`, and
-  installs what the bridge needs: PipeWire, WirePlumber, `gst-launch-1.0`
-  with the PipeWire plugin, and `pw-link`.
+  and `X-Droidc-Services=pipewire;wireplumber;pipewire-pulse` to
+  `gnome.desktop`, and installs what the bridge needs: PipeWire,
+  WirePlumber, `gst-launch-1.0` with the PipeWire plugin, and `pw-link`.
+  `pipewire-pulse` serves the PulseAudio socket, so apps that speak
+  PulseAudio have somewhere to play.
 - **adb and xdg-utils**, for `droidc adb` and for links opened from the
   terminal. The dev tools (git, gh, ripgrep, fd, jq, make, gcc, pkgconf,
   nodejs and npm, python3, openssh-clients) are not part of the overlay:
