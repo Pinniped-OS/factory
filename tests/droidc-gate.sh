@@ -327,6 +327,30 @@ probe_nested() {
   done
 }
 
+# When Phosh's session shows nothing: start it once more as Selkie does, with
+# phoc's side of the Wayland protocol logged, and show what phoc did with the
+# toplevel it made in sway: whether it got configured, attached a buffer and
+# committed it. Its stderr goes to the keeper's journal through systemd-cat.
+probe_session() {
+  local from
+  echo "== the $SID session again, with phoc's Wayland calls logged"
+  gstop session quiet
+  sleep 5
+  from=$(wc -l <"$WORK/keeper.log")
+  gbg session-debug "${DIAG[@]}" "${SESSION_DEFAULTS[@]}" "${JOIN[@]}" WAYLAND_DISPLAY=wayland-0 WAYLAND_DEBUG=client \
+    /usr/bin/droidc supervise --session --systemd auto --session-id "$SID" --width "$W" --height "$H" --scale 1
+  sleep 45
+  echo "sway's windows after 45s: $(views | jq -c '[.[] | {app_id, name, pid}]')"
+  gstop session-debug quiet
+  tail -n +"$((from + 1))" "$WORK/keeper.log" | grep -aE '^journal: phoc: \[' |
+    grep -aE 'xdg_toplevel|xdg_surface|wl_surface#[0-9]+\.(attach|commit|frame)|wl_shm_pool|presentation|error' |
+    cut -c1-200 >"$WORK/session-debug.wl" || true
+  echo "-- phoc's first calls on its toplevel ($(wc -l <"$WORK/session-debug.wl") in all)"
+  head -n 40 "$WORK/session-debug.wl"
+  echo "-- and its last"
+  tail -n 20 "$WORK/session-debug.wl"
+}
+
 section "the user-services keeper (droidc user-services --systemd auto --stay)"
 gbg keeper "${DIAG[@]}" "${SESSION_DEFAULTS[@]}" /usr/bin/droidc user-services --systemd auto --stay
 for _ in $(seq 120); do
@@ -584,8 +608,9 @@ if [[ -z "$up" ]]; then
   tail_log session 150
   DIAGNOSED=
   diagnose
-  [[ "$SESSION" == wayland ]] && probe_nested
-  if alive session; then problem "the $SID session showed nothing in 300s"; else problem "the $SID session exited before it showed anything"; fi
+  stayed=; alive session && stayed=1
+  [[ "$SESSION" == wayland ]] && { probe_nested; probe_session; }
+  if [[ -n "$stayed" ]]; then problem "the $SID session showed nothing in 300s"; else problem "the $SID session exited before it showed anything"; fi
   finish
 fi
 echo "the session showed its first frame after ${up}s: $(views | jq -c '[.[] | {app_id, name}]')"
