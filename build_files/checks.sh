@@ -22,4 +22,9 @@ for path in /usr/bin/claude /usr/bin/claude-tester /usr/lib/node_modules/@anthro
     [[ ! -e "${path}" ]] || fail "${path} must not ship in the image"
 done
 
+# A few of the languages Android users run, as a sample of glibc-all-langpacks.
+for loc in de_DE.utf8 es_ES.utf8 ja_JP.utf8 pt_BR.utf8 zh_CN.utf8; do
+    locale -a | grep -qx "${loc}" || fail "locale ${loc} is missing"
+done
+
 echo "Image checks passed"

@@ -5,12 +5,31 @@
 # the first user, uid 1000, as on Universal Blue. As anyone else (droidc,
 # where there's no systemd), it goes to the user running it, if they can
 # write to /home/linuxbrew.
+#
+# The prefix's owner must be able to write all of it: brew takes its locks
+# in var/homebrew and installs into Cellar. droidc clears the write bits
+# under /usr to stand for bootc's read-only /usr (droidc's seal_usr), so a
+# copy of the seed that kept its modes came out read-only. The copy gets
+# u+w back, and a prefix an older brew-setup left read-only is repaired.
 set -euo pipefail
 
 seed=/usr/share/homebrew/.linuxbrew
 prefix=/home/linuxbrew/.linuxbrew
 
+# The owner can't write the prefix: give it u+w back. A user can only do
+# this to a prefix it owns, which is the one it set up.
+writable() {
+    [[ -w "${prefix}/var/homebrew" && -w "${prefix}/Cellar" && -w "${prefix}/Homebrew" ]]
+}
+repair() {
+    chmod -R u+w "${prefix%/*}"
+}
+
 if [[ -e "${prefix}/bin/brew" ]]; then
+    if [[ "$(id -u)" -ne 0 ]] && ! writable && [[ -O "${prefix}" ]]; then
+        repair
+        echo "Made ${prefix} writable again"
+    fi
     exit 0
 fi
 if [[ ! -d "${seed}" ]]; then
@@ -21,6 +40,7 @@ fi
 mkdir -p "${prefix%/*}"
 # Not cp -a: that would carry the /usr SELinux labels into /home.
 cp -dR --preserve=mode,timestamps "${seed}" "${prefix%/*}/"
+repair
 if [[ "$(id -u)" -eq 0 ]]; then
     chown -R "${BREW_UID:-1000}:${BREW_GID:-1000}" "${prefix%/*}"
 fi

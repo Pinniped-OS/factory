@@ -46,6 +46,15 @@ Adding another base is one entry in `images.toml` with `platform = "droidc"`.
   first login shell copies the image's Homebrew into
   `/home/linuxbrew/.linuxbrew` instead. It lives in
   `/home`, so `brew install` works even though `/usr` is read-only.
+  droidc marks `/usr` read-only by clearing its write bits, so the copy
+  gets them back (`chmod -R u+w`), and a login repairs a prefix that an
+  older image set up read-only. The droidc gate checks the prefix is
+  writable and that Selkie's user, logged in with the shell spec's
+  environment, has a writable HOME.
+- **A home for `HOME=/root`.** droidc's shell spec sets `HOME=/root`, and
+  Selkie gives its guest user that home. `/root` links to `/var/roothome`,
+  which `systemd-tmpfiles` makes on a normal boot but never makes here, so
+  the first login shell makes it.
 - **Flathub as a user remote on first login.** Flatpak and Flathub are in
   the shared base, but the system remote the generic images get from
   `pinniped-flathub-setup.service` needs systemd and
@@ -54,6 +63,13 @@ Adding another base is one entry in `images.toml` with `platform = "droidc"`.
 - **`BROWSER=/usr/libexec/pinniped-os/droidc-browser`** when `/usr/bin/droidc`
   is there, so sign-in links from terminal programs open in Android's
   browser.
+- **GNOME defaults on Harbor-droidc**, in the `pinniped-droidc` dconf
+  database. GNOME's touch keyboard stays hidden (the
+  `pinniped-droidc-no-osk@pinniped-os` extension, with
+  `screen-keyboard-enabled` off), because Android shows its own keyboard
+  and GNOME's is cut off at scale 2 in split screen. Animations are off,
+  because the desktop renders on llvmpipe. Both are defaults, so a user
+  setting overrides them.
 
 No account, token, API key or setting is baked in.
 
@@ -62,7 +78,9 @@ No account, token, API key or setting is baked in.
 `-droidc` tags carry no kernel, modules or firmware. The Containerfile
 builds and lints the full bootable image first (target `bootc`), then the
 `droidc` target removes the kernel and firmware packages, empties `/boot`,
-and flattens the result into one layer. Flattening is what saves the
+drops the ostree repo under `/sysroot` (droidc never reads it, and its
+objects are the other half of every hardlinked file in `/usr`), and
+flattens the result into one layer. Flattening is what saves the
 download: deleting files in a later layer would leave them in the base
 image's layers.
 
