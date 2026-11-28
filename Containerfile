@@ -14,6 +14,9 @@
 
 ARG BASE_IMAGE=quay.io/fedora/fedora-bootc
 ARG RELEASE=45
+# "@sha256:..." to pin the base, or empty to follow the tag. CI passes the
+# digest from images.toml, with BASE_IMAGE set to its ghcr.io mirror.
+ARG BASE_DIGEST=
 
 # Build scripts and files, mounted into the build stage so they never
 # end up as a layer in the image.
@@ -22,7 +25,7 @@ COPY build_files /build_files
 COPY system_files /system_files
 COPY keys /keys
 
-FROM ${BASE_IMAGE}:${RELEASE} AS bootc
+FROM ${BASE_IMAGE}:${RELEASE}${BASE_DIGEST} AS bootc
 
 ARG IMAGE_NAME
 ARG IMAGE_PLATFORM=""
