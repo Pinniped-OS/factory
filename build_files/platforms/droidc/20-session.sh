@@ -22,6 +22,7 @@ elif rpm -q gnome-shell >/dev/null 2>&1; then
         gstreamer1 \
         pipewire \
         pipewire-gstreamer \
+        pipewire-pulseaudio \
         pipewire-utils \
         wireplumber
 
@@ -35,7 +36,7 @@ elif rpm -q gnome-shell >/dev/null 2>&1; then
     cat >>"${entry}" <<'KEYS'
 X-Droidc-Renderer=screencast
 X-Droidc-Exec=gnome-shell --headless
-X-Droidc-Services=pipewire;wireplumber
+X-Droidc-Services=pipewire;wireplumber;pipewire-pulse
 X-Droidc-FormFactors=tablet;desktop
 KEYS
     echo "GNOME session for droidc:"

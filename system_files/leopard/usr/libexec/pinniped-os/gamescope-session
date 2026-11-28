@@ -1,6 +1,14 @@
 #!/usr/bin/env bash
 # Start Steam's game mode under gamescope. A stand-in until the
 # gamescope-session package (Pinniped-OS/packages#2) lands.
+#
+# On aarch64 the Steam client is x86, so it starts inside FEX's x86
+# environment; gamescope itself runs natively.
 set -euo pipefail
 
-exec gamescope --steam --fullscreen -- steam -gamepadui -steamos3
+steam=(steam -gamepadui -steamos3)
+if [[ "$(uname -m)" == aarch64 ]]; then
+    steam=(FEXBash -c "steam -gamepadui -steamos3")
+fi
+
+exec gamescope --steam --fullscreen -- "${steam[@]}"

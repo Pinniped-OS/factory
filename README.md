@@ -15,7 +15,7 @@ shell, published as OCI images you can install or `bootc switch` to.
 | Leopard | Steam game mode on gamescope, for handhelds and TVs | `ghcr.io/pinniped-os/leopard:45` |
 
 All are multi-arch, one tag covering x86_64 and aarch64 generic UEFI
-machines, except Leopard, which is x86_64 only because Steam is. See
+machines. On aarch64, Leopard runs the x86 Steam client under FEX. See
 [docs/variants.md](docs/variants.md) for what each one carries.
 
 ## Tags
@@ -71,6 +71,10 @@ that, `brew update` keeps Homebrew itself current.
 - `.github/workflows/build.yml` builds each arch on a native runner
   (`ubuntu-24.04` and `ubuntu-24.04-arm`), pushes by digest, then joins the
   two into one multi-arch tag. Pull requests build without publishing.
+- Pull requests land through a merge queue that batches them by priority,
+  risk and complexity. Turn on auto-merge and the **Merge order** status
+  says when it's a pull request's turn. See
+  [docs/merge-queue.md](docs/merge-queue.md).
 
 ## Build locally
 
