@@ -1,0 +1,104 @@
+# Merge queue
+
+Pull requests to `main` in factory and packages land through GitHub's merge
+queue. The queue tests each batch on top of the latest `main` before it
+lands, so `main` only ever moves to a commit whose checks passed. On top of
+the queue, the factory ranks pull requests so that small, safe changes go
+in together and big or risky ones go in alone, in priority order.
+
+## Getting a pull request merged
+
+1. Link the issue it works on with a closing keyword (`Closes #29`). The
+   pull request takes that issue's `priority:`, `risk:` and `complexity:`
+   labels, unless you label the pull request yourself.
+2. Turn on auto-merge ("Merge when ready"). Through the API that is
+   `gh pr merge <n> --auto --squash`.
+3. Wait for its turn. The **Merge order** status on the pull request says
+   where it stands, and turns green when the pull request is in the next
+   batch. GitHub then adds it to the queue by itself.
+
+The queue squash-merges, like droidc-dev's repositories. A pull request
+can't be merged straight to `main` any more; repository admins can still
+bypass the ruleset in an emergency.
+
+## How batches are made
+
+Every pull request has a cost, complexity times risk:
+
+| | S | M | L | XL |
+| --- | --- | --- | --- | --- |
+| risk: low | 1 | 2 | 4 | alone |
+| risk: medium | 2 | 4 | alone | alone |
+| risk: high | alone | alone | alone | alone |
+
+A batch holds a cost of up to 4: say four small low-risk changes, two
+medium ones, or one large low-risk change. Anything over that merges in a
+batch of its own.
+
+Pull requests that are ready (not a draft, no conflicts, every check green,
+auto-merge on) are taken strictly in rank order:
+
+1. Priority, P0 first.
+2. Then the oldest first.
+
+A new batch goes in only when the queue is empty. It fills in rank order
+until the next pull request doesn't fit; that one then leads the next
+batch, so a big P1 change is never jumped by a stream of small P3 ones.
+
+A pull request with no labels of its own and none from an issue counts as
+P3, risk medium, complexity M: last in line, and a batch of its own.
+
+When a pull request closes several issues, it takes the most cautious
+reading: the highest priority, the highest risk and the largest
+complexity.
+
+## How it works
+
+GitHub's merge queue has one batch setting per ruleset and takes pull
+requests first come, first served, so the ranking lives in the
+[Merge order](../.github/workflows/merge-order.yml) workflow and
+[merge_order.py](../.github/scripts/merge_order.py):
+
+- It runs when a pull request changes, when its checks finish, when a batch
+  lands, and every 15 minutes.
+- It copies missing ranking labels from the issues each pull request
+  closes.
+- It sets a **Merge order** commit status on every open pull request:
+  success for the next batch, pending with the reason for the rest.
+- The ruleset requires **Merge order**, so auto-merge holds a pull request
+  back until its status is green. On merge queue commits the workflow
+  passes **Merge order** straight away, since the batch was already let in.
+
+packages calls the same workflow, so both repositories follow one policy.
+
+## What the queue requires
+
+The `main` ruleset in each repository requires these checks, on pull
+requests and on merge queue batches:
+
+| Repository | Check | What it covers |
+| --- | --- | --- |
+| factory | CI passed | Every image builds on every architecture, the signature test, and the merge order tests |
+| factory | Merge order | The pull request's turn |
+| packages | Specs checked | rpmlint and a source RPM for each changed package, and the spec check self-test |
+| packages | Merge order | The pull request's turn |
+
+Merge queue batches only build and test. Images are published from the
+push to `main` after a batch lands, as before.
+
+The boot gate (#29), which boots every image in a VM, will join
+**CI passed** once it exists, so the ruleset won't need to change.
+
+## Ruleset settings
+
+Both repositories use the same `main` ruleset:
+
+- Target the default branch; block deletion and force pushes.
+- Require a pull request, with no approvals required.
+- Require the checks above, with "require branches to be up to date" off,
+  since the queue tests on top of `main` itself.
+- Merge queue: squash, "only merge non-failing pull requests" (all green),
+  build up to 4 entries at once, merge 1 to 4 at a time, wait 1 minute to
+  gather a batch, and allow checks 2 hours, since a full image build can
+  take 90 minutes.
+- Repository admins may bypass.

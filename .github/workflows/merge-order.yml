@@ -1,0 +1,83 @@
+name: Merge order
+
+# Lets pull requests into the merge queue by priority, risk and complexity,
+# through the "Merge order" commit status the main branch ruleset requires.
+# See docs/merge-queue.md for the policy and .github/scripts/merge_order.py
+# for the code.
+#
+# packages calls this as a reusable workflow, so it always runs the script
+# from factory's main branch, never from a pull request.
+
+on:
+  pull_request_target:
+    branches: [main]
+    types:
+      - opened
+      - reopened
+      - synchronize
+      - edited
+      - labeled
+      - unlabeled
+      - ready_for_review
+      - converted_to_draft
+      - auto_merge_enabled
+      - auto_merge_disabled
+      - dequeued
+      - closed
+  # A pull request's checks finished, so it may be ready now.
+  workflow_run:
+    workflows: [Build images]
+    types: [completed]
+  # A batch landed, so the next one can go in.
+  push:
+    branches: [main]
+  merge_group:
+  schedule:
+    - cron: "*/15 * * * *"
+  workflow_dispatch:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  feed:
+    name: Rank pull requests
+    if: github.event_name != 'merge_group'
+    runs-on: ubuntu-24.04
+    concurrency:
+      group: merge-order-${{ github.repository }}
+      cancel-in-progress: true
+    permissions:
+      contents: read
+      issues: write
+      pull-requests: write
+      statuses: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: pinniped-os/factory
+          ref: main
+          path: .merge-order
+          persist-credentials: false
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 .merge-order/.github/scripts/merge_order.py feed
+
+  merge-group:
+    name: Mark the batch as in order
+    if: github.event_name == 'merge_group'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      statuses: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: pinniped-os/factory
+          ref: main
+          path: .merge-order
+          persist-credentials: false
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 .merge-order/.github/scripts/merge_order.py merge-group
