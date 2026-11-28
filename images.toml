@@ -24,6 +24,10 @@ description = "Pinniped OS with no desktop: a terminal-only bootc image"
 pretty_name = "Harbor"
 description = "Pinniped OS with the GNOME desktop"
 
+[images.hooded]
+pretty_name = "Hooded"
+description = "Pinniped OS with the Phosh mobile shell, for phones and small touch screens"
+
 # Platform overlays: the same image with build_files/platforms/<platform>/
 # on top, published as <repo>:<release>-<platform>.
 

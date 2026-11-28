@@ -1,0 +1,77 @@
+#!/usr/bin/env bash
+# Hooded: the Phosh mobile shell for phones and small touch screens.
+#
+# Phosh replaces GNOME Shell; the apps are the adaptive GNOME ones.
+# GDM is the login screen, so the image works on any device and does not
+# assume a fixed user. Phosh is the only session installed, so GDM picks it.
+set -euo pipefail
+
+dnf -y group install \
+    base-graphical \
+    fonts \
+    hardware-support \
+    multimedia
+
+# The shell, its compositor, the login screen and the phone stack.
+dnf -y install \
+    phosh \
+    phoc \
+    gdm \
+    feedbackd \
+    ModemManager \
+    NetworkManager-wwan \
+    iio-sensor-proxy \
+    flatpak \
+    gnome-software
+
+# Mobile extras. Fedora's package set moves between releases, so these are
+# best effort; the build log lists any that were not available.
+optional=(
+    stevia
+    squeekboard
+    phosh-osk-stub
+    phosh-mobile-settings
+    gnome-control-center
+    calls
+    chatty
+    gnome-contacts
+    gnome-clocks
+    gnome-weather
+    gnome-console
+    gnome-text-editor
+    nautilus
+    xdg-desktop-portal-gnome
+    xdg-desktop-portal-gtk
+    geoclue2
+)
+dnf -y install --skip-unavailable "${optional[@]}"
+
+missing=()
+for pkg in "${optional[@]}"; do
+    rpm -q "${pkg}" >/dev/null 2>&1 || missing+=("${pkg}")
+done
+if ((${#missing[@]})); then
+    echo "Not available in this Fedora release, skipped: ${missing[*]}"
+fi
+
+# A phone needs an on-screen keyboard. Stevia is the current name of
+# phosh-osk-stub; squeekboard is the older keyboard.
+osks=(stevia phosh-osk-stub squeekboard)
+osk=""
+for pkg in "${osks[@]}"; do
+    if rpm -q "${pkg}" >/dev/null 2>&1; then osk="${pkg}"; break; fi
+done
+if [[ -z "${osk}" ]]; then
+    echo "No on-screen keyboard: none of ${osks[*]} is installed" >&2
+    dnf -q repoquery --whatprovides '*osk*' 2>/dev/null || true
+    dnf -q search keyboard 2>/dev/null | grep -iE 'osk|screen|phosh' || true
+    exit 1
+fi
+echo "On-screen keyboard: ${osk}"
+
+echo "Wayland sessions:"
+ls /usr/share/wayland-sessions/
+
+systemctl enable gdm.service
+systemctl enable ModemManager.service || true
+systemctl set-default graphical.target
