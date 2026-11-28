@@ -150,7 +150,8 @@ screencast)
   cat >"$WORK/session.sh" <<'GUEST'
 set -u
 rm -f /home/gate/frame.png
-timeout 300 droidc supervise --session --systemd auto -- droidc bridge --dump-frame /home/gate/frame.png --timeout 180
+DROIDC_JOURNAL=stderr DROIDC_SYSTEMD_STDIO=inherit \
+  timeout 300 droidc supervise --session --systemd auto -- droidc bridge --dump-frame /home/gate/frame.png --timeout 180
 echo "supervise exited $?"
 GUEST
   OUT=$(guest "$WORK/session.sh") || true
@@ -181,13 +182,17 @@ for i in $(seq 120); do
 done
 echo "phosh never started"; exit 1
 WAIT
-WAYLAND_DISPLAY=wayland-host WLR_RENDERER=pixman \
+# phosh-session differs between phosh releases: show what this one runs.
+echo "== $(command -v phosh-session)"; sed -n '1,80p' "$(command -v phosh-session)" 2>/dev/null || true
+# CI has no journal to read later: print what reaches droidc's journal
+# stand-in and the units' own output.
+WAYLAND_DISPLAY=wayland-host WLR_RENDERER=pixman DROIDC_JOURNAL=stderr DROIDC_SYSTEMD_STDIO=inherit \
   timeout 300 droidc supervise --session --systemd auto -- /bin/bash /home/gate/.gate-wait
 echo "supervise exited $?"
 GUEST
   OUT=$(guest "$WORK/session.sh") || true
-  echo "$OUT" | tail -n 60
-  grep -q '^phosh up$' <<<"$OUT" || fail "the session did not start"
+  echo "$OUT" | tail -n 150
+  grep -q '^phosh up$' <<<"$OUT" || { echo "== weston.log (tail)"; tail -n 20 "$WORK/weston.log"; fail "the session did not start"; }
   grep -q '^supervise exited 0$' <<<"$OUT" || fail "supervise did not exit cleanly"
   ;;
 esac
