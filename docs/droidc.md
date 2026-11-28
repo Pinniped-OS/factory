@@ -49,6 +49,13 @@ Adding another base is one entry in `images.toml` with `platform = "droidc"`.
 - **`BROWSER=/usr/libexec/pinniped-os/droidc-browser`** when `/usr/bin/droidc`
   is there, so sign-in links from terminal programs open in Android's
   browser.
+- **GNOME defaults on Harbor-droidc**, in the `pinniped-droidc` dconf
+  database. GNOME's touch keyboard stays hidden (the
+  `pinniped-droidc-no-osk@pinniped-os` extension, with
+  `screen-keyboard-enabled` off), because Android shows its own keyboard
+  and GNOME's is cut off at scale 2 in split screen. Animations are off,
+  because the desktop renders on llvmpipe. Both are defaults, so a user
+  setting overrides them.
 
 No account, token, API key or setting is baked in.
 
