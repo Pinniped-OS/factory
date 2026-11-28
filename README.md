@@ -33,7 +33,13 @@ sudo bootc switch ghcr.io/pinniped-os/harbor:45
 Then reboot. Updates download in the background and apply on your next
 reboot; Pinniped OS never reboots for you.
 
-## Homebrew
+## Tools on every image
+
+Every image, desktop or not, has git, gh, ripgrep, fd, jq, make, gcc,
+pkgconf, nodejs and npm, python3, openssh-clients, tmux, vim, htop and
+distrobox.
+
+### Homebrew
 
 Every image comes with [Homebrew](https://brew.sh) set up, for command line
 tools that aren't in the image. `/usr` is read-only on bootc, so Homebrew
