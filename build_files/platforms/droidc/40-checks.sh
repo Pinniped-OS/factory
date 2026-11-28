@@ -24,6 +24,10 @@ elif rpm -q gnome-shell >/dev/null 2>&1; then
         command -v "${tool}" >/dev/null || fail "${tool} is missing (droidc's screencast bridge needs it)"
     done
     gst-inspect-1.0 pipewiresrc >/dev/null 2>&1 || fail "GStreamer has no pipewiresrc"
+    ext=/usr/share/gnome-shell/extensions/pinniped-droidc-no-osk@pinniped-os
+    [[ -f "${ext}/extension.js" && -f "${ext}/metadata.json" ]] || fail "the no-touch-keyboard extension is missing"
+    grep -qx 'system-db:pinniped-droidc' /etc/dconf/profile/user || fail "the dconf profile doesn't read the droidc defaults"
+    [[ -f /etc/dconf/db/pinniped-droidc ]] || fail "the droidc dconf database isn't compiled"
 fi
 
 # No systemd here, so the first login adds Flathub as a user remote.
