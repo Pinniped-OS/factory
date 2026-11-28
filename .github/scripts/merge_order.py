@@ -52,6 +52,18 @@ COMPLEXITY_COST = {"S": 1, "M": 2, "L": 4}
 RISK_FACTOR = {"low": 1, "medium": 2}
 
 GREEN_CONCLUSIONS = {"SUCCESS", "NEUTRAL", "SKIPPED"}
+# A cancelled or stale run was replaced by a newer one, or will be re-run:
+# wait for that rather than call the pull request failed.
+WAITING_CONCLUSIONS = {"CANCELLED", "STALE"}
+
+# The Merge order workflow's own jobs, which also show up as checks on a
+# pull request. In packages they run as a reusable workflow, so GitHub
+# prefixes them with the calling job's name ("merge-order / ...").
+OWN_JOBS = {"Rank pull requests", "Mark the batch as in order"}
+
+
+def is_own_check(name: str) -> bool:
+    return name == CONTEXT or name.rsplit(" / ", 1)[-1] in OWN_JOBS
 
 
 def label_value(labels: list[str], kind: str, values: list[str]) -> str | None:
@@ -146,13 +158,13 @@ class PR:
 
     def checks_state(self) -> str:
         """"green", "pending" or "red" for every check but our own."""
-        others = [c for c in self.checks if c.get("name") != CONTEXT]
+        others = [c for c in self.checks if not is_own_check(c.get("name", ""))]
         if not others:
             return "pending"
         state = "green"
         for c in others:
             if c["type"] == "CheckRun":
-                if c.get("status") != "COMPLETED":
+                if c.get("status") != "COMPLETED" or c.get("conclusion") in WAITING_CONCLUSIONS:
                     state = "pending"
                 elif c.get("conclusion") not in GREEN_CONCLUSIONS:
                     return "red"
