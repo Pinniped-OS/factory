@@ -272,9 +272,16 @@ diagnose() {
     echo "$pid $(tr '\0' ' ' <"/proc/$pid/cmdline" | cut -c1-120)"
     tr '\0' '\n' <"/proc/$pid/environ" 2>/dev/null |
       grep -E '^(WAYLAND_DISPLAY|WLR_[A-Z_]*|XDG_(CURRENT_DESKTOP|SESSION_TYPE|RUNTIME_DIR)|GDK_BACKEND|DISPLAY)=' | sed 's/^/  /'
+    # Where it is stuck, and whether it holds a connection to sway's socket.
+    echo "  threads: $(for t in /proc/$pid/task/*; do printf '%s:%s:%s ' "$(cat "$t/comm" 2>/dev/null)" \
+      "$(cut -d' ' -f3 "$t/stat" 2>/dev/null)" "$(cat "$t/wchan" 2>/dev/null)"; done)"
+    echo "  unix sockets to the host compositor: $(ss -xp 2>/dev/null | grep -F "pid=$pid," | grep -cF "$RUNTIME/$SWAY_SOCK" || true)"
   done
   echo "== Wayland sockets: $(cd "$RUNTIME" && ls -l wayland-* 2>&1 | awk '{print $9, $10, $11}' | tr '\n' ';')"
   echo "== sway's windows: $(swaymsg -t get_tree 2>&1 | jq -c '[.. | objects | select(.type? == "con" or .type? == "floating_con") | {app_id, name, pid, visible}]' 2>&1 | head -c 2000)"
+  echo "== what sway saw of its clients' surfaces"
+  grep -aE 'xdg_shell|xdg_surface|layer_shell|[Uu]nmap|[Dd]estroy|[Cc]lient|[Ee]rror' "$WORK/sway.log" 2>/dev/null |
+    cut -c1-220 | tail -n 40 || true
   tail_log sway 30
   echo "== droidc's logs in the guest"
   local l
@@ -402,7 +409,7 @@ focus_on_window_activation focus
 xwayland disable
 CONF
 env -u WAYLAND_DISPLAY -u DISPLAY XDG_RUNTIME_DIR="$RUNTIME" WLR_BACKENDS=headless WLR_RENDERER=pixman \
-  WLR_LIBINPUT_NO_DEVICES=1 sway -c "$WORK/sway.conf" >"$WORK/sway.log" 2>&1 &
+  WLR_LIBINPUT_NO_DEVICES=1 sway -d -c "$WORK/sway.conf" >"$WORK/sway.log" 2>&1 &
 SWAY_PID=$!
 # libwayland names the first socket wayland-1, never wayland-0, so sway can't
 # be told to listen where Selkie's compositor does. Link wayland-0 to it: a
