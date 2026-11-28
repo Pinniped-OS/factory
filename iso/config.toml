@@ -1,0 +1,3 @@
+# bootc-image-builder customizations for the installer ISO.
+# Left empty on purpose: Anaconda asks for the user and disk interactively.
+# See https://osbuild.org/docs/bootc/ for what can go here.

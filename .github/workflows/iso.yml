@@ -1,0 +1,85 @@
+name: Build ISO
+
+# Makes an Anaconda installer ISO from an image that is already published.
+# Run by hand from the Actions tab; the ISO is attached to the run.
+
+on:
+  workflow_dispatch:
+    inputs:
+      image:
+        description: Image to install
+        type: choice
+        options: [harbor, monk]
+        default: harbor
+      release:
+        description: Release tag
+        default: "45"
+      arch:
+        description: Architecture
+        type: choice
+        options: [x86_64, aarch64]
+        default: x86_64
+      rootfs:
+        description: Root filesystem
+        type: choice
+        options: [btrfs, xfs, ext4]
+        default: btrfs
+
+permissions:
+  contents: read
+
+jobs:
+  iso:
+    name: ${{ inputs.image }}:${{ inputs.release }} ISO (${{ inputs.arch }})
+    runs-on: ${{ inputs.arch == 'aarch64' && 'ubuntu-24.04-arm' || 'ubuntu-24.04' }}
+    timeout-minutes: 90
+    env:
+      IMAGE: ghcr.io/pinniped-os/${{ inputs.image }}:${{ inputs.release }}
+      BUILDER: quay.io/centos-bootc/bootc-image-builder:latest
+      ROOTFS: ${{ inputs.rootfs }}
+    steps:
+      - name: Free disk space
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc \
+            /usr/local/share/boost /opt/hostedtoolcache || true
+          df -h /
+
+      - uses: actions/checkout@v4
+
+      - name: Pull the image into root's container storage
+        run: sudo podman pull "${IMAGE}"
+
+      - name: Build the ISO
+        run: |
+          mkdir -p output
+          sudo podman run --rm --privileged \
+            --security-opt label=type:unconfined_t \
+            -v "${PWD}/iso/config.toml:/config.toml:ro" \
+            -v "${PWD}/output:/output" \
+            -v /var/lib/containers/storage:/var/lib/containers/storage \
+            "${BUILDER}" \
+            --type anaconda-iso \
+            --rootfs "${ROOTFS}" \
+            --use-librepo=True \
+            "${IMAGE}"
+          sudo chown -R "$(id -u):$(id -g)" output
+          find output -type f -name '*.iso' -exec ls -lh {} +
+
+      - name: Rename
+        id: name
+        env:
+          NAME: pinniped-${{ inputs.image }}-${{ inputs.release }}-${{ inputs.arch }}
+        run: |
+          iso="$(find output -type f -name '*.iso' | head -n1)"
+          mv "${iso}" "output/${NAME}.iso"
+          (cd output && sha256sum "${NAME}.iso" > "${NAME}.iso.sha256")
+          echo "name=${NAME}" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ steps.name.outputs.name }}
+          path: |
+            output/${{ steps.name.outputs.name }}.iso
+            output/${{ steps.name.outputs.name }}.iso.sha256
+          compression-level: 0
+          retention-days: 7
