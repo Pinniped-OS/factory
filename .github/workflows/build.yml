@@ -1,14 +1,18 @@
 name: Build images
 
 # Builds every image in images.toml for every listed architecture, each on a
-# native runner. Pull requests only build. Pushes to main, the daily
-# schedule and manual runs also publish one multi-arch tag per image to
-# ghcr.io, signed with the key in SIGNING_SECRET once keys/cosign.pub is
-# committed.
+# native runner. Pull requests and merge queue batches only build and test.
+# Pushes to main, the daily schedule and manual runs also publish one
+# multi-arch tag per image to ghcr.io, signed with the key in SIGNING_SECRET
+# once keys/cosign.pub is committed.
 
 on:
   pull_request:
     branches: [main]
+  # The merge queue tests each batch on a temporary gh-readonly-queue/main/*
+  # branch before it lands, so the checks the ruleset requires must run here
+  # too or the queue never moves. See docs/merge-queue.md.
+  merge_group:
   push:
     branches: [main]
     paths-ignore:
@@ -25,7 +29,8 @@ permissions:
   contents: read
 
 env:
-  PUBLISH: ${{ github.event_name != 'pull_request' && github.ref == 'refs/heads/main' }}
+  # Never on pull requests or merge queue batches: those only build and test.
+  PUBLISH: ${{ github.event_name != 'pull_request' && github.event_name != 'merge_group' && github.ref == 'refs/heads/main' }}
 
 jobs:
   matrix:
@@ -93,17 +98,172 @@ jobs:
           fi
           echo "Unsigned image rejected"
 
+      # factory#46: the catalog Selkie reads, signed the way the catalog job
+      # signs it, then checked both ways Selkie can: with cosign, and offline
+      # with only the public key and the .sig.
+      - name: Catalog builds, signs and verifies
+        env:
+          COSIGN_PASSWORD: ""
+        run: |
+          set -euo pipefail
+          work="$(mktemp -d)"
+          python3 .github/scripts/catalog.py --revision "${GITHUB_SHA}" > "${work}/catalog.json"
+          jq -e '.schema == 1 and (.images | length) > 0' "${work}/catalog.json" > /dev/null
+          jq -r '.images[] | "\(.ref)  \(.form_factors | join(","))"' "${work}/catalog.json"
+          (cd "${work}" && cosign generate-key-pair)
+          cosign sign-blob --yes --tlog-upload=false --key "${work}/cosign.key" \
+            --output-signature "${work}/catalog.json.sig" "${work}/catalog.json"
+          cosign verify-blob --insecure-ignore-tlog=true --key "${work}/cosign.pub" \
+            --signature "${work}/catalog.json.sig" "${work}/catalog.json"
+          base64 -d "${work}/catalog.json.sig" > "${work}/sig.der"
+          openssl dgst -sha256 -verify "${work}/cosign.pub" -signature "${work}/sig.der" "${work}/catalog.json"
+          jq '.images[0].tag = "tampered"' "${work}/catalog.json" > "${work}/bad.json"
+          if openssl dgst -sha256 -verify "${work}/cosign.pub" -signature "${work}/sig.der" "${work}/bad.json"; then
+            echo "::error::A changed catalog passed verification"
+            exit 1
+          fi
+          echo "Changed catalog rejected"
+
+  droidc:
+    name: Build droidc (${{ matrix.arch }})
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      matrix:
+        include:
+          - { arch: x86_64, runner: ubuntu-24.04 }
+          - { arch: aarch64, runner: ubuntu-24.04-arm }
+    steps:
+      - uses: actions/checkout@v4
+
+      - id: ref
+        run: echo "ref=$(cat tests/droidc.ref)" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/cache@v4
+        id: cache
+        with:
+          path: bin
+          key: droidc-${{ steps.ref.outputs.ref }}-${{ matrix.arch }}-musl-shims
+
+      - uses: actions/checkout@v4
+        if: steps.cache.outputs.cache-hit != 'true'
+        with:
+          repository: droidc-dev/droidc
+          ref: ${{ steps.ref.outputs.ref }}
+          path: droidc-src
+
+      - uses: dtolnay/rust-toolchain@stable
+        if: steps.cache.outputs.cache-hit != 'true'
+        with:
+          targets: ${{ matrix.arch }}-unknown-linux-musl,${{ matrix.arch }}-unknown-linux-gnu
+
+      # The same static build droidc's own CI makes (zig cc for ring and zstd-sys).
+      - name: Build the static binary
+        if: steps.cache.outputs.cache-hit != 'true'
+        working-directory: droidc-src
+        run: |
+          pip install --break-system-packages ziglang==0.13.0 cargo-zigbuild
+          cargo zigbuild --release --target ${{ matrix.arch }}-unknown-linux-musl -p droidc
+          mkdir -p ../bin
+          cp target/${{ matrix.arch }}-unknown-linux-musl/release/droidc ../bin/droidc
+
+      # The guest's LD_PRELOAD shims, as Selkie ships them at /usr/lib/droidc: the
+      # cgroup shim lets the guest's systemd --user run the session's units, the
+      # interface shim answers getifaddrs. glibc 2.28, as droidc's CI builds them.
+      - name: Build the shims (glibc)
+        if: steps.cache.outputs.cache-hit != 'true'
+        working-directory: droidc-src
+        run: |
+          for shim in cgshim ifshim; do
+            cargo zigbuild --release --target ${{ matrix.arch }}-unknown-linux-gnu.2.28 -p $shim
+            cp target/${{ matrix.arch }}-unknown-linux-gnu/release/lib$shim.so ../bin/$shim.so
+          done
+
+      - run: |
+          bin/droidc --version
+          file bin/*.so
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: droidc-${{ matrix.arch }}
+          path: bin/
+          if-no-files-found: error
+          retention-days: 1
+
+  merge-order:
+    name: Test the merge order script
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - working-directory: .github/scripts
+        run: python3 -m unittest -v test_merge_order
+
+  # Copies the pinned Fedora base (images.toml base_digest) from quay.io to
+  # base_mirror on ghcr.io, all arches, keeping its digest. quay.io stops
+  # serving a digest soon after the tag moves on; ghcr.io keeps it. A Renovate
+  # PR that bumps the digest mirrors it here while quay.io still has it.
+  base:
+    name: Mirror the Fedora base
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v4
+      - env:
+          GH_ACTOR: ${{ github.actor }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          read -r src dst digest release < <(python3 -c 'import tomllib
+          d = tomllib.load(open("images.toml", "rb"))["defaults"]
+          print(d["base_image"], d.get("base_mirror", ""), d.get("base_digest", ""), d["release"])')
+          if [[ -z "${dst}" || -z "${digest}" ]]; then
+            echo "No base_mirror or base_digest in images.toml: builds use ${src} by tag"
+            exit 0
+          fi
+          if skopeo inspect --raw "docker://${dst}@${digest}" > /dev/null 2>&1; then
+            echo "${dst}@${digest} is already mirrored"
+            exit 0
+          fi
+          echo "${GH_TOKEN}" | skopeo login ghcr.io -u "${GH_ACTOR}" --password-stdin
+          if skopeo inspect --raw "docker://${dst}@${digest}" > /dev/null 2>&1; then
+            echo "${dst}@${digest} is already mirrored"
+            exit 0
+          fi
+          skopeo copy --all --preserve-digests --retry-times 3 \
+            "docker://${src}@${digest}" "docker://${dst}:${release}"
+          skopeo inspect --raw "docker://${dst}@${digest}" > /dev/null
+
   build:
     name: ${{ matrix.image }}:${{ matrix.tag }} (${{ matrix.arch }})
-    needs: matrix
+    needs: [matrix, base, droidc]
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 90
+    timeout-minutes: 120
     permissions:
       contents: read
       packages: write
     strategy:
       fail-fast: false
       matrix: ${{ fromJSON(needs.matrix.outputs.build) }}
+    env:
+      GATE: ${{ matrix.overlay == 'droidc' }}
+      BUILD_TARGET: ${{ matrix.overlay == 'droidc' && 'droidc' || 'bootc' }}
+      BUILD_ARGS: |
+        BASE_IMAGE=${{ matrix.base_image }}
+        RELEASE=${{ matrix.release }}
+        BASE_DIGEST=${{ matrix.base_digest }}
+        IMAGE_NAME=${{ matrix.image }}
+        IMAGE_PLATFORM=${{ matrix.overlay }}
+        IMAGE_PRETTY_NAME=${{ matrix.pretty_name }}
+        IMAGE_REF=${{ matrix.registry }}/${{ matrix.image }}
+        IMAGE_VERSION=${{ matrix.tag }}.${{ needs.matrix.outputs.date }}
+      BUILD_LABELS: |
+        org.opencontainers.image.title=Pinniped OS ${{ matrix.pretty_name }}
+        org.opencontainers.image.description=${{ matrix.description }}
+        org.opencontainers.image.source=https://github.com/${{ github.repository }}
+        org.opencontainers.image.revision=${{ github.sha }}
+        org.opencontainers.image.version=${{ matrix.tag }}.${{ needs.matrix.outputs.date }}
+        org.opencontainers.image.licenses=MIT
+        org.opencontainers.image.vendor=Pinniped OS
     steps:
       - name: Free disk space
         run: |
@@ -113,15 +273,78 @@ jobs:
 
       - uses: actions/checkout@v4
 
-      - uses: docker/setup-buildx-action@v3
-
-      - name: Log in to ghcr.io
-        if: env.PUBLISH == 'true'
+      # The base comes from the ghcr.io mirror, which may not be public.
+      - name: Log in to ghcr.io to pull the base
         uses: docker/login-action@v3
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
+
+      # -droidc tags are built into a registry on the runner first, so the
+      # gate can start them before anything reaches ghcr.io.
+      - name: Start a local registry
+        if: env.GATE == 'true'
+        run: docker run -d --name registry -p 5000:5000 registry:2
+
+      - uses: docker/setup-buildx-action@v3
+        with:
+          driver-opts: ${{ matrix.overlay == 'droidc' && 'network=host' || '' }}
+          buildkitd-config-inline: |
+            [registry."localhost:5000"]
+              http = true
+              insecure = true
+
+      - name: Build for the droidc gate
+        if: env.GATE == 'true'
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: Containerfile
+          target: ${{ env.BUILD_TARGET }}
+          platforms: ${{ matrix.platform }}
+          provenance: false
+          sbom: false
+          build-args: ${{ env.BUILD_ARGS }}
+          labels: ${{ env.BUILD_LABELS }}
+          outputs: type=image,name=localhost:5000/${{ matrix.image }}:${{ matrix.tag }},push=true,registry.insecure=true
+
+      - uses: actions/download-artifact@v4
+        if: env.GATE == 'true'
+        with:
+          name: droidc-${{ matrix.arch }}
+          path: ${{ runner.temp }}/droidc
+
+      # factory#45: droidc unpacks the tag, a terminal session must find brew,
+      # $BROWSER and the dev tools, and Harbor's and Hooded's sessions must start.
+      - name: Start the tag under droidc
+        if: env.GATE == 'true'
+        env:
+          REF: localhost:5000/${{ matrix.image }}:${{ matrix.tag }}
+          SESSION: ${{ matrix.session }}
+          GATE_UNSIGNED: "1"
+          GATE_WORK: ${{ runner.temp }}/gate
+        run: |
+          chmod +x "${RUNNER_TEMP}/droidc/droidc"
+          if [[ "${SESSION}" == wayland ]]; then
+            sudo apt-get update -q
+            sudo apt-get install -y -q --no-install-recommends weston
+          fi
+          tests/droidc-gate.sh "${RUNNER_TEMP}/droidc/droidc" "${REF}" "${SESSION}"
+
+      - uses: actions/upload-artifact@v4
+        if: always() && env.GATE == 'true'
+        with:
+          name: droidc-gate-${{ matrix.id }}--${{ matrix.arch }}
+          path: ${{ runner.temp }}/gate/*.log
+          if-no-files-found: ignore
+          retention-days: 7
+
+      - name: Clear the gate's files
+        if: always() && env.GATE == 'true'
+        run: |
+          sudo rm -rf "${RUNNER_TEMP}/gate"
+          df -h /
 
       - name: Build${{ env.PUBLISH == 'true' && ' and push by digest' || '' }}
         id: build
@@ -129,26 +352,12 @@ jobs:
         with:
           context: .
           file: Containerfile
-          target: ${{ matrix.overlay == 'droidc' && 'droidc' || 'bootc' }}
+          target: ${{ env.BUILD_TARGET }}
           platforms: ${{ matrix.platform }}
           provenance: false
           sbom: false
-          build-args: |
-            BASE_IMAGE=${{ matrix.base_image }}
-            RELEASE=${{ matrix.release }}
-            IMAGE_NAME=${{ matrix.image }}
-            IMAGE_PLATFORM=${{ matrix.overlay }}
-            IMAGE_PRETTY_NAME=${{ matrix.pretty_name }}
-            IMAGE_REF=${{ matrix.registry }}/${{ matrix.image }}
-            IMAGE_VERSION=${{ matrix.tag }}.${{ needs.matrix.outputs.date }}
-          labels: |
-            org.opencontainers.image.title=Pinniped OS ${{ matrix.pretty_name }}
-            org.opencontainers.image.description=${{ matrix.description }}
-            org.opencontainers.image.source=https://github.com/${{ github.repository }}
-            org.opencontainers.image.revision=${{ github.sha }}
-            org.opencontainers.image.version=${{ matrix.tag }}.${{ needs.matrix.outputs.date }}
-            org.opencontainers.image.licenses=MIT
-            org.opencontainers.image.vendor=Pinniped OS
+          build-args: ${{ env.BUILD_ARGS }}
+          labels: ${{ env.BUILD_LABELS }}
           outputs: ${{ env.PUBLISH == 'true' && format('type=image,name={0}/{1},push-by-digest=true,name-canonical=true,push=true', matrix.registry, matrix.image) || 'type=cacheonly' }}
 
       - name: Save digest
@@ -167,10 +376,28 @@ jobs:
           if-no-files-found: error
           retention-days: 1
 
+  # One check for the ruleset to require, since the build jobs' names come
+  # from images.toml. The droidc gate (#45) runs inside the build jobs. Add
+  # the VM boot gate (#29) to needs once it exists.
+  passed:
+    name: CI passed
+    needs: [matrix, signing, merge-order, base, droidc, build]
+    if: always()
+    runs-on: ubuntu-24.04
+    steps:
+      - env:
+          RESULTS: ${{ toJSON(needs.*.result) }}
+        run: |
+          echo "${RESULTS}"
+          if jq -e 'any(. != "success")' <<< "${RESULTS}" > /dev/null; then
+            echo "::error::A required job did not pass"
+            exit 1
+          fi
+
   publish:
     name: Publish ${{ matrix.image }}:${{ matrix.tag }}
     needs: [matrix, build]
-    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    if: github.event_name != 'pull_request' && github.event_name != 'merge_group' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
     permissions:
       contents: read
@@ -251,3 +478,88 @@ jobs:
           cosign sign --yes --recursive --key env://COSIGN_PRIVATE_KEY "${REPO}@${digest}"
           cosign verify --key keys/cosign.pub "${REPO}@${digest}" > /dev/null
           echo "Signed and verified ${REPO}@${digest}"
+
+  # factory#46: once every tag is published and signed, write the catalog
+  # Selkie's picker reads, sign it with the factory key and replace the assets
+  # of the rolling "catalog" release, the catalog's stable address. See
+  # docs/catalog.md.
+  catalog:
+    name: Publish the image catalog
+    needs: [matrix, droidc, publish]
+    if: github.event_name != 'pull_request' && github.event_name != 'merge_group' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    env:
+      BASE: https://github.com/${{ github.repository }}/releases/download/catalog
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: sigstore/cosign-installer@v3
+        with:
+          cosign-release: v2.6.3
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: droidc-x86_64
+          path: ${{ runner.temp }}/droidc
+
+      - name: Read and check what was published
+        run: |
+          set -euo pipefail
+          chmod +x "${RUNNER_TEMP}/droidc/droidc"
+          echo '{}' > digests.json
+          for ref in $(python3 .github/scripts/catalog.py | jq -r '.images[].ref'); do
+            digest="sha256:$(skopeo inspect --raw "docker://${ref}" | sha256sum | cut -d' ' -f1)"
+            repo="${ref##*/}"
+            jq --arg k "${repo}" --arg v "${digest}" '.[$k] = $v' digests.json > d.tmp && mv d.tmp digests.json
+            cosign verify --key keys/cosign.pub "${ref%:*}@${digest}" > /dev/null
+            echo "${ref}@${digest} signed"
+          done
+          # droidc's own default policy must trust the -droidc tags as published.
+          for ref in $(python3 .github/scripts/catalog.py | jq -r '.images[] | select(.platform == "droidc") | .ref'); do
+            root="$(mktemp -d)"
+            "${RUNNER_TEMP}/droidc/droidc" --root "${root}" --json switch "${ref}" --verify-only \
+              | tail -n1 | tee result.json
+            jq -e '.ok == true' result.json > /dev/null
+            echo "droidc trusts ${ref}"
+          done
+
+      - name: Write and sign the catalog
+        env:
+          COSIGN_PRIVATE_KEY: ${{ secrets.SIGNING_SECRET }}
+          COSIGN_PASSWORD: ${{ secrets.COSIGN_PASSWORD }}
+        run: |
+          set -euo pipefail
+          mkdir -p out
+          python3 .github/scripts/catalog.py --digests digests.json --revision "${GITHUB_SHA}" > out/catalog.json
+          cosign sign-blob --yes --key env://COSIGN_PRIVATE_KEY \
+            --output-signature out/catalog.json.sig --bundle out/catalog.json.bundle out/catalog.json
+          cosign verify-blob --key keys/cosign.pub --bundle out/catalog.json.bundle out/catalog.json
+
+      - name: Publish to the catalog release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          if ! gh release view catalog > /dev/null 2>&1; then
+            gh release create catalog --target "${GITHUB_SHA}" --prerelease --latest=false \
+              --title "Image catalog" \
+              --notes "The signed list of Pinniped OS images, replaced on every publish. See docs/catalog.md."
+          fi
+          gh release upload catalog out/catalog.json out/catalog.json.sig out/catalog.json.bundle --clobber
+
+      # Fetch it back without credentials, as Selkie does, and check it.
+      - name: Fetch it anonymously and verify
+        run: |
+          set -euo pipefail
+          mkdir -p fetched && cd fetched
+          for f in catalog.json catalog.json.sig catalog.json.bundle; do
+            curl -fsSL --retry 5 --retry-delay 5 -o "${f}" "${BASE}/${f}"
+          done
+          cmp catalog.json ../out/catalog.json
+          cosign verify-blob --key ../keys/cosign.pub --bundle catalog.json.bundle catalog.json
+          base64 -d catalog.json.sig > sig.der
+          openssl dgst -sha256 -verify ../keys/cosign.pub -signature sig.der catalog.json
+          jq -r '.images[] | "\(.ref)@\(.digest)"' catalog.json
+          echo "Catalog at ${BASE}/catalog.json" >> "$GITHUB_STEP_SUMMARY"

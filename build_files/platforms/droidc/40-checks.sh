@@ -5,7 +5,7 @@ set -euo pipefail
 fail() { echo "droidc check failed: $*" >&2; exit 1; }
 
 [[ ! -e /usr/bin/droidc ]] || fail "/usr/bin/droidc must stay free for Selkie's bind"
-for tool in adb skopeo xdg-open; do
+for tool in adb skopeo xdg-open dbus-daemon; do
     command -v "${tool}" >/dev/null || fail "${tool} is missing"
 done
 [[ -x /usr/libexec/pinniped-os/droidc-browser ]] || fail "droidc-browser is missing"
@@ -15,6 +15,8 @@ grep -q 'create user namespaces' /etc/profile.d/pinniped-droidc.sh \
 if rpm -q phosh >/dev/null 2>&1; then
     grep -qs '^DesktopNames=.*Phosh' /usr/share/wayland-sessions/*.desktop \
         || fail "no Phosh session entry"
+    grep -qs '^X-Droidc-Exec=.*WLR_BACKENDS=wayland' /usr/share/wayland-sessions/*.desktop \
+        || fail "Phosh session doesn't nest phoc in Selkie's compositor"
 elif rpm -q gnome-shell >/dev/null 2>&1; then
     grep -qs '^X-Droidc-Renderer=screencast' /usr/share/wayland-sessions/gnome.desktop \
         || fail "GNOME session has no droidc keys"
@@ -25,5 +27,9 @@ elif rpm -q gnome-shell >/dev/null 2>&1; then
     done
     gst-inspect-1.0 pipewiresrc >/dev/null 2>&1 || fail "GStreamer has no pipewiresrc"
 fi
+
+# No systemd here, so the first login adds Flathub as a user remote.
+grep -q 'remote-add --user' /etc/profile.d/pinniped-droidc.sh \
+    || fail "the droidc login script doesn't add Flathub"
 
 echo "droidc checks passed"

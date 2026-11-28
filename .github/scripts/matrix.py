@@ -23,6 +23,9 @@ ARCHES = {
     "aarch64": {"platform": "linux/arm64", "runner": "ubuntu-24.04-arm"},
 }
 
+# What tests/droidc-gate.sh checks for each droidc overlay.
+SESSIONS = {"none", "screencast", "wayland"}
+
 
 def main(path: str = "images.toml") -> None:
     data = tomllib.loads(Path(path).read_text())
@@ -47,9 +50,13 @@ def main(path: str = "images.toml") -> None:
             "tag": f"{release}-{overlay}" if overlay else release,
             "pretty_name": cfg.get("pretty_name", repo.capitalize()),
             "description": cfg.get("description", ""),
-            "base_image": cfg["base_image"],
+            "base_image": cfg["base_mirror"] if cfg.get("base_digest") and cfg.get("base_mirror") else cfg["base_image"],
             "release": release,
+            # Passed as BASE_DIGEST, which the Containerfile appends to the tag.
+            "base_digest": f"@{cfg['base_digest']}" if cfg.get("base_digest") else "",
             "registry": cfg["registry"],
+            # droidc overlays: the session tests/droidc-gate.sh must start.
+            "session": cfg.get("session", ""),
         }
         ref = (repo, common["tag"])
         if ref in seen:
@@ -57,6 +64,10 @@ def main(path: str = "images.toml") -> None:
         seen.add(ref)
         if overlay and not Path(f"build_files/platforms/{overlay}").is_dir():
             sys.exit(f"{name}: no build_files/platforms/{overlay}/ directory")
+        if overlay == "droidc" and common["session"] not in SESSIONS:
+            sys.exit(f"{name}: session must be one of {sorted(SESSIONS)} for a droidc overlay")
+        if overlay != "droidc" and common["session"]:
+            sys.exit(f"{name}: session only applies to droidc overlays")
         for arch in arches:
             build.append({**common, "arch": arch, **ARCHES[arch]})
         merge.append({**common, "arches": " ".join(arches)})

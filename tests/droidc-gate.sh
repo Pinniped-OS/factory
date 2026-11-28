@@ -1,0 +1,200 @@
+#!/usr/bin/env bash
+# The droidc gate: start a -droidc image under droidc the way Selkie does, and
+# check what a tester needs, before CI publishes the tag (factory#45,
+# droidc-dev/droidc#63).
+#
+# Usage: tests/droidc-gate.sh DROIDC REF SESSION
+#   DROIDC   a droidc binary for this machine (droidc's static musl build), with
+#            cgshim.so and ifshim.so (droidc's glibc shims) beside it
+#   REF      the image, e.g. localhost:5000/harbor:45-droidc
+#   SESSION  the default session the image must offer and start:
+#            none        no graphical session (Monk)
+#            screencast  headless compositor shown through droidc's bridge (Harbor)
+#            wayland     nested in the host compositor (Hooded); needs weston
+#                        on the host, standing in for Selkie's compositor
+#
+# Env: GATE_UNSIGNED=1 passes --insecure-allow-unsigned (images in a local
+# registry before signing). GATE_WORK picks the work directory.
+#
+# The guest runs under `droidc enter` (namespaces + chroot, as root), then drops
+# to an unprivileged user, as Selkie does with `proot -i uid:gid`. droidc's own
+# tests/ci-integration.sh found Ubuntu's proot unreliable on GitHub runners.
+# The same script works against droidc's CI: point REF at a published tag.
+set -euo pipefail
+
+D=$(readlink -f "$1")
+REF=$2
+SESSION=$3
+WORK=$(readlink -f "${GATE_WORK:-$(mktemp -d)}")
+ROOT=$WORK/root
+LOG=$WORK/droidc.log
+U=$(id -u)
+G=$(id -g)
+mkdir -p "$WORK"
+: >"$LOG"
+
+fail() {
+  # droidc's own logs from the guest's runtime dir, for the uploaded artifact.
+  if [[ -n "${RUN:-}" && -d "$RUN/droidc" ]]; then
+    cp "$RUN"/droidc/*.log "$WORK"/ 2>/dev/null || true
+    for l in "$RUN"/droidc/*.log; do [[ -f "$l" ]] && { echo "== $(basename "$l") (tail)"; tail -n 40 "$l"; }; done
+  fi
+  echo "::error::droidc gate ($REF): $*" >&2
+  exit 1
+}
+J() { "$D" --root "$ROOT" --json "$@" | tee -a "$LOG" | tail -n1; }
+section() { echo "== $*"; }
+
+case "$SESSION" in none | screencast | wayland) ;; *) fail "unknown SESSION '$SESSION'" ;; esac
+
+section "droidc platform"
+"$D" --json platform | tail -n1
+
+section "switch $REF"
+args=(switch "$REF")
+[[ "${GATE_UNSIGNED:-0}" == 1 ]] && args+=(--insecure-allow-unsigned)
+R=$(J "${args[@]}") || fail "switch failed: $(tail -n3 "$LOG")"
+echo "$R" | jq -e '.ok == true' >/dev/null || fail "switch: $R"
+echo "$R" | jq -c '.data.deployment.stats'
+RF=$ROOT/current/rootfs
+grep -q '^NAME="Pinniped OS"' "$RF/usr/lib/os-release" || fail "not a Pinniped OS image (os-release)"
+grep -E '^(PRETTY_NAME|VARIANT_ID|IMAGE_VERSION)=' "$RF/usr/lib/os-release"
+[[ ! -e "$RF/usr/bin/droidc" && ! -L "$RF/usr/bin/droidc" ]] || fail "the image ships /usr/bin/droidc"
+
+section "session droidc finds"
+S=$(J session show)
+echo "$S" | jq -c .data
+renderer=$(echo "$S" | jq -r '.data.renderer // "none"')
+[[ "$renderer" == "$SESSION" ]] || fail "default session renderer is '$renderer', want '$SESSION' ($(J session list | jq -c '.data'))"
+
+# The guest user: the runner's uid, as Selkie runs the guest as the app uid.
+# droidc keeps /home outside the deployment, at $ROOT/home, so files put there
+# on the host are in the guest's /home.
+GH=$ROOT/home/gate
+RUN=$ROOT/home/.gate-run
+mkdir -p "$GH" "$RUN"
+chmod 0700 "$RUN"
+cp "$RF/etc/passwd" "$WORK/passwd"
+cp "$RF/etc/group" "$WORK/group"
+echo "gate:x:$U:$G:droidc gate:/home/gate:/bin/bash" >>"$WORK/passwd"
+echo "gate:x:$G:" >>"$WORK/group"
+
+# Selkie's guest has droidc's LD_PRELOAD shims at /usr/lib/droidc; without
+# them supervise runs the session without systemd --user and its journal.
+SHIMS=()
+for shim in cgshim ifshim; do
+  so=$(dirname "$D")/$shim.so
+  [[ -f "$so" ]] && SHIMS+=(--bind "$so:/usr/lib/droidc/$shim.so")
+done
+[[ ${#SHIMS[@]} -gt 0 ]] || echo "warn: no droidc shims next to $D, the session runs without systemd --user"
+
+# `supervise --systemd` needs the launcher to bind droidc's writable cgroup
+# stand-in over /sys/fs/cgroup (the shell spec's systemd.binds): cgshim fakes
+# cgroup2 on that plain directory. `droidc enter` mounts the kernel's cgroup2
+# there instead, which the gate user cannot write, so bind the spec's dirs as
+# Selkie does, owned by the guest user.
+SDBINDS=()
+while IFS=$'\t' read -r host guest; do
+  [[ -n "$host" ]] || continue
+  mkdir -p "$host" && chown "$U:$G" "$host"
+  SDBINDS+=(--bind "$host:$guest")
+done < <(J shell-spec --launcher chroot | jq -r '.data.systemd.binds[]? | [.host, .guest] | @tsv')
+[[ ${#SDBINDS[@]} -gt 0 ]] || echo "warn: the shell spec has no systemd binds"
+
+# Run a script in the guest, as the gate user, in a login shell. The launcher's
+# /run is a root-owned tmpfs. Under Selkie the app uid owns the whole guest, so
+# droidc's journal stand-in and the buses make their sockets there: give /run
+# (this namespace's own tmpfs, not the host's) to the gate user first.
+guest() {
+  local script=$1; shift
+  install -m 0755 "$script" "$GH/.gate-step"
+  sudo "$D" --root "$ROOT" enter \
+    --bind "$D:/usr/bin/droidc" \
+    "${SHIMS[@]}" \
+    "${SDBINDS[@]}" \
+    --bind "$WORK/passwd:/etc/passwd" \
+    --bind "$WORK/group:/etc/group" \
+    -- /bin/sh -c 'chown "$1" /run && shift && exec "$@"' sh "$U:$G" \
+    /usr/bin/setpriv --reuid="$U" --regid="$G" --clear-groups -- \
+    /usr/bin/env -i DROIDC_ROOT=/run/droidc/root HOME=/home/gate USER=gate LOGNAME=gate SHELL=/bin/bash TERM=dumb \
+    LANG=C.UTF-8 PATH=/usr/local/bin:/usr/bin:/usr/sbin XDG_RUNTIME_DIR=/home/.gate-run "$@" \
+    /bin/bash -l -i /home/gate/.gate-step 2>&1
+}
+
+section "terminal: brew, BROWSER, tools (first login)"
+cat >"$WORK/basics.sh" <<'GUEST'
+set -u
+fail() { echo "FAIL: $*"; exit 1; }
+[ "$(id -u)" != 0 ] || fail "running as root"
+command -v brew >/dev/null || fail "brew is not on PATH after the first login"
+brew --version | head -n1
+[ "${BROWSER:-}" = /usr/libexec/pinniped-os/droidc-browser ] || fail "BROWSER is '${BROWSER:-}'"
+# No Android here, so droidc open fails and droidc-browser prints the link.
+out=$(timeout 30 "$BROWSER" https://example.org/droidc-gate 2>&1) || fail "BROWSER exited $?: $out"
+case "$out" in *https://example.org/droidc-gate*) ;; *) fail "BROWSER lost the link: $out" ;; esac
+for t in git gh rg jq make gcc node python3 ssh adb xdg-open; do
+  command -v "$t" >/dev/null || fail "$t is missing"
+done
+echo "basics OK"
+GUEST
+OUT=$(guest "$WORK/basics.sh") || true
+echo "$OUT"
+grep -q '^basics OK$' <<<"$OUT" || fail "terminal checks failed"
+
+case "$SESSION" in
+none)
+  echo "No graphical session, as expected"
+  ;;
+screencast)
+  section "start the session (headless compositor, one frame through droidc's bridge)"
+  cat >"$WORK/session.sh" <<'GUEST'
+set -u
+rm -f /home/gate/frame.png
+DROIDC_JOURNAL=stderr DROIDC_SYSTEMD_STDIO=inherit \
+  timeout 300 droidc supervise --session --systemd auto -- droidc bridge --dump-frame /home/gate/frame.png --timeout 180
+echo "supervise exited $?"
+GUEST
+  OUT=$(guest "$WORK/session.sh") || true
+  echo "$OUT" | tail -n 60
+  [[ -s "$GH/frame.png" ]] || fail "the session showed no frame"
+  head -c 8 "$GH/frame.png" | od -An -tx1 | grep -q '89 50 4e 47' || fail "frame.png is not a PNG"
+  echo "Session started: $(stat -c %s "$GH/frame.png") byte frame"
+  ;;
+wayland)
+  section "start the session (nested in a headless weston, as in Selkie's compositor)"
+  XDG_RUNTIME_DIR=$RUN weston --backend=headless --renderer=pixman \
+    --width=1080 --height=2340 --socket=wayland-host --idle-time=0 >"$WORK/weston.log" 2>&1 &
+  WPID=$!
+  trap 'kill $WPID 2>/dev/null || true' EXIT
+  for _ in $(seq 50); do [[ -S "$RUN/wayland-host" ]] && break; sleep 0.2; done
+  [[ -S "$RUN/wayland-host" ]] || { cat "$WORK/weston.log"; fail "weston did not start"; }
+  cat >"$WORK/session.sh" <<'GUEST'
+set -u
+# The session's extra client: wait for the shell to come up and stay up.
+cat >/home/gate/.gate-wait <<'WAIT'
+for i in $(seq 120); do
+  if pgrep -x phosh >/dev/null; then
+    sleep 10
+    pgrep -x phosh >/dev/null && { echo "phosh up"; exit 0; }
+    echo "phosh exited"; exit 1
+  fi
+  sleep 1
+done
+echo "phosh never started"; exit 1
+WAIT
+# phosh-session differs between phosh releases: show what this one runs.
+echo "== $(command -v phosh-session)"; sed -n '1,80p' "$(command -v phosh-session)" 2>/dev/null || true
+# CI has no journal to read later: print what reaches droidc's journal
+# stand-in and the units' own output.
+WAYLAND_DISPLAY=wayland-host WLR_RENDERER=pixman DROIDC_JOURNAL=stderr DROIDC_SYSTEMD_STDIO=inherit \
+  timeout 300 droidc supervise --session --systemd auto -- /bin/bash /home/gate/.gate-wait
+echo "supervise exited $?"
+GUEST
+  OUT=$(guest "$WORK/session.sh") || true
+  echo "$OUT" | tail -n 150
+  grep -q '^phosh up$' <<<"$OUT" || { echo "== weston.log (tail)"; tail -n 20 "$WORK/weston.log"; fail "the session did not start"; }
+  grep -q '^supervise exited 0$' <<<"$OUT" || fail "supervise did not exit cleanly"
+  ;;
+esac
+
+echo "droidc gate passed: $REF"

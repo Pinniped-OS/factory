@@ -42,8 +42,16 @@ reboot; Pinniped OS never reboots for you.
 ## Tools on every image
 
 Every image, desktop or not, has git, gh, ripgrep, fd, jq, make, gcc,
-pkgconf, nodejs and npm, python3, openssh-clients, tmux, vim, htop and
-distrobox.
+pkgconf, nodejs and npm, python3, openssh-clients, tmux, vim, htop,
+distrobox and Flatpak.
+
+### Flathub
+
+Every image ships [Flathub](https://flathub.org) in
+`/usr/share/flatpak/remotes.d`, and `pinniped-flathub-setup.service` adds it
+as a system remote on first boot, so `flatpak install` and the app stores
+work out of the box. `-droidc` images have no systemd, so they add it as a
+user remote on the first login instead.
 
 ### Homebrew
 
@@ -69,6 +77,10 @@ that, `brew update` keeps Homebrew itself current.
 - `.github/workflows/build.yml` builds each arch on a native runner
   (`ubuntu-24.04` and `ubuntu-24.04-arm`), pushes by digest, then joins the
   two into one multi-arch tag. Pull requests build without publishing.
+- Pull requests land through a merge queue that batches them by priority,
+  risk and complexity. Turn on auto-merge and the **Merge order** status
+  says when it's a pull request's turn. See
+  [docs/merge-queue.md](docs/merge-queue.md).
 
 ## Build locally
 
