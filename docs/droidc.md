@@ -35,13 +35,14 @@ Adding another base is one entry in `images.toml` with `platform = "droidc"`.
   and `X-Droidc-Services=pipewire;wireplumber` to `gnome.desktop`, and
   installs what the bridge needs: PipeWire, WirePlumber, `gst-launch-1.0`
   with the PipeWire plugin, and `pw-link`.
-
-- **Dev tools**: git, gh, jq, ripgrep, fd, make, gcc, pkgconf, nodejs and
-  npm, python3, android-tools, xdg-utils, openssh-clients, on top of Monk's
-  git-core, tmux, vim, htop and distrobox.
-- **Homebrew**, as on every Pinniped OS image. There's no systemd here to
-  run `pinniped-brew-setup.service`, so the first login shell copies the
-  image's Homebrew into `/home/linuxbrew/.linuxbrew` instead. It lives in
+- **adb and xdg-utils**, for `droidc adb` and for links opened from the
+  terminal. The dev tools (git, gh, ripgrep, fd, jq, make, gcc, pkgconf,
+  nodejs and npm, python3, openssh-clients) are not part of the overlay:
+  they're in the shared base, so every Pinniped OS image has them.
+- **Homebrew setup on first login.** Homebrew is in the shared base too,
+  but there's no systemd here to run `pinniped-brew-setup.service`, so the
+  first login shell copies the image's Homebrew into
+  `/home/linuxbrew/.linuxbrew` instead. It lives in
   `/home`, so `brew install` works even though `/usr` is read-only.
 - **`BROWSER=/usr/libexec/pinniped-os/droidc-browser`** when `/usr/bin/droidc`
   is there, so sign-in links from terminal programs open in Android's

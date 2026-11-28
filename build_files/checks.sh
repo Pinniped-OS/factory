@@ -10,6 +10,10 @@ fail() { echo "check failed: $*" >&2; exit 1; }
 [[ -x /usr/libexec/pinniped-os/brew-setup ]] || fail "no brew-setup"
 systemctl is-enabled --quiet pinniped-brew-setup.service || fail "pinniped-brew-setup.service is not enabled"
 
+for tool in fd file gcc gh git jq make node npm python3 rg ssh unzip zstd; do
+    command -v "${tool}" >/dev/null || fail "${tool} is missing from the shared base"
+done
+
 for path in /usr/bin/claude /usr/bin/claude-tester /usr/lib/node_modules/@anthropic-ai; do
     [[ ! -e "${path}" ]] || fail "${path} must not ship in the image"
 done
