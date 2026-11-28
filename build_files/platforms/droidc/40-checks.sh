@@ -5,7 +5,7 @@ set -euo pipefail
 fail() { echo "droidc check failed: $*" >&2; exit 1; }
 
 [[ ! -e /usr/bin/droidc ]] || fail "/usr/bin/droidc must stay free for Selkie's bind"
-for tool in adb xdg-open; do
+for tool in adb xdg-open dbus-daemon; do
     command -v "${tool}" >/dev/null || fail "${tool} is missing"
 done
 [[ -x /usr/libexec/pinniped-os/droidc-browser ]] || fail "droidc-browser is missing"
@@ -13,6 +13,8 @@ done
 if rpm -q phosh >/dev/null 2>&1; then
     grep -qs '^DesktopNames=.*Phosh' /usr/share/wayland-sessions/*.desktop \
         || fail "no Phosh session entry"
+    grep -qs '^X-Droidc-Exec=.*WLR_BACKENDS=wayland' /usr/share/wayland-sessions/*.desktop \
+        || fail "Phosh session doesn't nest phoc in Selkie's compositor"
 elif rpm -q gnome-shell >/dev/null 2>&1; then
     grep -qs '^X-Droidc-Renderer=screencast' /usr/share/wayland-sessions/gnome.desktop \
         || fail "GNOME session has no droidc keys"

@@ -8,6 +8,15 @@
 #   harbor:45          generic UEFI image, multi-arch (x86_64 + aarch64)
 #   monk:45-droidc     platform overlay (see the droidc entries below)
 #   harbor:45-<device> device overlay (not built yet)
+#
+# Keys under [images.<id>], on top of [defaults]:
+#   pretty_name, description  shown in the image catalog (catalog.json) and labels
+#   form_factors  devices it suits, in Selkie's words: phone, foldable,
+#                 tablet, desktop, xr, tv, car, watch. Empty means any
+#                 device. Overlays inherit their repo's list.
+#   session       droidc overlays only: the session droidc must find and
+#                 start before the tag publishes (none, screencast or
+#                 wayland; tests/droidc-gate.sh)
 
 [defaults]
 # Fedora bootc base. Tags follow the Fedora release. base_digest pins the
@@ -23,30 +32,37 @@ arches = ["x86_64", "aarch64"]
 [images.monk]
 pretty_name = "Monk"
 description = "Pinniped OS with no desktop: a terminal-only bootc image"
+form_factors = []
 
 [images.harbor]
 pretty_name = "Harbor"
 description = "Pinniped OS with the GNOME desktop"
+form_factors = ["foldable", "tablet", "desktop", "xr", "car"]
 
 [images.hooded]
 pretty_name = "Hooded"
 description = "Pinniped OS with the Phosh mobile shell, for phones and small touch screens"
+form_factors = ["phone", "foldable"]
 
 [images.ringed]
 pretty_name = "Ringed"
 description = "Pinniped OS with the KDE Plasma desktop"
+form_factors = ["desktop"]
 
 [images.harp]
 pretty_name = "Harp"
 description = "Pinniped OS with Plasma Mobile, for phones and tablets"
+form_factors = ["phone", "tablet"]
 
 [images.elephant]
 pretty_name = "Elephant"
 description = "Pinniped OS with Plasma Bigscreen, for TVs"
+form_factors = ["tv"]
 
 [images.leopard]
 pretty_name = "Leopard"
 description = "Pinniped OS with a Steam game mode session on gamescope, for handhelds and TVs"
+form_factors = ["tv", "desktop"]
 # Steam Deck first. On aarch64 the x86 Steam client runs under FEX.
 
 # Platform overlays: the same image with build_files/platforms/<platform>/
@@ -57,6 +73,7 @@ repo = "monk"
 platform = "droidc"
 pretty_name = "Monk"
 description = "Pinniped OS Monk tuned for droidc and Selkie on Android"
+session = "none"
 # aarch64 first: phones and tablets. x86_64 is for the Android emulator.
 arches = ["aarch64", "x86_64"]
 
@@ -65,6 +82,7 @@ repo = "harbor"
 platform = "droidc"
 pretty_name = "Harbor"
 description = "Pinniped OS Harbor (GNOME) tuned for droidc and Selkie on Android tablets"
+session = "screencast"
 arches = ["aarch64", "x86_64"]
 
 [images.hooded-droidc]
@@ -72,4 +90,5 @@ repo = "hooded"
 platform = "droidc"
 pretty_name = "Hooded"
 description = "Pinniped OS Hooded (Phosh) tuned for droidc and Selkie on Android phones"
+session = "wayland"
 arches = ["aarch64", "x86_64"]

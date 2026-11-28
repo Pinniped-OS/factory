@@ -6,8 +6,11 @@
 # "Graphical session").
 #
 # - Monk has no session: nothing to do.
-# - Hooded's Phosh runs nested in Selkie's compositor as shipped; droidc
-#   knows it and needs no extra keys.
+# - Hooded's Phosh runs nested in Selkie's compositor. droidc knows Phosh and
+#   expects wlroots to pick its Wayland backend from WAYLAND_DISPLAY, but
+#   phosh-session (0.57) sets WLR_BACKENDS=drm,libinput when it is unset, and
+#   phoc then finds no GPU and exits. So droidc's command for it sets
+#   WLR_BACKENDS=wayland.
 # - Harbor's GNOME Shell has no nested mode, so it runs headless and droidc's
 #   bridge shows it through Mutter's ScreenCast API. That needs PipeWire,
 #   WirePlumber, gst-launch-1.0 with the PipeWire plugin, and pw-link.
@@ -16,7 +19,20 @@ set -euo pipefail
 sessions=/usr/share/wayland-sessions
 
 if rpm -q phosh >/dev/null 2>&1; then
-    echo "Phosh session: runs nested in Selkie with no extra keys"
+    entry=$(grep -lis '^DesktopNames=.*phosh' "${sessions}"/*.desktop | head -n 1 || true)
+    if [[ -z "${entry}" ]]; then
+        echo "No Phosh entry in ${sessions} to give droidc keys to. Sessions here:" >&2
+        ls "${sessions}" >&2 || true
+        exit 1
+    fi
+    sed -i '/^X-Droidc-/d' "${entry}"
+    cat >>"${entry}" <<'KEYS'
+X-Droidc-Renderer=wayland
+X-Droidc-Exec=env WLR_BACKENDS=wayland phosh-session
+X-Droidc-FormFactors=phone
+KEYS
+    echo "Phosh session for droidc:"
+    cat "${entry}"
 elif rpm -q gnome-shell >/dev/null 2>&1; then
     dnf -y install \
         gstreamer1 \
