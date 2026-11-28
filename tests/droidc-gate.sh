@@ -290,6 +290,29 @@ diagnose() {
     grep -avE 'keybinding|dconf-DEBUG|Remote wayland global' | cut -c1-240 | tail -n 80 || true
   tail_log keeper 120
 }
+# When a nested session shows nothing: start phoc alone on Selkie's display for
+# a few seconds, with and without phosh's shell mode, and say whether sway got
+# a window from it and what phoc asked of sway. Tells a phoc that can't nest
+# from a session that keeps it from drawing.
+probe_nested() {
+  local mode args
+  for mode in plain shell; do
+    args=(-E "sleep 8")
+    [[ $mode == shell ]] && args=(-S -C /usr/share/phosh/phoc.ini -E "sleep 8")
+    echo "== phoc alone on wayland-0 ($mode): phoc ${args[*]}"
+    gbg "probe-$mode" XDG_RUNTIME_DIR="/run/user/$U" WAYLAND_DISPLAY=wayland-0 WLR_BACKENDS=wayland \
+      WAYLAND_DEBUG=client "${SESSION_DEFAULTS[@]}" timeout 10 /usr/bin/phoc "${args[@]}"
+    sleep 6
+    echo "sway's windows meanwhile: $(views | jq -c '[.[] | {app_id, name, pid}]')"
+    wait "${BG[probe-$mode]}" 2>/dev/null || true
+    unset "BG[probe-$mode]"
+    # The client side of phoc's connection to sway: its surface, toplevel and
+    # buffers, and any error sway sent.
+    grep -aE 'xdg_toplevel|xdg_surface|wl_surface@[0-9]+\.(attach|commit)|wl_shm_pool|error|configure' \
+      "$WORK/probe-$mode.log" | grep -av 'wl_display@1.delete_id' | cut -c1-200 | head -n 40 || true
+    grep -aviE 'WAYLAND|^\[' "$WORK/probe-$mode.log" | cut -c1-200 | tail -n 15 || true
+  done
+}
 
 section "the user-services keeper (droidc user-services --systemd auto --stay)"
 gbg keeper "${DIAG[@]}" "${SESSION_DEFAULTS[@]}" /usr/bin/droidc user-services --systemd auto --stay
@@ -548,6 +571,7 @@ if [[ -z "$up" ]]; then
   tail_log session 150
   DIAGNOSED=
   diagnose
+  [[ "$SESSION" == wayland ]] && probe_nested
   if alive session; then problem "the $SID session showed nothing in 300s"; else problem "the $SID session exited before it showed anything"; fi
   finish
 fi
@@ -584,9 +608,22 @@ for c in "${CANDIDATES[@]}"; do
   name=session-$stem
   argv0=$(jq -r '.argv[0] // empty' <<<"$c")
   STRIED=$((STRIED + 1))
-  # As the session's own launcher would: gio launch, on the session's display.
-  gbg "launch-$stem" "${JOIN[@]}" WAYLAND_DISPLAY="$SOCK" XDG_SESSION_TYPE=wayland \
-    /usr/bin/droidc supervise -- /bin/sh -c 'gio launch "$1" || exit 1; exec sleep 900' sh "$path"
+  # As the session's own launcher would. GNOME Shell and Phosh activate a
+  # DBusActivatable app over the session bus from their own connection, and
+  # the bus starts it on the display droidc announced to it; `gio launch`
+  # sends that call and exits before it is delivered, so the gate makes the
+  # call itself and waits for the answer. Other apps: gio launch, on the
+  # session's display.
+  if [[ "$(jq -r '.dbus // false' <<<"$c")" == true ]]; then
+    objpath="/${stem//./\/}"
+    objpath=${objpath//-/_}
+    gbg "launch-$stem" "${JOIN[@]}" WAYLAND_DISPLAY="$SOCK" XDG_SESSION_TYPE=wayland \
+      /usr/bin/droidc supervise -- /bin/sh -c 'gdbus call --session --timeout 120 --dest "$1" --object-path "$2" \
+        --method org.freedesktop.Application.Activate "{}" || exit 1; exec sleep 900' sh "$stem" "$objpath"
+  else
+    gbg "launch-$stem" "${JOIN[@]}" WAYLAND_DISPLAY="$SOCK" XDG_SESSION_TYPE=wayland \
+      /usr/bin/droidc supervise -- /bin/sh -c 'gio launch "$1" || exit 1; exec sleep 900' sh "$path"
+  fi
   ok=
   for _ in $(seq 40); do
     sleep 3

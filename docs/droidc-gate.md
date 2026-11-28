@@ -49,8 +49,10 @@ the guest's logs, the screenshots (`*.png`) and what droidc listed
    (`supervise --session --session-id … --width … --height … --scale 1`):
    Harbor's GNOME through droidc's screencast bridge, Hooded's Phosh nested in
    Selkie's compositor. It must show a frame that isn't blank, keep its shell
-   running, and show each app launched in it (`gio launch` on the session's
-   own display), and each app must own its app id on the session bus.
+   running, and show each app launched in it the way the shell's launcher
+   does: a D-Bus `Activate` call for apps that are DBusActivatable, `gio
+   launch` on the session's own display for the rest. Each app must own its
+   app id on the session bus.
 
 Monk has no session, so it stops after the terminal.
 
