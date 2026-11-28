@@ -7,7 +7,7 @@ Every Pinniped OS image is named for a pinniped. These names are final
 | --- | --- | --- | --- | --- | --- |
 | Monk | `monk` | Terminal only, no desktop | servers, VMs, containers, droidc | x86_64, aarch64 | console |
 | Harbor | `harbor` | GNOME desktop | desktop, laptop, tablet | x86_64, aarch64 | GDM |
-| Ringed | `ringed` | KDE Plasma desktop | desktop, laptop | x86_64, aarch64 | SDDM |
+| Ringed | `ringed` | KDE Plasma desktop | desktop, laptop | x86_64, aarch64 | Plasma Login Manager |
 | Hooded | `hooded` | Phosh mobile shell | phone, tablet | x86_64, aarch64 | GDM |
 | Harp | `harp` | Plasma Mobile | phone, tablet | x86_64, aarch64 | SDDM |
 | Elephant | `elephant` | Plasma Bigscreen | TV | x86_64, aarch64 | SDDM |
@@ -25,13 +25,17 @@ Each variant is one `[images.<name>]` entry in `images.toml`, one
 ## Notes per variant
 
 - **Ringed** installs Fedora's `kde-desktop` group and Discover with
-  Flatpak, with Flathub as a system remote.
+  Flatpak, with Flathub as a system remote. Its login screen is Plasma
+  Login Manager, as on Fedora KDE 45.
 - **Harp** installs `plasma-mobile`, the modem and sensor stack shared with
   Hooded, and the Kirigami phone apps Fedora packages. The build fails
-  without an on-screen keyboard or a Plasma Mobile session.
+  without an on-screen keyboard or a Plasma Mobile session. The Plasma
+  desktop session is removed so SDDM always starts Plasma Mobile.
 - **Elephant** installs `plasma-bigscreen` and, where Fedora has them, the
   remote control and media apps. The build fails without a Bigscreen
-  session.
+  session, and the Plasma desktop session is removed so SDDM always starts
+  Bigscreen. Fedora 45 doesn't package the remote control service or the
+  Aura browser and Plank player apps yet.
 - **Leopard** is a scaffold. Steam comes from Fedora's own
   `rpmfusion-nonfree-steam` repository and starts in Big Picture under
   gamescope from `/usr/libexec/pinniped-os/gamescope-session`. Steam is

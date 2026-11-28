@@ -9,19 +9,21 @@ dnf -y group install \
     hardware-support \
     multimedia
 
+# Fedora 45's kde-desktop group brings Plasma Login Manager, the login
+# screen Fedora KDE ships, so Ringed uses that rather than SDDM.
 dnf -y install \
-    sddm \
+    plasma-login-manager \
     flatpak \
     plasma-discover \
     plasma-discover-flatpak \
     konsole
 
-# The Plasma session is what SDDM starts, so it has to be there.
+# The Plasma session is what the login screen starts, so it has to be there.
 [[ -f /usr/share/wayland-sessions/plasma.desktop ]] || {
     echo "No Plasma Wayland session in /usr/share/wayland-sessions" >&2
     ls /usr/share/wayland-sessions/ >&2 || true
     exit 1
 }
 
-systemctl enable sddm.service
+systemctl enable plasmalogin.service
 systemctl set-default graphical.target

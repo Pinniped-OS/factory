@@ -66,6 +66,12 @@ compgen -G '/usr/share/wayland-sessions/plasma-mobile*.desktop' >/dev/null || {
     exit 1
 }
 
+# plasma-workspace also ships the desktop session, plasma.desktop. Take it
+# out so the plasma-mobile session is the only one and SDDM always starts it.
+rm -f /usr/share/wayland-sessions/plasma.desktop
+echo "Sessions left:"
+ls /usr/share/wayland-sessions/
+
 systemctl enable sddm.service
 systemctl enable ModemManager.service || true
 systemctl set-default graphical.target
