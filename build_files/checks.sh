@@ -1,0 +1,17 @@
+#!/usr/bin/env bash
+# Last step of every build: fail if the image is missing something every
+# Pinniped OS image must have, or ships something none may.
+set -euo pipefail
+
+fail() { echo "check failed: $*" >&2; exit 1; }
+
+[[ -x /usr/share/homebrew/.linuxbrew/Homebrew/bin/brew ]] || fail "no Homebrew seed"
+[[ -L /usr/share/homebrew/.linuxbrew/bin/brew ]] || fail "no brew link in the Homebrew seed"
+[[ -x /usr/libexec/pinniped-os/brew-setup ]] || fail "no brew-setup"
+systemctl is-enabled --quiet pinniped-brew-setup.service || fail "pinniped-brew-setup.service is not enabled"
+
+for path in /usr/bin/claude /usr/bin/claude-tester /usr/lib/node_modules/@anthropic-ai; do
+    [[ ! -e "${path}" ]] || fail "${path} must not ship in the image"
+done
+
+echo "Image checks passed"

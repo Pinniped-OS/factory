@@ -19,8 +19,8 @@ All three are multi-arch: one tag covers x86_64 and aarch64 generic UEFI machine
 - `<release>` follows Fedora: `45` today.
 - No suffix means the generic UEFI image, multi-arch.
 - A suffix marks an overlay for one platform or device. `monk:45-droidc`
-  is the first: Monk tuned for droidc and Selkie on Android, with Claude
-  Code for testing. See [docs/droidc.md](docs/droidc.md).
+  is the first: Monk tuned for droidc and Selkie on Android. See
+  [docs/droidc.md](docs/droidc.md).
 - Every publish also gets a dated tag, such as `harbor:45-20261128`.
 
 ## Switching an existing bootc or Atomic Fedora system
@@ -31,6 +31,16 @@ sudo bootc switch ghcr.io/pinniped-os/harbor:45
 
 Then reboot. Updates download in the background and apply on your next
 reboot; Pinniped OS never reboots for you.
+
+## Homebrew
+
+Every image comes with [Homebrew](https://brew.sh) set up, for command line
+tools that aren't in the image. `/usr` is read-only on bootc, so Homebrew
+lives at `/home/linuxbrew/.linuxbrew`. The image carries a copy of Homebrew
+under `/usr/share/homebrew`, and `pinniped-brew-setup.service` copies it
+into place on first boot, owned by the first user (uid 1000). Interactive
+shells get `brew` on `PATH` from `/etc/profile.d/pinniped-brew.sh`. After
+that, `brew update` keeps Homebrew itself current.
 
 ## How it is built
 

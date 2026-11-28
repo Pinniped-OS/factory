@@ -58,3 +58,5 @@ bash "${CTX}/build_files/signing.sh"
 bash "${CTX}/build_files/os-release.sh"
 
 bash "${CTX}/build_files/cleanup.sh"
+
+bash "${CTX}/build_files/checks.sh"

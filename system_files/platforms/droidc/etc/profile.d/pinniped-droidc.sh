@@ -1,3 +1,4 @@
+# shellcheck shell=sh
 # Pinniped OS droidc overlay: login-shell settings for Selkie's terminal.
 
 # Links from terminal programs open in Android's browser through droidc.
@@ -5,9 +6,13 @@ if [ -x /usr/bin/droidc ] && [ -z "${BROWSER:-}" ]; then
     export BROWSER=/usr/libexec/pinniped-os/droidc-browser
 fi
 
-# Claude Code lives in the read-only image and updates with it.
-export DISABLE_AUTOUPDATER=1
-
-if [ -t 1 ] && [ -z "${PINNIPED_DROIDC_QUIET:-}" ]; then
-    printf 'Pinniped OS Monk for droidc. Run claude-tester to start a Claude Code test session.\n'
+# There's no systemd under droidc, so pinniped-brew-setup.service never
+# runs. Set Homebrew up from the image's copy on the first login instead.
+if [ ! -x /home/linuxbrew/.linuxbrew/bin/brew ] && [ -x /usr/libexec/pinniped-os/brew-setup ]; then
+    /usr/libexec/pinniped-os/brew-setup >/dev/null 2>&1 || true
+    if [ -x /home/linuxbrew/.linuxbrew/bin/brew ]; then
+        case "$-" in
+            *i*) eval "$(/home/linuxbrew/.linuxbrew/bin/brew shellenv)" ;;
+        esac
+    fi
 fi

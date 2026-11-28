@@ -1,9 +1,0 @@
-[Desktop Entry]
-Type=Application
-Name=Claude Tester
-Comment=Start a Claude Code session for testing droidc and Selkie
-Exec=claude-tester
-Terminal=true
-Icon=utilities-terminal
-Categories=Development;
-Keywords=claude;droidc;selkie;test;

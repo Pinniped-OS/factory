@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
-# droidc overlay: tools a tester (a person or a Claude Code session) needs
-# inside Selkie's terminal. Under droidc the guest runs as the Android app's
+# droidc overlay: tools a tester needs inside Selkie's terminal. Under droidc the guest runs as the Android app's
 # uid under proot with /usr read-only, so nothing can be added with dnf
-# later: what a tester needs has to be in the image.
+# later: what a tester needs has to be in the image (or come from
+# Homebrew, which lives under /home).
 set -euo pipefail
 
 dnf -y install \
