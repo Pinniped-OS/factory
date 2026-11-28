@@ -43,8 +43,7 @@ the guest's logs, the screenshots (`*.png`) and what droidc listed
    Harbor's GNOME through droidc's screencast bridge, Hooded's Phosh nested in
    Selkie's compositor. It must show a frame that isn't blank, keep its shell
    running, and show each app launched in it (`gio launch` on the session's
-   own display). On GNOME the shell's own window list (`org.gnome.Shell.Introspect`)
-   must name each app too.
+   own display), and each app must own its app id on the session bus.
 
 Monk has no session, so it stops after the terminal.
 

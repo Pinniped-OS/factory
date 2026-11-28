@@ -265,7 +265,6 @@ fi
 
 # --- The terminal
 section "terminal: who, where, brew install, BROWSER, tools (first login)"
-[[ "$SESSION" == screencast ]] && touch "$GUEST/tmp/gate/introspect"
 cat >"$GUEST/tmp/gate/terminal.sh" <<'GUEST'
 set -u
 P() { echo "PROBLEM: $*"; }
@@ -311,10 +310,6 @@ for t in git gh rg jq make gcc node python3 ssh adb xdg-open flatpak; do
 done
 if command -v flatpak >/dev/null; then
   flatpak remotes --columns=name 2>&1 | grep -qx flathub || P "Flathub isn't a Flatpak remote: $(flatpak remotes 2>&1 | head -n3)"
-fi
-# Lets the gate list GNOME Shell's windows later (org.gnome.Shell.Introspect).
-if [ -f /tmp/gate/introspect ]; then
-  gsettings set org.gnome.shell introspect true || P "couldn't turn on GNOME Shell's window list for the gate"
 fi
 echo "terminal done"
 GUEST
@@ -485,10 +480,13 @@ echo "session socket: ${SOCK:-none}"
 case "$SESSION" in screencast) SHELL_PROC=gnome-shell ;; wayland) SHELL_PROC=phosh ;; esac
 pgrep -u "$U" -x "$SHELL_PROC" >/dev/null || problem "no $SHELL_PROC process in the session"
 
-gnome_windows() {
+# The session bus names it owns. Every app the gate opens is a GApplication,
+# which owns its app id there while it runs. (GNOME Shell's own window list,
+# org.gnome.Shell.Introspect, only answers in unsafe mode.)
+bus_names() {
   gx DBUS_SESSION_BUS_ADDRESS="unix:path=/run/user/$U/bus" XDG_RUNTIME_DIR="/run/user/$U" \
-    gdbus call --session --dest org.gnome.Shell --object-path /org/gnome/Shell/Introspect \
-    --method org.gnome.Shell.Introspect.GetWindows
+    gdbus call --session --dest org.freedesktop.DBus --object-path /org/freedesktop/DBus \
+    --method org.freedesktop.DBus.ListNames
 }
 
 section "apps in the session"
@@ -510,7 +508,7 @@ for c in "${CANDIDATES[@]}"; do
     sleep 3
     shot "$name" || continue
     if changed "$prev" "$name"; then
-      if [[ "$SESSION" != screencast ]] || gnome_windows | grep -q "'app-id': <'$id'>"; then
+      if bus_names | grep -q "'$stem'"; then
         ok=1
         break
       fi
@@ -519,7 +517,7 @@ for c in "${CANDIDATES[@]}"; do
   done
   if [[ -z "$ok" ]]; then
     tail_log "launch-$stem" 30
-    [[ "$SESSION" != screencast ]] || echo "GNOME's windows: $(gnome_windows | head -c 2000)"
+    bus_names | grep -q "'$stem'" || echo "$stem isn't on the session bus: $(bus_names | head -c 2000)"
     problem "$id didn't show in the $SID session in 120s ($(cat "$WORK/$name-diff.json" 2>/dev/null || echo 'no frame'))"
     continue
   fi
@@ -541,6 +539,5 @@ shot session-end || problem "grim failed on the session's last frame"
 if blank session-end; then problem "the session ended up blank ($(cat "$WORK/session-end.json"))"; fi
 alive session || { tail_log session 150; problem "the $SID session exited while its apps opened"; }
 pgrep -u "$U" -x "$SHELL_PROC" >/dev/null || problem "$SHELL_PROC exited while the apps opened"
-[[ "$SESSION" != screencast ]] || echo "GNOME's windows: $(gnome_windows | head -c 1500)"
 [[ ${#PROBLEMS[@]} -eq 0 ]] || tail_log session 80
 finish
