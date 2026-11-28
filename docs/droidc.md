@@ -50,6 +50,11 @@ Adding another base is one entry in `images.toml` with `platform = "droidc"`.
   gets them back (`chmod -R u+w`), and a login repairs a prefix that an
   older image set up read-only. The droidc gate checks the prefix is
   writable.
+- **Flathub as a user remote on first login.** Flatpak and Flathub are in
+  the shared base, but the system remote the generic images get from
+  `pinniped-flathub-setup.service` needs systemd and
+  `flatpak-system-helper`, and neither runs under droidc. Apps still won't start until droidc's bwrap fixes land
+  (droidc-dev/droidc#46, droidc-dev/droidc#86).
 - **`BROWSER=/usr/libexec/pinniped-os/droidc-browser`** when `/usr/bin/droidc`
   is there, so sign-in links from terminal programs open in Android's
   browser.

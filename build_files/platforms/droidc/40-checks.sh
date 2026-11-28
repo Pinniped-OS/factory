@@ -26,4 +26,8 @@ elif rpm -q gnome-shell >/dev/null 2>&1; then
     gst-inspect-1.0 pipewiresrc >/dev/null 2>&1 || fail "GStreamer has no pipewiresrc"
 fi
 
+# No systemd here, so the first login adds Flathub as a user remote.
+grep -q 'remote-add --user' /etc/profile.d/pinniped-droidc.sh \
+    || fail "the droidc login script doesn't add Flathub"
+
 echo "droidc checks passed"
