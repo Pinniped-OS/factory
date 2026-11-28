@@ -1,51 +1,102 @@
 #!/usr/bin/env bash
 # The droidc gate: start a -droidc image under droidc the way Selkie does, and
-# check what a tester needs, before CI publishes the tag (factory#45,
-# droidc-dev/droidc#63).
+# check what a tester would, before CI publishes the tag (factory#45,
+# droidc-dev/droidc#63). docs/droidc-gate.md says what it checks and why.
 #
-# Usage: tests/droidc-gate.sh DROIDC REF SESSION
+# Usage: tests/droidc-gate.sh DROIDC REF SESSION IMAGE
 #   DROIDC   a droidc binary for this machine (droidc's static musl build), with
 #            cgshim.so and ifshim.so (droidc's glibc shims) beside it
 #   REF      the image, e.g. localhost:5000/harbor:45-droidc
 #   SESSION  the default session the image must offer and start:
 #            none        no graphical session (Monk)
 #            screencast  headless compositor shown through droidc's bridge (Harbor)
-#            wayland     nested in the host compositor (Hooded); needs weston
-#                        on the host, standing in for Selkie's compositor
+#            wayland     nested in Selkie's compositor (Hooded)
+#   IMAGE    the image's id in images.toml (harbor-droidc), for its catalog entry
 #
 # Env: GATE_UNSIGNED=1 passes --insecure-allow-unsigned (images in a local
-# registry before signing). GATE_WORK picks the work directory.
+# registry before signing). GATE_WORK picks the work directory, where the logs
+# and screenshots end up. Graphical images need sway, grim and jq on the host.
 #
-# The guest runs under `droidc enter` (namespaces + chroot, as root), then drops
-# to an unprivileged user, as Selkie does with `proot -i uid:gid`. droidc's own
-# tests/ci-integration.sh found Ubuntu's proot unreliable on GitHub runners.
-# The same script works against droidc's CI: point REF at a published tag.
+# How it stands in for Selkie (proot mode, the one most phones use):
+#   - the guest runs as the app's uid (the runner's), named selkie in a
+#     generated /etc/passwd with the shell spec's HOME, under `droidc enter`
+#     without a pid namespace (Android has none), then setpriv to that uid.
+#     droidc's own tests found proot unreliable on GitHub runners.
+#   - Selkie's writable /tmp, /run and /dev/shm, its resolv.conf, hostname and
+#     /etc/localtime, the shell spec's environment plus TZ and the adb socket.
+#   - Selkie's processes: the user-services keeper, a terminal
+#     (`supervise -- bash -l`), each app on its own (`supervise --systemd auto
+#     -- argv`) and the graphical session (`supervise --session ...`), each with
+#     the environment Selkie gives it.
+#   - Selkie's compositor is a headless sway on the host at $XDG_RUNTIME_DIR/
+#     wayland-0, shm only like Selkie's. grim reads its frames and swaymsg its
+#     windows.
+# Not covered: the guest's sudo (Selkie's spawn-server), Android's hidden /proc
+# entries and SELinux, sound, and input.
+#
+# Every check runs and the gate fails at the end with all problems listed.
 set -euo pipefail
 
+[[ $# -eq 4 ]] || { sed -n '6,14p' "$0"; exit 2; }
 D=$(readlink -f "$1")
 REF=$2
 SESSION=$3
+IMAGE=$4
+HERE=$(cd "$(dirname "$0")" && pwd)
+REPO=$(dirname "$HERE")
 WORK=$(readlink -f "${GATE_WORK:-$(mktemp -d)}")
 ROOT=$WORK/root
 LOG=$WORK/droidc.log
 U=$(id -u)
 G=$(id -g)
+# The device's time zone, as Selkie reads it from Android.
+ZONE=America/Denver
 mkdir -p "$WORK"
 : >"$LOG"
 
-fail() {
-  # droidc's own logs from the guest's runtime dir, for the uploaded artifact.
-  if [[ -n "${RUN:-}" && -d "$RUN/droidc" ]]; then
-    cp "$RUN"/droidc/*.log "$WORK"/ 2>/dev/null || true
-    for l in "$RUN"/droidc/*.log; do [[ -f "$l" ]] && { echo "== $(basename "$l") (tail)"; tail -n 40 "$l"; }; done
-  fi
-  echo "::error::droidc gate ($REF): $*" >&2
-  exit 1
+PROBLEMS=()
+declare -A BG=()
+SWAY_PID=
+GUEST=
+
+section() { echo "== $*"; }
+problem() {
+  echo "::error::droidc gate ($IMAGE): $*" >&2
+  PROBLEMS+=("$*")
 }
 J() { "$D" --root "$ROOT" --json "$@" | tee -a "$LOG" | tail -n1; }
-section() { echo "== $*"; }
 
-case "$SESSION" in none | screencast | wayland) ;; *) fail "unknown SESSION '$SESSION'" ;; esac
+cleanup() {
+  local name
+  for name in "${!BG[@]}"; do gstop "$name" quiet; done
+  if [[ -n "$SWAY_PID" ]]; then kill "$SWAY_PID" 2>/dev/null || true; fi
+  # droidc's own logs from the guest's runtime dirs, for the uploaded artifact.
+  if [[ -n "$GUEST" && -d "$GUEST/run" ]]; then
+    while IFS= read -r l; do
+      sudo cp "$l" "$WORK/guest-$(basename "$(dirname "$l")")-$(basename "$l")" 2>/dev/null || true
+    done < <(sudo find "$GUEST/run" -name '*.log' -type f 2>/dev/null)
+    sudo chown "$U:$G" "$WORK"/guest-*.log 2>/dev/null || true
+  fi
+}
+
+finish() {
+  cleanup
+  if [[ ${#PROBLEMS[@]} -gt 0 ]]; then
+    echo
+    echo "droidc gate failed for $REF (${#PROBLEMS[@]}):"
+    printf '  - %s\n' "${PROBLEMS[@]}"
+    exit 1
+  fi
+  echo "droidc gate passed: $REF"
+  exit 0
+}
+
+fatal() {
+  problem "$*"
+  finish
+}
+
+case "$SESSION" in none | screencast | wayland) ;; *) fatal "unknown SESSION '$SESSION'" ;; esac
 
 section "droidc platform"
 "$D" --json platform | tail -n1
@@ -53,148 +104,426 @@ section "droidc platform"
 section "switch $REF"
 args=(switch "$REF")
 [[ "${GATE_UNSIGNED:-0}" == 1 ]] && args+=(--insecure-allow-unsigned)
-R=$(J "${args[@]}") || fail "switch failed: $(tail -n3 "$LOG")"
-echo "$R" | jq -e '.ok == true' >/dev/null || fail "switch: $R"
+R=$(J "${args[@]}") || fatal "switch failed: $(tail -n3 "$LOG")"
+echo "$R" | jq -e '.ok == true' >/dev/null || fatal "switch: $R"
 echo "$R" | jq -c '.data.deployment.stats'
 RF=$ROOT/current/rootfs
-grep -q '^NAME="Pinniped OS"' "$RF/usr/lib/os-release" || fail "not a Pinniped OS image (os-release)"
+grep -q '^NAME="Pinniped OS"' "$RF/usr/lib/os-release" || fatal "not a Pinniped OS image (os-release)"
 grep -E '^(PRETTY_NAME|VARIANT_ID|IMAGE_VERSION)=' "$RF/usr/lib/os-release"
-[[ ! -e "$RF/usr/bin/droidc" && ! -L "$RF/usr/bin/droidc" ]] || fail "the image ships /usr/bin/droidc"
+[[ ! -e "$RF/usr/bin/droidc" && ! -L "$RF/usr/bin/droidc" ]] || problem "the image ships /usr/bin/droidc"
 
-section "session droidc finds"
+section "catalog entry"
+python3 "$REPO/.github/scripts/catalog.py" "$REPO/images.toml" >"$WORK/catalog.json"
+ENTRY=$(jq -c --arg id "$IMAGE" '.images[] | select(.id == $id)' "$WORK/catalog.json")
+[[ -n "$ENTRY" ]] || fatal "no $IMAGE in the catalog"
+echo "$ENTRY"
+[[ "$(jq -r .platform <<<"$ENTRY")" == droidc ]] || problem "$IMAGE isn't a droidc entry in the catalog"
+[[ "$(jq -r .ref <<<"$ENTRY" | sed 's#.*/##')" == "${REF##*/}" ]] ||
+  problem "the catalog lists $IMAGE as $(jq -r .ref <<<"$ENTRY"), the gate started $REF"
+[[ "$(jq -r .session <<<"$ENTRY")" == "$SESSION" ]] ||
+  problem "the catalog says $IMAGE starts a $(jq -r .session <<<"$ENTRY") session, the gate expects $SESSION"
+
+section "sessions, and which one Selkie starts on each device"
 S=$(J session show)
 echo "$S" | jq -c .data
 renderer=$(echo "$S" | jq -r '.data.renderer // "none"')
-[[ "$renderer" == "$SESSION" ]] || fail "default session renderer is '$renderer', want '$SESSION' ($(J session list | jq -c '.data'))"
+[[ "$renderer" == "$SESSION" ]] || problem "default session renderer is '$renderer', want '$SESSION'"
+J session list | jq '.data' >"$WORK/sessions.json"
+OUT=$(python3 "$HERE/selkie.py" sessions "$WORK/sessions.json" "$WORK/catalog.json" "$IMAGE") || true
+grep -v '^FAIL: ' <<<"$OUT" || true
+while IFS= read -r l; do problem "${l#FAIL: }"; done < <(grep '^FAIL: ' <<<"$OUT" || true)
+SID=$(sed -n 's/^first-device-session=//p' <<<"$OUT")
+FIRST_DEVICE=$(jq -r '.form_factors[0] // "phone"' <<<"$ENTRY")
 
-# The guest user: the runner's uid, as Selkie runs the guest as the app uid.
-# droidc keeps /home outside the deployment, at $ROOT/home, so files put there
-# on the host are in the guest's /home.
-GH=$ROOT/home/gate
-RUN=$ROOT/home/.gate-run
-mkdir -p "$GH" "$RUN"
-chmod 0700 "$RUN"
-cp "$RF/etc/passwd" "$WORK/passwd"
-cp "$RF/etc/group" "$WORK/group"
-echo "gate:x:$U:$G:droidc gate:/home/gate:/bin/bash" >>"$WORK/passwd"
-echo "gate:x:$G:" >>"$WORK/group"
+# --- The guest, set up as Selkie sets it up (GuestFiles.kt, ProotCommandBuilder.kt)
+section "guest setup (Selkie's proot mode)"
+SPEC=$(J shell-spec --launcher chroot)
+echo "$SPEC" | jq -c '.data | {cwd, env, binds, systemd}'
+GUEST=$WORK/guest
+GEN=$GUEST/generated
+RUNTIME=$GUEST/run/user/$U
+mkdir -p "$GUEST/tmp/gate" "$GUEST/shm" "$GUEST/run/droidc" "$RUNTIME" "$GEN"
+chmod 1777 "$GUEST/tmp" "$GUEST/shm"
+chmod 0777 "$GUEST/tmp/gate"
+chmod 0700 "$RUNTIME"
 
-# Selkie's guest has droidc's LD_PRELOAD shims at /usr/lib/droidc; without
-# them supervise runs the session without systemd --user and its journal.
-SHIMS=()
+# resolv.conf: the device's DNS servers, else Selkie's defaults.
+servers=$(awk '/^nameserver/ && $2 !~ /^127\./ {print $2}' /run/systemd/resolve/resolv.conf 2>/dev/null || true)
+[[ -n "$servers" ]] || servers=$'1.1.1.1\n8.8.8.8'
+sed 's/^/nameserver /' <<<"$servers" >"$GEN/resolv.conf"
+
+# passwd and group: the image's own plus the app uid, only if the image lacks it.
+HOMEDIR=$(jq -r '.data.env.HOME // "/root"' <<<"$SPEC")
+cp "$RF/etc/passwd" "$GEN/passwd"
+cp "$RF/etc/group" "$GEN/group"
+awk -F: -v u="$U" '$3 == u {f=1} END {exit !f}' "$GEN/passwd" ||
+  echo "selkie:x:$U:$G:Selkie:$HOMEDIR:/bin/bash" >>"$GEN/passwd"
+awk -F: -v g="$G" '$3 == g {f=1} END {exit !f}' "$GEN/group" ||
+  echo "selkie:x:$G:" >>"$GEN/group"
+grep -E "^[^:]*:x:$U:" "$GEN/passwd"
+echo selkie >"$GEN/hostname"
+if [[ -f "$RF/usr/share/zoneinfo/$ZONE" ]]; then
+  cp "$RF/usr/share/zoneinfo/$ZONE" "$GEN/localtime"
+else
+  problem "the image has no tzdata for $ZONE: /etc/localtime stays unset"
+fi
+
+# Selkie's binds, in its order, then the shell spec's again: `droidc enter`
+# applies the spec's binds before these, and Selkie's /run would hide
+# /run/droidc/root.
+ENTER=(--bind "$D:/usr/bin/droidc")
 for shim in cgshim ifshim; do
   so=$(dirname "$D")/$shim.so
-  [[ -f "$so" ]] && SHIMS+=(--bind "$so:/usr/lib/droidc/$shim.so")
+  if [[ -f "$so" ]]; then ENTER+=(--bind "$so:/usr/lib/droidc/$shim.so"); else problem "no $shim.so next to $D"; fi
 done
-[[ ${#SHIMS[@]} -gt 0 ]] || echo "warn: no droidc shims next to $D, the session runs without systemd --user"
-
-# `supervise --systemd` needs the launcher to bind droidc's writable cgroup
-# stand-in over /sys/fs/cgroup (the shell spec's systemd.binds): cgshim fakes
-# cgroup2 on that plain directory. `droidc enter` mounts the kernel's cgroup2
-# there instead, which the gate user cannot write, so bind the spec's dirs as
-# Selkie does, owned by the guest user.
-SDBINDS=()
 while IFS=$'\t' read -r host guest; do
   [[ -n "$host" ]] || continue
-  mkdir -p "$host" && chown "$U:$G" "$host"
-  SDBINDS+=(--bind "$host:$guest")
-done < <(J shell-spec --launcher chroot | jq -r '.data.systemd.binds[]? | [.host, .guest] | @tsv')
-[[ ${#SDBINDS[@]} -gt 0 ]] || echo "warn: the shell spec has no systemd binds"
+  mkdir -p "$host"
+  chown "$U:$G" "$host"
+  ENTER+=(--bind "$host:$guest")
+done < <(jq -r '.data.systemd.binds[]? | [.host, .guest] | @tsv' <<<"$SPEC")
+ENTER+=(--bind "$GUEST/tmp:/tmp" --bind "$GUEST/run:/run" --bind "$GUEST/shm:/dev/shm"
+  --bind "$GEN/resolv.conf:/etc/resolv.conf")
+for f in group hostname localtime passwd; do
+  [[ -f "$GEN/$f" ]] && ENTER+=(--bind "$GEN/$f:/etc/$f")
+done
+while IFS=$'\t' read -r host guest; do
+  [[ -n "$host" ]] && ENTER+=(--bind "$host:$guest")
+done < <(jq -r '.data.binds[]? | [.host, .guest] | @tsv' <<<"$SPEC")
 
-# Run a script in the guest, as the gate user, in a login shell. The launcher's
-# /run is a root-owned tmpfs. Under Selkie the app uid owns the whole guest, so
-# droidc's journal stand-in and the buses make their sockets there: give /run
-# (this namespace's own tmpfs, not the host's) to the gate user first.
-guest() {
-  local script=$1; shift
-  install -m 0755 "$script" "$GH/.gate-step"
-  sudo "$D" --root "$ROOT" enter \
-    --bind "$D:/usr/bin/droidc" \
-    "${SHIMS[@]}" \
-    "${SDBINDS[@]}" \
-    --bind "$WORK/passwd:/etc/passwd" \
-    --bind "$WORK/group:/etc/group" \
-    -- /bin/sh -c 'chown "$1" /run && shift && exec "$@"' sh "$U:$G" \
-    /usr/bin/setpriv --reuid="$U" --regid="$G" --clear-groups -- \
-    /usr/bin/env -i DROIDC_ROOT=/run/droidc/root HOME=/home/gate USER=gate LOGNAME=gate SHELL=/bin/bash TERM=dumb \
-    LANG=C.UTF-8 PATH=/usr/local/bin:/usr/bin:/usr/sbin XDG_RUNTIME_DIR=/home/.gate-run "$@" \
-    /bin/bash -l -i /home/gate/.gate-step 2>&1
+# The guest's environment: the shell spec's, then the device's TZ and LANG and
+# the adb socket where the image sets none (ProotCommandBuilder.environment).
+ENV=()
+while IFS= read -r kv; do ENV+=("$kv"); done < <(jq -r '.data.env | to_entries[] | "\(.key)=\(.value)"' <<<"$SPEC")
+has_env() { printf '%s\n' "${ENV[@]}" | grep -q "^$1="; }
+has_env TZ || ENV+=("TZ=$ZONE")
+has_env LANG || ENV+=("LANG=C.UTF-8")
+has_env ADB_SERVER_SOCKET || ENV+=("ADB_SERVER_SOCKET=localfilesystem:/run/droidc-adb.sock")
+CWD=$(jq -r '.data.cwd // "/"' <<<"$SPEC")
+# What Selkie adds for each kind of process (a debug build's diagnostics
+# included, so CI has the journal).
+DIAG=(DROIDC_JOURNAL=stderr DROIDC_SYSTEMD_STDIO=inherit DROIDC_SYSTEMD_LOG_LEVEL=info)
+SESSION_DEFAULTS=(LIBGL_ALWAYS_SOFTWARE=1 PIPEWIRE_REMOTE=pipewire-0-manager)
+JOIN=(DROIDC_USER_SERVICES_WAIT=10)
+WAYLAND_ONLY=(XDG_SESSION_TYPE=wayland GDK_BACKEND=wayland QT_QPA_PLATFORM=wayland SDL_VIDEODRIVER=wayland
+  MOZ_ENABLE_WAYLAND=1 ELECTRON_OZONE_PLATFORM_HINT=wayland)
+
+# The command line for one guest process: [K=V ...] argv.
+guest_cmd() {
+  local extra=()
+  while [[ $# -gt 0 && "$1" =~ ^[A-Za-z_][A-Za-z0-9_]*= ]]; do extra+=("$1"); shift; done
+  GUEST_CMD=(sudo env DROIDC_ENTER_NO_NS=pid "$D" --root "$ROOT" enter "${ENTER[@]}" --
+    /usr/bin/setpriv --reuid="$U" --regid="$G" --clear-groups --
+    /usr/bin/env -i "${ENV[@]}" "${extra[@]}" /bin/sh -c 'cd "$0" 2>/dev/null; exec "$@"' "$CWD" "$@")
+}
+# Run one in the foreground; its output is ours.
+gx() {
+  guest_cmd "$@"
+  "${GUEST_CMD[@]}" 2>&1
+}
+# Start one in the background as NAME, its output in $WORK/NAME.log.
+gbg() {
+  local name=$1
+  shift
+  guest_cmd "$@"
+  "${GUEST_CMD[@]}" >"$WORK/$name.log" 2>&1 &
+  BG[$name]=$!
+}
+alive() { [[ -n "${BG[$1]:-}" ]] && kill -0 "${BG[$1]}" 2>/dev/null; }
+# Stop NAME as Selkie does when its window closes: TERM to the launcher.
+gstop() {
+  local name=$1 pid=${BG[$1]:-}
+  [[ -n "$pid" ]] || return 0
+  unset "BG[$name]"
+  sudo kill -TERM "$pid" 2>/dev/null || true
+  for _ in $(seq 50); do kill -0 "$pid" 2>/dev/null || break; sleep 0.2; done
+  sudo kill -KILL "$pid" 2>/dev/null || true
+  wait "$pid" 2>/dev/null || true
+  [[ "${2:-}" == quiet ]] || echo "stopped $name"
+}
+tail_log() {
+  echo "== $1.log (tail)"
+  tail -n "${2:-40}" "$WORK/$1.log" 2>/dev/null || true
 }
 
-section "terminal: brew, BROWSER, tools (first login)"
-cat >"$WORK/basics.sh" <<'GUEST'
-set -u
-fail() { echo "FAIL: $*"; exit 1; }
-[ "$(id -u)" != 0 ] || fail "running as root"
-command -v brew >/dev/null || fail "brew is not on PATH after the first login"
-brew --version | head -n1
-[ "${BROWSER:-}" = /usr/libexec/pinniped-os/droidc-browser ] || fail "BROWSER is '${BROWSER:-}'"
-# No Android here, so droidc open fails and droidc-browser prints the link.
-out=$(timeout 30 "$BROWSER" https://example.org/droidc-gate 2>&1) || fail "BROWSER exited $?: $out"
-case "$out" in *https://example.org/droidc-gate*) ;; *) fail "BROWSER lost the link: $out" ;; esac
-for t in git gh rg jq make gcc node python3 ssh adb xdg-open; do
-  command -v "$t" >/dev/null || fail "$t is missing"
+section "the user-services keeper (droidc user-services --systemd auto --stay)"
+gbg keeper "${DIAG[@]}" "${SESSION_DEFAULTS[@]}" /usr/bin/droidc user-services --systemd auto --stay
+for _ in $(seq 120); do
+  [[ -S "$RUNTIME/bus" ]] && break
+  alive keeper || break
+  sleep 0.5
 done
-echo "basics OK"
-GUEST
-OUT=$(guest "$WORK/basics.sh") || true
-echo "$OUT"
-grep -q '^basics OK$' <<<"$OUT" || fail "terminal checks failed"
+if [[ -S "$RUNTIME/bus" ]]; then
+  echo "the session bus is up"
+else
+  tail_log keeper 60
+  problem "the keeper didn't bring up the session bus in 60s$(alive keeper || echo ' (it exited)')"
+fi
 
-case "$SESSION" in
-none)
-  echo "No graphical session, as expected"
-  ;;
-screencast)
-  section "start the session (headless compositor, one frame through droidc's bridge)"
-  cat >"$WORK/session.sh" <<'GUEST'
+# --- The terminal
+section "terminal: who, where, brew install, BROWSER, tools (first login)"
+[[ "$SESSION" == screencast ]] && touch "$GUEST/tmp/gate/introspect"
+cat >"$GUEST/tmp/gate/terminal.sh" <<'GUEST'
 set -u
-rm -f /home/gate/frame.png
-DROIDC_JOURNAL=stderr DROIDC_SYSTEMD_STDIO=inherit \
-  timeout 300 droidc supervise --session --systemd auto -- droidc bridge --dump-frame /home/gate/frame.png --timeout 180
-echo "supervise exited $?"
-GUEST
-  OUT=$(guest "$WORK/session.sh") || true
-  echo "$OUT" | tail -n 60
-  [[ -s "$GH/frame.png" ]] || fail "the session showed no frame"
-  head -c 8 "$GH/frame.png" | od -An -tx1 | grep -q '89 50 4e 47' || fail "frame.png is not a PNG"
-  echo "Session started: $(stat -c %s "$GH/frame.png") byte frame"
-  ;;
-wayland)
-  section "start the session (nested in a headless weston, as in Selkie's compositor)"
-  XDG_RUNTIME_DIR=$RUN weston --backend=headless --renderer=pixman \
-    --width=1080 --height=2340 --socket=wayland-host --idle-time=0 >"$WORK/weston.log" 2>&1 &
-  WPID=$!
-  trap 'kill $WPID 2>/dev/null || true' EXIT
-  for _ in $(seq 50); do [[ -S "$RUN/wayland-host" ]] && break; sleep 0.2; done
-  [[ -S "$RUN/wayland-host" ]] || { cat "$WORK/weston.log"; fail "weston did not start"; }
-  cat >"$WORK/session.sh" <<'GUEST'
-set -u
-# The session's extra client: wait for the shell to come up and stay up.
-cat >/home/gate/.gate-wait <<'WAIT'
-for i in $(seq 120); do
-  if pgrep -x phosh >/dev/null; then
-    sleep 10
-    pgrep -x phosh >/dev/null && { echo "phosh up"; exit 0; }
-    echo "phosh exited"; exit 1
+P() { echo "PROBLEM: $*"; }
+[ "$(id -un)" = selkie ] || P "the guest user is $(id -un), not selkie"
+[ "$(id -u)" != 0 ] || P "the terminal runs as root"
+home=$(getent passwd "$(id -u)" | cut -d: -f6)
+[ "$HOME" = "$home" ] || P "HOME is $HOME, passwd says $home"
+[ -w "$HOME" ] || P "HOME ($HOME) isn't writable"
+[ "$(cat /etc/hostname)" = selkie ] || P "/etc/hostname is $(cat /etc/hostname)"
+case "$(date +%Z)" in MST | MDT) ;; *) P "the clock is in $(date +%Z), not the device's America/Denver" ;; esac
+[ -n "${XDG_RUNTIME_DIR:-}" ] && [ -w "$XDG_RUNTIME_DIR" ] || P "XDG_RUNTIME_DIR (${XDG_RUNTIME_DIR:-unset}) isn't writable"
+[ -n "${DBUS_SESSION_BUS_ADDRESS:-}" ] || P "the terminal has no session bus"
+getent hosts formulae.brew.sh >/dev/null || P "DNS doesn't resolve formulae.brew.sh"
+
+if command -v brew >/dev/null; then
+  brew --version | head -n1
+  prefix=$(brew --prefix)
+  mkdir -p "$prefix/var/homebrew/locks" 2>/dev/null || P "brew can't write $prefix/var/homebrew"
+  ro=$(find "$prefix" ! -type l ! -perm -u+w -print -quit 2>/dev/null)
+  [ -z "$ro" ] || P "the Homebrew prefix isn't writable: $ro"
+  # A real install, as a tester's first `brew install` would be.
+  out=$(timeout 900 brew install hello 2>&1)
+  rc=$?
+  echo "$out" | tail -n 25
+  if [ "$rc" = 0 ]; then
+    got=$(hello 2>&1)
+    [ "$got" = "Hello, world!" ] || P "brew installed hello, but it printed: $got"
+    brew uninstall hello >/dev/null 2>&1 || P "brew uninstall hello failed"
+  else
+    why=$(echo "$out" | grep -m1 -iE 'error|permission|denied' || echo "$out" | tail -n1)
+    P "brew install hello failed ($rc): $why"
   fi
-  sleep 1
-done
-echo "phosh never started"; exit 1
-WAIT
-# phosh-session differs between phosh releases: show what this one runs.
-echo "== $(command -v phosh-session)"; sed -n '1,80p' "$(command -v phosh-session)" 2>/dev/null || true
-# CI has no journal to read later: print what reaches droidc's journal
-# stand-in and the units' own output.
-WAYLAND_DISPLAY=wayland-host WLR_RENDERER=pixman DROIDC_JOURNAL=stderr DROIDC_SYSTEMD_STDIO=inherit \
-  timeout 300 droidc supervise --session --systemd auto -- /bin/bash /home/gate/.gate-wait
-echo "supervise exited $?"
-GUEST
-  OUT=$(guest "$WORK/session.sh") || true
-  echo "$OUT" | tail -n 150
-  grep -q '^phosh up$' <<<"$OUT" || { echo "== weston.log (tail)"; tail -n 20 "$WORK/weston.log"; fail "the session did not start"; }
-  grep -q '^supervise exited 0$' <<<"$OUT" || fail "supervise did not exit cleanly"
-  ;;
-esac
+else
+  P "brew is not on PATH after the first login"
+fi
 
-echo "droidc gate passed: $REF"
+[ "${BROWSER:-}" = /usr/libexec/pinniped-os/droidc-browser ] || P "BROWSER is '${BROWSER:-}'"
+# No Android here, so droidc open fails and droidc-browser prints the link.
+out=$(timeout 30 "${BROWSER:-false}" https://example.org/droidc-gate 2>&1) || P "BROWSER exited $?: $out"
+case "$out" in *https://example.org/droidc-gate*) ;; *) P "BROWSER lost the link: $out" ;; esac
+for t in git gh rg jq make gcc node python3 ssh adb xdg-open flatpak; do
+  command -v "$t" >/dev/null || P "$t is missing"
+done
+if command -v flatpak >/dev/null; then
+  flatpak remotes --columns=name 2>&1 | grep -qx flathub || P "Flathub isn't a Flatpak remote: $(flatpak remotes 2>&1 | head -n3)"
+fi
+# Lets the gate list GNOME Shell's windows later (org.gnome.Shell.Introspect).
+if [ -f /tmp/gate/introspect ]; then
+  gsettings set org.gnome.shell introspect true || P "couldn't turn on GNOME Shell's window list for the gate"
+fi
+echo "terminal done"
+GUEST
+OUT=$(gx "${JOIN[@]}" /usr/bin/droidc supervise -- /bin/bash -l -i /tmp/gate/terminal.sh) || true
+echo "$OUT" | tail -n 80
+while IFS= read -r l; do problem "terminal: ${l#PROBLEM: }"; done < <(grep '^PROBLEM: ' <<<"$OUT" || true)
+grep -q '^terminal done$' <<<"$OUT" || problem "the terminal didn't finish its checks"
+
+if [[ "$SESSION" == none ]]; then
+  echo "No graphical session, as expected"
+  finish
+fi
+
+# --- Selkie's compositor, on the host
+case "$SESSION" in
+screencast) W=1600 H=1000 APPS=(org.gnome.TextEditor.desktop org.gnome.Nautilus.desktop org.gnome.Ptyxis.desktop) ;;
+wayland) W=1080 H=2340 APPS=(org.gnome.TextEditor.desktop org.gnome.Nautilus.desktop org.gnome.Console.desktop) ;;
+esac
+section "Selkie's compositor: headless sway at ${W}x${H}, wayland-0"
+cat >"$WORK/sway.conf" <<CONF
+output * mode --custom ${W}x${H}
+default_border none
+default_floating_border none
+focus_on_window_activation focus
+xwayland disable
+CONF
+env -u WAYLAND_DISPLAY -u DISPLAY XDG_RUNTIME_DIR="$RUNTIME" WLR_BACKENDS=headless WLR_RENDERER=pixman \
+  WLR_LIBINPUT_NO_DEVICES=1 sway -c "$WORK/sway.conf" >"$WORK/sway.log" 2>&1 &
+SWAY_PID=$!
+for _ in $(seq 50); do
+  [[ -S "$RUNTIME/wayland-0" ]] && compgen -G "$RUNTIME/sway-ipc.*.sock" >/dev/null && break
+  sleep 0.2
+done
+[[ -S "$RUNTIME/wayland-0" ]] || { tail -n 30 "$WORK/sway.log"; fatal "sway did not start on wayland-0"; }
+SWAYSOCK=$(compgen -G "$RUNTIME/sway-ipc.*.sock" | head -n1)
+export SWAYSOCK
+swaymsg -t get_outputs | jq -c '.[] | {name, rect}'
+
+views() {
+  swaymsg -t get_tree | jq -c '[.. | objects | select(.pid? != null and (.type == "con" or .type == "floating_con"))
+    | {app_id, class: .window_properties.class?, name, pid, rect}]'
+}
+# shot NAME: the compositor's frame as $WORK/NAME.ppm and .png.
+shot() {
+  XDG_RUNTIME_DIR=$RUNTIME WAYLAND_DISPLAY=wayland-0 grim -t ppm "$WORK/$1.ppm" 2>>"$WORK/grim.log" || return 1
+  python3 "$HERE/frame.py" png "$WORK/$1.ppm" "$WORK/$1.png"
+}
+blank() { ! python3 "$HERE/frame.py" stats "$WORK/$1.ppm" >"$WORK/$1.json"; }
+changed() { python3 "$HERE/frame.py" diff "$WORK/$1.ppm" "$WORK/$2.ppm" "${3:-0.03}" >"$WORK/$2-diff.json"; }
+
+shot empty || fatal "grim can't read sway's frames: $(tail -n3 "$WORK/grim.log")"
+blank empty || problem "the frame check is broken: sway's empty output doesn't count as blank ($(cat "$WORK/empty.json"))"
+
+# --- Apps on their own, as Selkie's Apps tab opens them
+section "apps on their own (supervise --systemd auto -- argv)"
+J apps | jq '.data' >"$WORK/apps.json"
+jq -r '.apps[] | "\(.id)\t\(.name)"' "$WORK/apps.json" | head -n 60
+mapfile -t CANDIDATES < <(python3 "$HERE/selkie.py" apps "$WORK/apps.json" "${APPS[@]}")
+OPENED=0
+TRIED=0
+for c in "${CANDIDATES[@]}"; do
+  id=$(jq -r .id <<<"$c")
+  stem=${id%.desktop}
+  echo "-- $id: $(jq -c '{argv, alone, dbus, wm_class, icon}' <<<"$c")"
+  if [[ "$(jq -r .alone <<<"$c")" != true ]]; then
+    problem "$id: Selkie's Apps tab can't open it on its own"
+    continue
+  fi
+  icon=$(jq -r '.icon // empty' <<<"$c")
+  [[ -n "$icon" && -f "$icon" ]] || problem "$id: droidc found no icon file for Selkie to show"
+  TRIED=$((TRIED + 1))
+  mapfile -t argv < <(jq -r '.argv[]' <<<"$c")
+  wm=$(jq -r '.wm_class // empty' <<<"$c")
+  name=app-$stem
+  gbg "$name" "${DIAG[@]}" "${SESSION_DEFAULTS[@]}" "${JOIN[@]}" "${WAYLAND_ONLY[@]}" WAYLAND_DISPLAY=wayland-0 \
+    /usr/bin/droidc supervise --systemd auto -- "${argv[@]}"
+  seen=
+  for _ in $(seq 120); do
+    if views | jq -e --arg a "$stem" --arg w "$wm" '
+      def lc: (. // "") | ascii_downcase;
+      any(.[]; (.app_id | lc) == ($a | lc) or ($w != "" and ((.app_id | lc) == ($w | lc) or (.class | lc) == ($w | lc))))' >/dev/null; then
+      seen=1
+      break
+    fi
+    alive "$name" || break
+    sleep 1
+  done
+  if [[ -z "$seen" ]]; then
+    echo "windows: $(views)"
+    tail_log "$name" 60
+    problem "$id opened no window in 120s$(alive "$name" || echo ' (its process exited)')"
+    gstop "$name"
+    continue
+  fi
+  sleep 4 # its first frames
+  echo "window: $(views | jq -c '.[0] | {app_id, name, rect}')"
+  if ! shot "$name"; then
+    problem "$id: grim failed"
+  elif blank "$name"; then
+    problem "$id's window is blank ($(cat "$WORK/$name.json"))"
+  elif ! changed empty "$name" 0.2; then
+    problem "$id's window barely covers the screen ($(cat "$WORK/$name-diff.json"))"
+  else
+    echo "$id shows: $(jq -c '{dominant, colours}' "$WORK/$name.json")"
+    OPENED=$((OPENED + 1))
+  fi
+  gstop "$name"
+  for _ in $(seq 20); do
+    [[ "$(views | jq length)" == 0 ]] && break
+    sleep 0.5
+  done
+done
+echo "opened $OPENED of $TRIED apps"
+[[ $TRIED -ge 2 ]] || problem "only $TRIED of ${APPS[*]} are in the image for Selkie's Apps tab"
+
+# --- The graphical session, as Selkie starts it
+section "the session Selkie starts on a $FIRST_DEVICE: ${SID:-none} (supervise --session)"
+if [[ -z "$SID" || "$SID" == - ]]; then
+  problem "Selkie would start no session on a $FIRST_DEVICE"
+  finish
+fi
+gbg session "${DIAG[@]}" "${SESSION_DEFAULTS[@]}" "${JOIN[@]}" WAYLAND_DISPLAY=wayland-0 \
+  /usr/bin/droidc supervise --session --systemd auto --session-id "$SID" --width "$W" --height "$H" --scale 1
+up=
+for i in $(seq 100); do
+  sleep 3
+  alive session || break
+  [[ "$(views | jq length)" -gt 0 ]] || continue
+  shot session-start || continue
+  if ! blank session-start; then
+    up=$((i * 3))
+    break
+  fi
+done
+if [[ -z "$up" ]]; then
+  echo "windows: $(views)"
+  tail_log session 150
+  if alive session; then problem "the $SID session showed nothing in 300s"; else problem "the $SID session exited before it showed anything"; fi
+  finish
+fi
+echo "the session showed its first frame after ${up}s: $(views | jq -c '[.[] | {app_id, name}]')"
+sleep 20 # the shell settles: animations, the overview, first-run dialogs
+shot session || problem "grim failed on the session"
+if blank session; then problem "the session's screen went blank ($(cat "$WORK/session.json"))"; fi
+alive session || { tail_log session 150; fatal "the $SID session exited after its first frame"; }
+
+# The session's own compositor socket, for its apps.
+SOCK=
+for s in "$RUNTIME"/wayland-[1-9]*; do
+  [[ -S "$s" && ( -z "$SOCK" || "$s" -nt "$RUNTIME/$SOCK" ) ]] && SOCK=$(basename "$s")
+done
+[[ -n "$SOCK" ]] || problem "the session made no Wayland socket of its own"
+echo "session socket: ${SOCK:-none}"
+case "$SESSION" in screencast) SHELL_PROC=gnome-shell ;; wayland) SHELL_PROC=phosh ;; esac
+pgrep -u "$U" -x "$SHELL_PROC" >/dev/null || problem "no $SHELL_PROC process in the session"
+
+gnome_windows() {
+  gx DBUS_SESSION_BUS_ADDRESS="unix:path=/run/user/$U/bus" XDG_RUNTIME_DIR="/run/user/$U" \
+    gdbus call --session --dest org.gnome.Shell --object-path /org/gnome/Shell/Introspect \
+    --method org.gnome.Shell.Introspect.GetWindows
+}
+
+section "apps in the session"
+prev=session
+SOPENED=0
+STRIED=0
+for c in "${CANDIDATES[@]}"; do
+  [[ -n "$SOCK" ]] || break
+  id=$(jq -r .id <<<"$c")
+  path=$(jq -r .path <<<"$c")
+  stem=${id%.desktop}
+  name=session-$stem
+  STRIED=$((STRIED + 1))
+  # As the session's own launcher would: gio launch, on the session's display.
+  gbg "launch-$stem" "${JOIN[@]}" WAYLAND_DISPLAY="$SOCK" XDG_SESSION_TYPE=wayland \
+    /usr/bin/droidc supervise -- /bin/sh -c 'gio launch "$1" || exit 1; exec sleep 900' sh "$path"
+  ok=
+  for _ in $(seq 40); do
+    sleep 3
+    shot "$name" || continue
+    if changed "$prev" "$name"; then
+      if [[ "$SESSION" != screencast ]] || gnome_windows | grep -q "'app-id': <'$id'>"; then
+        ok=1
+        break
+      fi
+    fi
+    alive "launch-$stem" || break
+  done
+  if [[ -z "$ok" ]]; then
+    tail_log "launch-$stem" 30
+    [[ "$SESSION" != screencast ]] || echo "GNOME's windows: $(gnome_windows | head -c 2000)"
+    problem "$id didn't show in the $SID session in 120s ($(cat "$WORK/$name-diff.json" 2>/dev/null || echo 'no frame'))"
+    continue
+  fi
+  sleep 4
+  shot "$name" || true
+  if blank "$name"; then
+    problem "the session went blank after opening $id ($(cat "$WORK/$name.json"))"
+  else
+    echo "$id shows in the session: $(jq -c .changed "$WORK/$name-diff.json") of the screen changed"
+    SOPENED=$((SOPENED + 1))
+  fi
+  prev=$name
+done
+echo "opened $SOPENED of $STRIED apps in the session"
+
+section "the session after its apps"
+sleep 5
+shot session-end || problem "grim failed on the session's last frame"
+if blank session-end; then problem "the session ended up blank ($(cat "$WORK/session-end.json"))"; fi
+alive session || { tail_log session 150; problem "the $SID session exited while its apps opened"; }
+pgrep -u "$U" -x "$SHELL_PROC" >/dev/null || problem "$SHELL_PROC exited while the apps opened"
+[[ "$SESSION" != screencast ]] || echo "GNOME's windows: $(gnome_windows | head -c 1500)"
+[[ ${#PROBLEMS[@]} -eq 0 ]] || tail_log session 80
+finish
