@@ -116,6 +116,19 @@ class Plan(unittest.TestCase):
         mine = GREEN + [{"type": "StatusContext", "name": "Merge order", "state": "PENDING"}]
         self.assertEqual(let_in([pr(1, "risk: low", "complexity: S", checks=mine)]), [1])
 
+    def test_own_jobs_are_not_checks(self):
+        for name in ("Rank pull requests", "merge-order / Rank pull requests",
+                     "Mark the batch as in order"):
+            mine = GREEN + [{"type": "CheckRun", "name": name, "status": "COMPLETED",
+                             "conclusion": "CANCELLED"}]
+            self.assertEqual(let_in([pr(1, "risk: low", "complexity: S", checks=mine)]), [1])
+
+    def test_cancelled_check_waits(self):
+        cancelled = GREEN + [{"type": "CheckRun", "name": "monk:45 (x86_64)",
+                              "status": "COMPLETED", "conclusion": "CANCELLED"}]
+        p = pr(1, checks=cancelled)
+        self.assertEqual(p.blocker(), "Waiting for checks to pass")
+
     def test_descriptions_fit(self):
         prs = [pr(n, "priority: P2", "risk: low", "complexity: S") for n in range(1, 9)]
         for _, description in plan(prs).values():
