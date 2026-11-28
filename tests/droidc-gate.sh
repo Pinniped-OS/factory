@@ -70,6 +70,7 @@ cleanup() {
   local name
   for name in "${!BG[@]}"; do gstop "$name" quiet; done
   if [[ -n "$SWAY_PID" ]]; then kill "$SWAY_PID" 2>/dev/null || true; fi
+  if [[ -n "${LOCK_PID:-}" ]]; then kill "$LOCK_PID" 2>/dev/null || true; fi
   # droidc's own logs from the guest's runtime dirs, for the uploaded artifact.
   if [[ -n "$GUEST" && -d "$GUEST/run" ]]; then
     while IFS= read -r l; do
@@ -374,6 +375,15 @@ if [[ -z "$SWAY_SOCK" ]]; then
   tail -n 30 "$WORK/sway.log"
   fatal "sway did not start$(running "$SWAY_PID" || echo ' (it exited)')"
 fi
+# Hold wayland-0's lock as a compositor holds its own socket's. A session's own
+# compositor (Mutter, phoc) takes the first Wayland name whose lock is free,
+# and libwayland unlinks the socket it finds there, so without the lock the
+# session would take wayland-0 and cut Selkie's display from under its bridge.
+: >"$RUNTIME/wayland-0.lock"
+flock -n "$RUNTIME/wayland-0.lock" sleep infinity &
+LOCK_PID=$!
+sleep 0.5
+running "$LOCK_PID" || fatal "can't hold $RUNTIME/wayland-0.lock"
 ln -sfn "$SWAY_SOCK" "$RUNTIME/wayland-0"
 echo "sway listens on $SWAY_SOCK, linked as wayland-0"
 SWAYSOCK=$(compgen -G "$RUNTIME/sway-ipc.*.sock" | head -n1)
@@ -508,6 +518,8 @@ for i in $(seq 100); do
     break
   fi
 done
+[[ "$(readlink "$RUNTIME/wayland-0")" == "$SWAY_SOCK" ]] ||
+  problem "the $SID session took wayland-0, Selkie's display ($(ls -l "$RUNTIME"/wayland-* 2>&1 | tr '\n' ' '))"
 if [[ -z "$up" ]]; then
   echo "windows: $(views)"
   tail_log session 150
