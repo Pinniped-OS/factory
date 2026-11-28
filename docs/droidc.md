@@ -44,6 +44,11 @@ Adding another base is one entry in `images.toml` with `platform = "droidc"`.
   first login shell copies the image's Homebrew into
   `/home/linuxbrew/.linuxbrew` instead. It lives in
   `/home`, so `brew install` works even though `/usr` is read-only.
+- **Flathub as a user remote on first login**, on images that have
+  Flatpak (Harbor and Hooded). The system remote the generic images use
+  needs a first-boot service and `flatpak-system-helper`, and neither runs
+  under droidc. Apps still won't start until droidc's bwrap fixes land
+  (droidc-dev/droidc#46, droidc-dev/droidc#86).
 - **`BROWSER=/usr/libexec/pinniped-os/droidc-browser`** when `/usr/bin/droidc`
   is there, so sign-in links from terminal programs open in Android's
   browser.

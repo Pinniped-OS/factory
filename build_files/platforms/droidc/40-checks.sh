@@ -22,4 +22,12 @@ elif rpm -q gnome-shell >/dev/null 2>&1; then
     gst-inspect-1.0 pipewiresrc >/dev/null 2>&1 || fail "GStreamer has no pipewiresrc"
 fi
 
+# Images with Flatpak need the Flathub file the first login adds as a user remote.
+if rpm -q flatpak >/dev/null 2>&1; then
+    [[ -r /usr/share/flatpak/remotes.d/flathub.flatpakrepo ]] \
+        || fail "flatpak is installed but there's no Flathub remote file"
+    grep -q 'remote-add --user' /etc/profile.d/pinniped-droidc.sh \
+        || fail "the droidc login script doesn't add Flathub"
+fi
+
 echo "droidc checks passed"
