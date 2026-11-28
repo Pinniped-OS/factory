@@ -35,6 +35,6 @@ description = "Pinniped OS with the Phosh mobile shell, for phones and small tou
 repo = "monk"
 platform = "droidc"
 pretty_name = "Monk"
-description = "Pinniped OS Monk tuned for droidc and Selkie on Android, with Claude Code for testing"
+description = "Pinniped OS Monk tuned for droidc and Selkie on Android"
 # aarch64 first: phones and tablets. x86_64 is for the Android emulator.
 arches = ["aarch64", "x86_64"]

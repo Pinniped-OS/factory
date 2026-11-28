@@ -1,0 +1,27 @@
+#!/usr/bin/bash
+# Copies the image's Homebrew seed to /home/linuxbrew/.linuxbrew, once.
+#
+# As root (pinniped-brew-setup.service on first boot), the prefix goes to
+# the first user, uid 1000, as on Universal Blue. As anyone else (droidc,
+# where there's no systemd), it goes to the user running it, if they can
+# write to /home/linuxbrew.
+set -euo pipefail
+
+seed=/usr/share/homebrew/.linuxbrew
+prefix=/home/linuxbrew/.linuxbrew
+
+if [[ -e "${prefix}/bin/brew" ]]; then
+    exit 0
+fi
+if [[ ! -d "${seed}" ]]; then
+    echo "No Homebrew seed at ${seed}" >&2
+    exit 1
+fi
+
+mkdir -p "${prefix%/*}"
+# Not cp -a: that would carry the /usr SELinux labels into /home.
+cp -dR --preserve=mode,timestamps "${seed}" "${prefix%/*}/"
+if [[ "$(id -u)" -eq 0 ]]; then
+    chown -R "${BREW_UID:-1000}:${BREW_GID:-1000}" "${prefix%/*}"
+fi
+echo "Homebrew is set up at ${prefix}"

@@ -1,5 +1,5 @@
 #!/usr/bin/bash
-# BROWSER for programs in the guest (Claude Code's sign-in among them):
+# BROWSER for programs in the guest (sign-in links from CLIs among them):
 # hand each link to Android through droidc, which opens it in the Android
 # browser. Falls back to printing the link when droidc can't.
 for uri in "$@"; do

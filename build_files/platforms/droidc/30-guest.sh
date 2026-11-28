@@ -9,4 +9,4 @@ if [[ -e /usr/bin/droidc ]]; then
     exit 1
 fi
 
-chmod 0755 /usr/bin/claude-tester /usr/libexec/pinniped-os/droidc-browser
+chmod 0755 /usr/libexec/pinniped-os/droidc-browser
