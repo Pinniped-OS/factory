@@ -6,7 +6,11 @@
 #
 #   podman build --build-arg IMAGE_NAME=harbor -t localhost/harbor:45 .
 #   podman build --build-arg IMAGE_NAME=monk --build-arg IMAGE_PLATFORM=droidc \
-#       -t localhost/monk:45-droidc .
+#       --target droidc -t localhost/monk:45-droidc .
+#
+# The bootc target is the bootable image. The droidc target takes the
+# linted bootc image, strips the kernel and firmware droidc never uses,
+# and flattens it into one layer so Selkie doesn't download them.
 
 ARG BASE_IMAGE=quay.io/fedora/fedora-bootc
 ARG RELEASE=45
@@ -18,7 +22,7 @@ COPY build_files /build_files
 COPY system_files /system_files
 COPY keys /keys
 
-FROM ${BASE_IMAGE}:${RELEASE}
+FROM ${BASE_IMAGE}:${RELEASE} AS bootc
 
 ARG IMAGE_NAME
 ARG IMAGE_PLATFORM=""
@@ -41,3 +45,19 @@ RUN --mount=type=bind,from=ctx,source=/,target=/ctx \
     /ctx/build_files/build.sh
 
 RUN bootc container lint
+
+# -droidc tags: strip what droidc drops at unpack anyway.
+FROM bootc AS droidc-strip
+RUN --mount=type=bind,from=ctx,source=/,target=/ctx \
+    /ctx/build_files/platforms/droidc/strip/boot.sh
+
+# Flatten, so the removed files aren't still in the base layers. This
+# drops the base image's config, so set again what it set.
+FROM scratch AS droidc
+COPY --from=droidc-strip / /
+ENV container=oci
+STOPSIGNAL SIGRTMIN+3
+CMD ["/sbin/init"]
+
+# Last, so a build with no --target is the bootable image.
+FROM bootc

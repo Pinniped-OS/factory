@@ -15,6 +15,7 @@ build image release="45" platform="":
         --build-arg IMAGE_NAME={{image}} \
         --build-arg IMAGE_PLATFORM={{platform}} \
         --build-arg RELEASE={{release}} \
+        --target {{ if platform == "droidc" { "droidc" } else { "bootc" } }} \
         --build-arg IMAGE_REF={{registry}}/{{image}} \
         --tag localhost/{{image}}:{{release}}{{ if platform != "" { "-" + platform } else { "" } }} \
         .
