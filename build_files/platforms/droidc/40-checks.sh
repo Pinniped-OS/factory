@@ -13,6 +13,8 @@ done
 if rpm -q phosh >/dev/null 2>&1; then
     grep -qs '^DesktopNames=.*Phosh' /usr/share/wayland-sessions/*.desktop \
         || fail "no Phosh session entry"
+    grep -qs '^X-Droidc-Exec=.*WLR_BACKENDS=wayland' /usr/share/wayland-sessions/*.desktop \
+        || fail "Phosh session doesn't nest phoc in Selkie's compositor"
 elif rpm -q gnome-shell >/dev/null 2>&1; then
     grep -qs '^X-Droidc-Renderer=screencast' /usr/share/wayland-sessions/gnome.desktop \
         || fail "GNOME session has no droidc keys"
