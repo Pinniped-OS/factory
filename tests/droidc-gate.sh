@@ -266,6 +266,22 @@ diagnose() {
   ps -u "$U" -o pid,ppid,etimes,args --forest 2>/dev/null | cut -c1-200 | head -n 80
   echo "== session bus names"
   bus_names 2>&1 | tr ',' '\n' | head -n 80
+  echo "== what the session's processes were given"
+  local pid
+  for pid in $(pgrep -u "$U" -x 'phoc|gnome-shell|phosh|gst-launch-1.0' 2>/dev/null); do
+    echo "$pid $(tr '\0' ' ' <"/proc/$pid/cmdline" | cut -c1-120)"
+    tr '\0' '\n' <"/proc/$pid/environ" 2>/dev/null |
+      grep -E '^(WAYLAND_DISPLAY|WLR_[A-Z_]*|XDG_(CURRENT_DESKTOP|SESSION_TYPE|RUNTIME_DIR)|GDK_BACKEND|DISPLAY)=' | sed 's/^/  /'
+  done
+  echo "== Wayland sockets: $(cd "$RUNTIME" && ls -l wayland-* 2>&1 | awk '{print $9, $10, $11}' | tr '\n' ';')"
+  echo "== sway's windows: $(swaymsg -t get_tree 2>&1 | jq -c '[.. | objects | select(.type? == "con" or .type? == "floating_con") | {app_id, name, pid, visible}]' 2>&1 | head -c 2000)"
+  tail_log sway 30
+  echo "== droidc's logs in the guest"
+  local l
+  while IFS= read -r l; do
+    echo "-- $l"
+    sudo tail -n 40 "$l" 2>/dev/null
+  done < <(sudo find "$GUEST/run" -name '*.log' -type f 2>/dev/null | head -n 8)
   tail_log keeper 120
 }
 
@@ -399,7 +415,8 @@ shot() {
   XDG_RUNTIME_DIR=$RUNTIME WAYLAND_DISPLAY=wayland-0 grim -t ppm "$WORK/$1.ppm" 2>>"$WORK/grim.log" || return 1
   python3 "$HERE/frame.py" png "$WORK/$1.ppm" "$WORK/$1.png"
 }
-blank() { ! python3 "$HERE/frame.py" stats "$WORK/$1.ppm" >"$WORK/$1.json"; }
+# blank NAME [MAX_DOMINANT]: whether the frame shows nothing (frame.py stats).
+blank() { ! python3 "$HERE/frame.py" stats "$WORK/$1.ppm" ${2:+"$2"} >"$WORK/$1.json"; }
 changed() { python3 "$HERE/frame.py" diff "$WORK/$1.ppm" "$WORK/$2.ppm" "${3:-0.03}" >"$WORK/$2-diff.json"; }
 
 shot empty || fatal "grim can't read sway's frames: $(tail -n3 "$WORK/grim.log")"
@@ -481,7 +498,7 @@ for c in "${CANDIDATES[@]}"; do
   echo "window: $(views | jq -c '.[0] | {app_id, name, rect}')"
   if ! shot "$name"; then
     problem "$id: grim failed"
-  elif blank "$name"; then
+  elif blank "$name" 1; then
     problem "$id's window is blank ($(cat "$WORK/$name.json"))"
   elif ! changed empty "$name" 0.2; then
     problem "$id's window barely covers the screen ($(cat "$WORK/$name-diff.json"))"

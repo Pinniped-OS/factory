@@ -4,12 +4,14 @@
 The gate captures the host compositor with `grim -t ppm`, which is raw RGB, so
 this needs nothing beyond the standard library.
 
-  frame.py stats FILE.ppm
+  frame.py stats FILE.ppm [MAX_DOMINANT]
       Prints JSON: size, the share of the commonest colour, how many colours
       there are, mean and spread of brightness. Exits 1 when the frame looks
       blank: one colour almost everywhere, or hardly any colours. A crashed
       GNOME Shell ("Oh no! Something has gone wrong"), a black bridge window
-      and a compositor showing nothing all look like that.
+      and a compositor showing nothing all look like that. An app's own
+      window passes MAX_DOMINANT 1 so only the colour count decides: an
+      empty document is nearly all white and still a working window.
 
   frame.py diff BEFORE.ppm AFTER.ppm [MIN]
       Prints JSON with the share of pixels that changed. Exits 1 when less
@@ -68,7 +70,7 @@ def samples(w, h, raster):
             yield raster[i], raster[i + 1], raster[i + 2]
 
 
-def stats(path):
+def stats(path, max_dominant=MAX_DOMINANT):
     w, h, raster = read_ppm(path)
     counts = {}
     n = 0
@@ -93,7 +95,7 @@ def stats(path):
         "mean": round(mean, 1),
         "spread": round(spread, 1),
     }
-    out["blank"] = dominant > MAX_DOMINANT or len(counts) < MIN_COLOURS
+    out["blank"] = dominant > max_dominant or len(counts) < MIN_COLOURS
     return out
 
 
@@ -130,7 +132,7 @@ def png(src, dst):
 
 def main():
     if len(sys.argv) >= 3 and sys.argv[1] == "stats":
-        out = stats(sys.argv[2])
+        out = stats(sys.argv[2], float(sys.argv[3]) if len(sys.argv) > 3 else MAX_DOMINANT)
         print(json.dumps(out))
         sys.exit(1 if out["blank"] else 0)
     if len(sys.argv) >= 4 and sys.argv[1] == "diff":
