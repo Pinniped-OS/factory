@@ -15,7 +15,7 @@ on:
       image:
         description: Image to install
         type: choice
-        options: [harbor, monk]
+        options: [harbor, ringed, hooded, harp, elephant, leopard, monk]
         default: harbor
       release:
         description: Release tag
