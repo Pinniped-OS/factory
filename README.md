@@ -18,8 +18,9 @@ All three are multi-arch: one tag covers x86_64 and aarch64 generic UEFI machine
 
 - `<release>` follows Fedora: `45` today.
 - No suffix means the generic UEFI image, multi-arch.
-- A suffix marks an overlay for one platform or device. `monk:45-droidc`
-  is the first: Monk tuned for droidc and Selkie on Android. See
+- A suffix marks an overlay for one platform or device. The droidc overlay
+  tunes Monk, Harbor and Hooded for droidc and Selkie on Android:
+  `monk:45-droidc`, `harbor:45-droidc` and `hooded:45-droidc`. See
   [docs/droidc.md](docs/droidc.md).
 - Every publish also gets a dated tag, such as `harbor:45-20261128`.
 
