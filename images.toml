@@ -23,9 +23,15 @@
 # multi-arch index that release resolves to, so upstream changes reach the
 # build only through a Renovate PR that runs the full CI. Keep these three
 # lines together: renovate.json's regex manager matches them as a block.
+#
+# quay.io drops a manifest soon after the tag moves on, so a digest pinned
+# there stops resolving within a day or so. CI copies the pinned index to
+# base_mirror first (the "Mirror the Fedora base" job) and builds from the
+# copy, which ghcr.io keeps.
 base_image = "quay.io/fedora/fedora-bootc"
 release = "45"
-base_digest = "sha256:28d699682aa6f6b48c96864032717c596020d5d9890f83f488454e0d72f955b7"
+base_digest = "sha256:27650ded85a0319c30d8978a1c10c89084de07fbbb125f85bb054910be081244"
+base_mirror = "ghcr.io/pinniped-os/fedora-bootc"
 registry = "ghcr.io/pinniped-os"
 arches = ["x86_64", "aarch64"]
 

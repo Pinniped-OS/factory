@@ -197,9 +197,45 @@ jobs:
       - working-directory: .github/scripts
         run: python3 -m unittest -v test_merge_order
 
+  # Copies the pinned Fedora base (images.toml base_digest) from quay.io to
+  # base_mirror on ghcr.io, all arches, keeping its digest. quay.io stops
+  # serving a digest soon after the tag moves on; ghcr.io keeps it. A Renovate
+  # PR that bumps the digest mirrors it here while quay.io still has it.
+  base:
+    name: Mirror the Fedora base
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v4
+      - env:
+          GH_ACTOR: ${{ github.actor }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          read -r src dst digest release < <(python3 -c 'import tomllib
+          d = tomllib.load(open("images.toml", "rb"))["defaults"]
+          print(d["base_image"], d.get("base_mirror", ""), d.get("base_digest", ""), d["release"])')
+          if [[ -z "${dst}" || -z "${digest}" ]]; then
+            echo "No base_mirror or base_digest in images.toml: builds use ${src} by tag"
+            exit 0
+          fi
+          if skopeo inspect --raw "docker://${dst}@${digest}" > /dev/null 2>&1; then
+            echo "${dst}@${digest} is already mirrored"
+            exit 0
+          fi
+          echo "${GH_TOKEN}" | skopeo login ghcr.io -u "${GH_ACTOR}" --password-stdin
+          if skopeo inspect --raw "docker://${dst}@${digest}" > /dev/null 2>&1; then
+            echo "${dst}@${digest} is already mirrored"
+            exit 0
+          fi
+          skopeo copy --all --preserve-digests --retry-times 3 \
+            "docker://${src}@${digest}" "docker://${dst}:${release}"
+          skopeo inspect --raw "docker://${dst}@${digest}" > /dev/null
+
   build:
     name: ${{ matrix.image }}:${{ matrix.tag }} (${{ matrix.arch }})
-    needs: [matrix, droidc]
+    needs: [matrix, base, droidc]
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 120
     permissions:
@@ -236,6 +272,14 @@ jobs:
           df -h /
 
       - uses: actions/checkout@v4
+
+      # The base comes from the ghcr.io mirror, which may not be public.
+      - name: Log in to ghcr.io to pull the base
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
 
       # -droidc tags are built into a registry on the runner first, so the
       # gate can start them before anything reaches ghcr.io.
@@ -302,14 +346,6 @@ jobs:
           sudo rm -rf "${RUNNER_TEMP}/gate"
           df -h /
 
-      - name: Log in to ghcr.io
-        if: env.PUBLISH == 'true'
-        uses: docker/login-action@v3
-        with:
-          registry: ghcr.io
-          username: ${{ github.actor }}
-          password: ${{ secrets.GITHUB_TOKEN }}
-
       - name: Build${{ env.PUBLISH == 'true' && ' and push by digest' || '' }}
         id: build
         uses: docker/build-push-action@v6
@@ -345,7 +381,7 @@ jobs:
   # the VM boot gate (#29) to needs once it exists.
   passed:
     name: CI passed
-    needs: [matrix, signing, merge-order, droidc, build]
+    needs: [matrix, signing, merge-order, base, droidc, build]
     if: always()
     runs-on: ubuntu-24.04
     steps:

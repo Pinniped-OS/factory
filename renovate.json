@@ -15,9 +15,10 @@
   ],
   "packageRules": [
     {
-      "description": "One PR per base bump",
+      "description": "One PR per base bump, opened at once: quay.io drops a superseded digest within about a day, and CI must mirror it to ghcr.io before then",
       "matchDepNames": ["quay.io/fedora/fedora-bootc"],
-      "groupName": "Fedora bootc base"
+      "groupName": "Fedora bootc base",
+      "minimumReleaseAge": null
     }
   ]
 }

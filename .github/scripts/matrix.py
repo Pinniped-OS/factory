@@ -50,7 +50,7 @@ def main(path: str = "images.toml") -> None:
             "tag": f"{release}-{overlay}" if overlay else release,
             "pretty_name": cfg.get("pretty_name", repo.capitalize()),
             "description": cfg.get("description", ""),
-            "base_image": cfg["base_image"],
+            "base_image": cfg["base_mirror"] if cfg.get("base_digest") and cfg.get("base_mirror") else cfg["base_image"],
             "release": release,
             # Passed as BASE_DIGEST, which the Containerfile appends to the tag.
             "base_digest": f"@{cfg['base_digest']}" if cfg.get("base_digest") else "",
