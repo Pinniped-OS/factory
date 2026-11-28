@@ -1,3 +1,62 @@
-# factory
+# Pinniped OS factory
 
-The Pinniped OS image factory.
+The factory builds every Pinniped OS image: a family of cloud native
+[bootc](https://bootc-dev.github.io/) images on Fedora, one per desktop or
+shell, published as OCI images you can install or `bootc switch` to.
+
+| Image | What it is | Tag |
+| --- | --- | --- |
+| Monk | Terminal only, no desktop | `ghcr.io/pinniped-os/monk:45` |
+| Harbor | GNOME desktop | `ghcr.io/pinniped-os/harbor:45` |
+
+Both are multi-arch: one tag covers x86_64 and aarch64 generic UEFI machines.
+
+## Tags
+
+`<image>:<release>[-<platform>]`
+
+- `<release>` follows Fedora: `45` today.
+- No suffix means the generic UEFI image, multi-arch.
+- A suffix marks an overlay for one platform or device, such as
+  `harbor:45-droidc`. None are built yet.
+- Every publish also gets a dated tag, such as `harbor:45-20261128`.
+
+## Switching an existing bootc or Atomic Fedora system
+
+```bash
+sudo bootc switch ghcr.io/pinniped-os/harbor:45
+```
+
+Then reboot. Updates download in the background and apply on your next
+reboot; Pinniped OS never reboots for you.
+
+## How it is built
+
+- `images.toml` lists every image, its base and its architectures. CI reads it
+  through `.github/scripts/matrix.py`, so adding an image or an arch is a change
+  to that one file.
+- One `Containerfile` builds every image. `build_files/build.sh` runs
+  `build_files/shared/` for all images, then `build_files/<image>/`, and copies
+  `system_files/shared/` and `system_files/<image>/` into the image.
+- Files go where Linux standards put them (XDG, LSB, the systemd file
+  hierarchy): image-owned defaults live under `/usr`, and `/etc` is left for
+  the admin.
+- `.github/workflows/build.yml` builds each arch on a native runner
+  (`ubuntu-24.04` and `ubuntu-24.04-arm`), pushes by digest, then joins the
+  two into one multi-arch tag. Pull requests build without publishing.
+
+## Build locally
+
+```bash
+just build harbor        # podman build into localhost/harbor:45
+just lint harbor         # bootc container lint
+```
+
+## Signing
+
+When the `SIGNING_SECRET` repository secret holds a cosign private key, CI
+signs each published tag. The matching `cosign.pub` will live in this repo.
+
+## License
+
+[MIT](LICENSE)
