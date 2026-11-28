@@ -20,6 +20,10 @@ this needs nothing beyond the standard library.
   frame.py png FILE.ppm OUT.png
       Writes the frame as a PNG, for the uploaded artifact.
 
+  frame.py ascii FILE.ppm [COLUMNS]
+      Prints the frame as a coarse grid of brightness characters, so a log
+      shows roughly what was on screen when the artifact can't be opened.
+
 Pixels are sampled on a grid (every STEP-th row and column), which is plenty
 for these questions and keeps a phone-sized frame fast.
 """
@@ -130,6 +134,26 @@ def png(src, dst):
         f.write(chunk(b"IEND", b""))
 
 
+def ascii_art(path, columns=36):
+    w, h, raster = read_ppm(path)
+    ramp = " .:-=+*#%@"
+    cell = max(w // columns, 1)
+    rows = []
+    for top in range(0, h - cell + 1, cell * 2):  # characters are about twice as tall as wide
+        line = []
+        for left in range(0, w - cell + 1, cell):
+            total = n = 0
+            for y in range(top, min(top + cell * 2, h), 4):
+                row = y * w * 3
+                for x in range(left, left + cell, 4):
+                    i = row + x * 3
+                    total += 0.2126 * raster[i] + 0.7152 * raster[i + 1] + 0.0722 * raster[i + 2]
+                    n += 1
+            line.append(ramp[min(int(total / n / 256 * len(ramp)), len(ramp) - 1)])
+        rows.append("|" + "".join(line) + "|")
+    return "\n".join(rows)
+
+
 def main():
     if len(sys.argv) >= 3 and sys.argv[1] == "stats":
         out = stats(sys.argv[2], float(sys.argv[3]) if len(sys.argv) > 3 else MAX_DOMINANT)
@@ -140,6 +164,9 @@ def main():
         out = diff(sys.argv[2], sys.argv[3], minimum)
         print(json.dumps(out))
         sys.exit(0 if out["ok"] else 1)
+    if len(sys.argv) in (3, 4) and sys.argv[1] == "ascii":
+        print(ascii_art(sys.argv[2], int(sys.argv[3]) if len(sys.argv) > 3 else 36))
+        return
     if len(sys.argv) == 4 and sys.argv[1] == "png":
         png(sys.argv[2], sys.argv[3])
         return

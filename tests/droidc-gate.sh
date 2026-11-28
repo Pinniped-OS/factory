@@ -303,59 +303,6 @@ diagnose() {
     grep -avE 'keybinding|dconf-DEBUG|Remote wayland global' | cut -c1-240 | tail -n 80 || true
   tail_log keeper 120
 }
-# When a nested session shows nothing: start phoc alone on Selkie's display for
-# a few seconds, with and without phosh's shell mode, and say whether sway got
-# a window from it and what phoc asked of sway. Tells a phoc that can't nest
-# from a session that keeps it from drawing.
-probe_nested() {
-  local mode args
-  for mode in plain shell; do
-    args=(-E "sleep 8")
-    [[ $mode == shell ]] && args=(-S -C /usr/share/phosh/phoc.ini -E "sleep 8")
-    echo "== phoc alone on wayland-0 ($mode): phoc ${args[*]}"
-    gbg "probe-$mode" XDG_RUNTIME_DIR="/run/user/$U" WAYLAND_DISPLAY=wayland-0 WLR_BACKENDS=wayland \
-      WAYLAND_DEBUG=client "${SESSION_DEFAULTS[@]}" timeout 10 /usr/bin/phoc "${args[@]}"
-    sleep 6
-    echo "sway's windows meanwhile: $(views | jq -c '[.[] | {app_id, name, pid}]')"
-    wait "${BG[probe-$mode]}" 2>/dev/null || true
-    unset "BG[probe-$mode]"
-    # The client side of phoc's connection to sway: its surface, toplevel and
-    # buffers, and any error sway sent.
-    grep -aE 'xdg_toplevel|xdg_surface|wl_surface@[0-9]+\.(attach|commit)|wl_shm_pool|error|configure' \
-      "$WORK/probe-$mode.log" | grep -av 'wl_display@1.delete_id' | cut -c1-200 | head -n 40 || true
-    grep -aviE 'WAYLAND|^\[' "$WORK/probe-$mode.log" | cut -c1-200 | tail -n 15 || true
-  done
-}
-
-# When Phosh's session shows nothing: start it twice more as Selkie does,
-# first just again, then with phoc's side of the Wayland protocol logged, and
-# say whether sway got a window each time. Tells a session that never maps
-# from one that only fails on its first start, and shows what phoc did with
-# the toplevel it made in sway: configures, buffers, attaches and commits.
-# phoc's stderr goes to the keeper's journal through systemd-cat.
-probe_session() {
-  local mode from debug note
-  gstop session quiet
-  for mode in again debug; do
-    debug=() note=
-    [[ $mode == debug ]] && { debug=(WAYLAND_DEBUG=client); note=", with phoc's Wayland calls logged"; }
-    echo "== the $SID session started $mode$note"
-    sleep 5
-    from=$(wc -l <"$WORK/keeper.log")
-    gbg "session-$mode" "${DIAG[@]}" "${SESSION_DEFAULTS[@]}" "${JOIN[@]}" WAYLAND_DISPLAY=wayland-0 "${debug[@]}" \
-      /usr/bin/droidc supervise --session --systemd auto --session-id "$SID" --width "$W" --height "$H" --scale 1
-    sleep 45
-    echo "sway's windows after 45s: $(views | jq -c '[.[] | {app_id, name, pid}]')"
-    gstop "session-$mode" quiet
-    [[ $mode == debug ]] || continue
-    tail -n +"$((from + 1))" "$WORK/keeper.log" | grep -aE '^journal: phoc: \[' |
-      grep -aE 'xdg_toplevel|xdg_surface|wl_surface#[0-9]+\.(attach|commit|frame)|wl_shm_pool|presentation|error' |
-      cut -c1-200 >"$WORK/session-debug.wl" || true
-    echo "-- phoc's first calls on its toplevel ($(wc -l <"$WORK/session-debug.wl") in all)"
-    head -n 40 "$WORK/session-debug.wl"
-  done
-}
-
 section "the user-services keeper (droidc user-services --systemd auto --stay)"
 gbg keeper "${DIAG[@]}" "${SESSION_DEFAULTS[@]}" /usr/bin/droidc user-services --systemd auto --stay
 for _ in $(seq 120); do
@@ -593,20 +540,23 @@ if [[ -z "$SID" || "$SID" == - ]]; then
   problem "Selkie would start no session on a $FIRST_DEVICE"
   finish
 fi
-# Phosh's session maps phoc's window when started a second time but not on
-# its first start (#66). Until that is understood, log phoc's side of the
-# Wayland protocol on the first start too; it costs nothing when it works.
-FIRST_DEBUG=()
-[[ "$SESSION" == wayland ]] && FIRST_DEBUG=(WAYLAND_DEBUG=client)
-SESSION_FROM=$(wc -l <"$WORK/keeper.log")
-gbg session "${DIAG[@]}" "${SESSION_DEFAULTS[@]}" "${JOIN[@]}" WAYLAND_DISPLAY=wayland-0 "${FIRST_DEBUG[@]}" \
+gbg session "${DIAG[@]}" "${SESSION_DEFAULTS[@]}" "${JOIN[@]}" WAYLAND_DISPLAY=wayland-0 \
   /usr/bin/droidc supervise --session --systemd auto --session-id "$SID" --width "$W" --height "$H" --scale 1
-up=
+# Wait for a window that shows something. Note when the window came and went
+# and keep the last frame, so a failure says which of the three it was: no
+# window, a window that stayed blank, or one that went away.
+up= mapped= unmapped= shots=0
 for i in $(seq 100); do
   sleep 3
   alive session || break
-  [[ "$(views | jq length)" -gt 0 ]] || continue
+  if [[ "$(views | jq length)" -eq 0 ]]; then
+    [[ -n "$mapped" && -z "$unmapped" ]] && unmapped=$((i * 3))
+    continue
+  fi
+  [[ -n "$mapped" ]] || mapped=$((i * 3))
+  unmapped=
   shot session-start || continue
+  shots=$((shots + 1))
   if ! blank session-start; then
     up=$((i * 3))
     break
@@ -619,18 +569,16 @@ if [[ -z "$up" ]]; then
   tail_log session 150
   DIAGNOSED=
   diagnose
-  stayed=; alive session && stayed=1
-  if [[ ${#FIRST_DEBUG[@]} -gt 0 ]]; then
-    tail -n +"$((SESSION_FROM + 1))" "$WORK/keeper.log" | grep -aE '^journal: phoc: \[' |
-      grep -aE 'wl_registry#[0-9]+\.bind|xdg_toplevel|xdg_surface|wl_surface#[0-9]+\.(attach|commit|frame)|wl_callback#[0-9]+\.done|error' |
-      cut -c1-200 >"$WORK/session-first.wl" || true
-    echo "== phoc's Wayland calls on the first start ($(wc -l <"$WORK/session-first.wl") in all), first and last"
-    head -n 50 "$WORK/session-first.wl"
-    echo "--"
-    tail -n 15 "$WORK/session-first.wl"
+  if [[ -z "$mapped" ]]; then
+    what="opened no window"
+  else
+    what="showed a window after ${mapped}s, but it stayed blank in $shots frames"
+    [[ -n "$unmapped" ]] && what+=" and was gone by ${unmapped}s"
+    echo "== the session's last frame: $(cat "$WORK/session-start.json")"
+    python3 "$HERE/frame.py" ascii "$WORK/session-start.ppm" || true
   fi
-  [[ "$SESSION" == wayland ]] && { probe_nested; probe_session; }
-  if [[ -n "$stayed" ]]; then problem "the $SID session showed nothing in 300s"; else problem "the $SID session exited before it showed anything"; fi
+  alive session || what+=" (it exited)"
+  problem "in 300s the $SID session $what"
   finish
 fi
 echo "the session showed its first frame after ${up}s: $(views | jq -c '[.[] | {app_id, name}]')"
