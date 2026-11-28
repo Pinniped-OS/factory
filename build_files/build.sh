@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Entry point for every image build. Runs inside the Containerfile's
-# build stage with the repo's build_files and system_files mounted at /ctx.
+# build stage with the repo's build_files, system_files and keys mounted at /ctx.
 set -euo pipefail
 
 : "${IMAGE_NAME:?IMAGE_NAME must be set, for example monk or harbor}"
@@ -50,6 +50,9 @@ if [[ -n "${IMAGE_PLATFORM}" ]]; then
     copy_files "platforms/${IMAGE_PLATFORM}"
     run_dir "${CTX}/build_files/platforms/${IMAGE_PLATFORM}"
 fi
+
+# Only accept signed Pinniped OS images, once keys/cosign.pub exists.
+bash "${CTX}/build_files/signing.sh"
 
 # Branding last, so it describes the finished image.
 bash "${CTX}/build_files/os-release.sh"

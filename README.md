@@ -56,8 +56,30 @@ just lint harbor         # bootc container lint
 
 ## Signing
 
-When the `SIGNING_SECRET` repository secret holds a cosign private key, CI
-signs each published tag. The matching `cosign.pub` will live in this repo.
+Images are signed with a cosign key pair. Until `keys/cosign.pub` is
+committed, they publish unsigned. Once it is:
+
+- CI signs every published tag with the private key in the `SIGNING_SECRET`
+  repository secret (password in `COSIGN_PASSWORD`), then checks the
+  signature. It refuses to publish unsigned.
+- Every image ships the public key as `/etc/pki/containers/pinniped-os.pub`,
+  with a `policy.json` rule that only accepts signed `ghcr.io/pinniped-os`
+  images (see `build_files/signing.sh`).
+
+To have a machine check signatures, switch to an image with:
+
+```bash
+sudo bootc switch --enforce-container-sigpolicy ghcr.io/pinniped-os/harbor:45
+```
+
+To check an image by hand:
+
+```bash
+cosign verify --key keys/cosign.pub ghcr.io/pinniped-os/harbor:45
+```
+
+Signing is keyed rather than keyless because podman and bootc can't yet
+check keyless signatures from GitHub Actions on the device.
 
 ## License
 

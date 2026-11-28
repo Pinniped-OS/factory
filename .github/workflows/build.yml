@@ -3,7 +3,8 @@ name: Build images
 # Builds every image in images.toml for every listed architecture, each on a
 # native runner. Pull requests only build. Pushes to main, the daily
 # schedule and manual runs also publish one multi-arch tag per image to
-# ghcr.io and sign it when a signing key is configured.
+# ghcr.io, signed with the key in SIGNING_SECRET once keys/cosign.pub is
+# committed.
 
 on:
   pull_request:
@@ -40,6 +41,57 @@ jobs:
         run: python3 .github/scripts/matrix.py >> "$GITHUB_OUTPUT"
       - id: date
         run: echo "date=$(date -u +%Y%m%d)" >> "$GITHUB_OUTPUT"
+
+  signing:
+    name: Test signature checking
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: sigstore/cosign-installer@v3
+        with:
+          cosign-release: v2.6.3
+
+      # Runs build_files/signing.sh with a throwaway key, then has skopeo
+      # (the same containers/image code bootc uses) pull a signed and an
+      # unsigned image from a local registry under that policy.
+      - name: Signed images pass, unsigned images fail
+        env:
+          COSIGN_PASSWORD: ""
+        run: |
+          set -euo pipefail
+          work="$(mktemp -d)"
+          mkdir -p "${work}/ctx/keys" "${work}/root/etc/containers"
+          echo '{"default":[{"type":"insecureAcceptAnything"}]}' > "${work}/root/etc/containers/policy.json"
+          (cd "${work}/ctx/keys" && cosign generate-key-pair)
+
+          docker run -d --name registry -p 5000:5000 registry:2
+          for name in signed unsigned; do
+            printf 'FROM scratch\nCOPY keys/README.md /%s\n' "${name}" | docker build -t "localhost:5000/test/${name}:1" -f - .
+            docker push "localhost:5000/test/${name}:1"
+          done
+
+          CTX="${work}/ctx" ROOT="${work}/root" SCOPE=localhost:5000/test \
+            PUB="${work}/root/etc/pki/containers/pinniped-os.pub" bash build_files/signing.sh
+          cat "${work}/root/etc/containers/policy.json"
+
+          digest="$(skopeo inspect --tls-verify=false --format '{{.Digest}}' docker://localhost:5000/test/signed:1)"
+          cosign sign --yes --tlog-upload=false --allow-insecure-registry \
+            --key "${work}/ctx/keys/cosign.key" "localhost:5000/test/signed@${digest}"
+
+          pull() {
+            skopeo copy --src-tls-verify=false \
+              --policy "${work}/root/etc/containers/policy.json" \
+              --registries.d "${work}/root/etc/containers/registries.d" \
+              "docker://localhost:5000/test/$1:1" "dir:${work}/out-$1"
+          }
+          pull signed
+          echo "Signed image accepted"
+          if pull unsigned; then
+            echo "::error::An unsigned image was accepted"
+            exit 1
+          fi
+          echo "Unsigned image rejected"
 
   build:
     name: ${{ matrix.image }}:${{ matrix.tag }} (${{ matrix.arch }})
@@ -131,6 +183,24 @@ jobs:
       DATE: ${{ needs.matrix.outputs.date }}
       SIGNING_SECRET: ${{ secrets.SIGNING_SECRET }}
     steps:
+      - uses: actions/checkout@v4
+
+      # Images that ship cosign.pub refuse unsigned updates, so never
+      # publish unsigned once the key is committed.
+      - name: Check signing setup
+        id: signing
+        run: |
+          if [[ -f keys/cosign.pub ]]; then
+            if [[ -z "${SIGNING_SECRET}" ]]; then
+              echo "::error::keys/cosign.pub is committed but the SIGNING_SECRET secret is not set"
+              exit 1
+            fi
+            echo "sign=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::warning::No keys/cosign.pub yet, publishing ${REPO}:${TAG} unsigned"
+            echo "sign=false" >> "$GITHUB_OUTPUT"
+          fi
+
       - uses: actions/download-artifact@v4
         with:
           path: ${{ runner.temp }}/digests
@@ -165,13 +235,18 @@ jobs:
           docker buildx imagetools inspect "${REPO}:${TAG}"
 
       - uses: sigstore/cosign-installer@v3
-        if: env.SIGNING_SECRET != ''
+        if: steps.signing.outputs.sign == 'true'
+        with:
+          # cosign 2 writes the .sig tags that podman and bootc read.
+          cosign-release: v2.6.3
 
-      - name: Sign
-        if: env.SIGNING_SECRET != ''
+      - name: Sign and check the signature
+        if: steps.signing.outputs.sign == 'true'
         env:
           COSIGN_PRIVATE_KEY: ${{ secrets.SIGNING_SECRET }}
-          COSIGN_PASSWORD: ""
+          COSIGN_PASSWORD: ${{ secrets.COSIGN_PASSWORD }}
         run: |
           digest="$(docker buildx imagetools inspect "${REPO}:${TAG}" --format '{{json .Manifest}}' | jq -r .digest)"
           cosign sign --yes --recursive --key env://COSIGN_PRIVATE_KEY "${REPO}@${digest}"
+          cosign verify --key keys/cosign.pub "${REPO}@${digest}" > /dev/null
+          echo "Signed and verified ${REPO}@${digest}"
