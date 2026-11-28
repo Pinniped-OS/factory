@@ -16,6 +16,7 @@ ARG RELEASE=45
 FROM scratch AS ctx
 COPY build_files /build_files
 COPY system_files /system_files
+COPY keys /keys
 
 FROM ${BASE_IMAGE}:${RELEASE}
 
