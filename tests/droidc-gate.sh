@@ -344,11 +344,24 @@ CONF
 env -u WAYLAND_DISPLAY -u DISPLAY XDG_RUNTIME_DIR="$RUNTIME" WLR_BACKENDS=headless WLR_RENDERER=pixman \
   WLR_LIBINPUT_NO_DEVICES=1 sway -c "$WORK/sway.conf" >"$WORK/sway.log" 2>&1 &
 SWAY_PID=$!
-for _ in $(seq 50); do
-  [[ -S "$RUNTIME/wayland-0" ]] && compgen -G "$RUNTIME/sway-ipc.*.sock" >/dev/null && break
+# libwayland names the first socket wayland-1, never wayland-0, so sway can't
+# be told to listen where Selkie's compositor does. Link wayland-0 to it: a
+# client only ever connects to the path.
+SWAY_SOCK=
+for _ in $(seq 100); do
+  running "$SWAY_PID" || break
+  if compgen -G "$RUNTIME/sway-ipc.*.sock" >/dev/null; then
+    for s in "$RUNTIME"/wayland-[1-9]*; do [[ -S "$s" ]] && SWAY_SOCK=$(basename "$s") && break; done
+    [[ -n "$SWAY_SOCK" ]] && break
+  fi
   sleep 0.2
 done
-[[ -S "$RUNTIME/wayland-0" ]] || { tail -n 30 "$WORK/sway.log"; fatal "sway did not start on wayland-0"; }
+if [[ -z "$SWAY_SOCK" ]]; then
+  tail -n 30 "$WORK/sway.log"
+  fatal "sway did not start$(running "$SWAY_PID" || echo ' (it exited)')"
+fi
+ln -sfn "$SWAY_SOCK" "$RUNTIME/wayland-0"
+echo "sway listens on $SWAY_SOCK, linked as wayland-0"
 SWAYSOCK=$(compgen -G "$RUNTIME/sway-ipc.*.sock" | head -n1)
 export SWAYSOCK
 swaymsg -t get_outputs | jq -c '.[] | {name, rect}'
@@ -464,6 +477,7 @@ alive session || { tail_log session 150; fatal "the $SID session exited after it
 # The session's own compositor socket, for its apps.
 SOCK=
 for s in "$RUNTIME"/wayland-[1-9]*; do
+  [[ "$(basename "$s")" == "$SWAY_SOCK" ]] && continue
   [[ -S "$s" && ( -z "$SOCK" || "$s" -nt "$RUNTIME/$SOCK" ) ]] && SOCK=$(basename "$s")
 done
 [[ -n "$SOCK" ]] || problem "the session made no Wayland socket of its own"
