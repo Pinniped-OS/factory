@@ -5,7 +5,7 @@ set -euo pipefail
 fail() { echo "droidc check failed: $*" >&2; exit 1; }
 
 [[ ! -e /usr/bin/droidc ]] || fail "/usr/bin/droidc must stay free for Selkie's bind"
-for tool in adb xdg-open; do
+for tool in adb xdg-open dbus-daemon; do
     command -v "${tool}" >/dev/null || fail "${tool} is missing"
 done
 [[ -x /usr/libexec/pinniped-os/droidc-browser ]] || fail "droidc-browser is missing"
