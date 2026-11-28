@@ -49,6 +49,11 @@ Adding another base is one entry in `images.toml` with `platform = "droidc"`.
 - **`BROWSER=/usr/libexec/pinniped-os/droidc-browser`** when `/usr/bin/droidc`
   is there, so sign-in links from terminal programs open in Android's
   browser.
+- **A note on containers.** podman and distrobox are in the shared base,
+  but droidc can't create user namespaces, so both fail with
+  `cannot clone: Invalid argument`. The first time either runs in a login
+  shell, it says so and points to `skopeo`, which the overlay adds and
+  which works.
 
 No account, token, API key or setting is baked in.
 
