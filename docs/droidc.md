@@ -62,7 +62,9 @@ No account, token, API key or setting is baked in.
 `-droidc` tags carry no kernel, modules or firmware. The Containerfile
 builds and lints the full bootable image first (target `bootc`), then the
 `droidc` target removes the kernel and firmware packages, empties `/boot`,
-and flattens the result into one layer. Flattening is what saves the
+drops the ostree repo under `/sysroot` (droidc never reads it, and its
+objects are the other half of every hardlinked file in `/usr`), and
+flattens the result into one layer. Flattening is what saves the
 download: deleting files in a later layer would leave them in the base
 image's layers.
 
