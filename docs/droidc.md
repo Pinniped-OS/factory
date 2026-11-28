@@ -49,7 +49,12 @@ Adding another base is one entry in `images.toml` with `platform = "droidc"`.
   droidc marks `/usr` read-only by clearing its write bits, so the copy
   gets them back (`chmod -R u+w`), and a login repairs a prefix that an
   older image set up read-only. The droidc gate checks the prefix is
-  writable.
+  writable and runs `brew install` as Selkie's user, with the shell
+  spec's environment.
+- **A home for `HOME=/root`.** droidc's shell spec sets `HOME=/root`, and
+  Selkie gives its guest user that home. `/root` links to `/var/roothome`,
+  which `systemd-tmpfiles` makes on a normal boot but never makes here, so
+  the first login shell makes it.
 - **Flathub as a user remote on first login.** Flatpak and Flathub are in
   the shared base, but the system remote the generic images get from
   `pinniped-flathub-setup.service` needs systemd and

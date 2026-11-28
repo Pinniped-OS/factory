@@ -67,17 +67,27 @@ echo "$S" | jq -c .data
 renderer=$(echo "$S" | jq -r '.data.renderer // "none"')
 [[ "$renderer" == "$SESSION" ]] || fail "default session renderer is '$renderer', want '$SESSION' ($(J session list | jq -c '.data'))"
 
-# The guest user: the runner's uid, as Selkie runs the guest as the app uid.
-# droidc keeps /home outside the deployment, at $ROOT/home, so files put there
-# on the host are in the guest's /home.
+# The guest user, made the way Selkie makes it (Selkie's
+# GuestFiles.passwdWithUser): "selkie" with the app uid (here the runner's)
+# and the home droidc's shell spec gives, which is HOME in the spec's env.
+# The guest's environment is the spec's env too, as in Selkie's terminal, so
+# HOME and the rest are what a tester gets. droidc keeps /home outside the
+# deployment, at $ROOT/home, so files put there on the host are in the
+# guest's /home: the gate's scripts and the session's output go in
+# /home/gate.
+SPEC_ENV=()
+while IFS= read -r kv; do SPEC_ENV+=("$kv"); done \
+  < <(J shell-spec --launcher chroot | jq -r '.data.env | to_entries[] | "\(.key)=\(.value)"')
+GHOME=$(J shell-spec --launcher chroot | jq -r '.data.env.HOME // "/root"')
+echo "Guest user selkie, uid $U, HOME $GHOME; env: ${SPEC_ENV[*]}"
 GH=$ROOT/home/gate
 RUN=$ROOT/home/.gate-run
 mkdir -p "$GH" "$RUN"
 chmod 0700 "$RUN"
 cp "$RF/etc/passwd" "$WORK/passwd"
 cp "$RF/etc/group" "$WORK/group"
-echo "gate:x:$U:$G:droidc gate:/home/gate:/bin/bash" >>"$WORK/passwd"
-echo "gate:x:$G:" >>"$WORK/group"
+echo "selkie:x:$U:$G:Selkie:$GHOME:/bin/bash" >>"$WORK/passwd"
+echo "selkie:x:$G:" >>"$WORK/group"
 
 # Selkie's guest has droidc's LD_PRELOAD shims at /usr/lib/droidc; without
 # them supervise runs the session without systemd --user and its journal.
@@ -101,7 +111,7 @@ while IFS=$'\t' read -r host guest; do
 done < <(J shell-spec --launcher chroot | jq -r '.data.systemd.binds[]? | [.host, .guest] | @tsv')
 [[ ${#SDBINDS[@]} -gt 0 ]] || echo "warn: the shell spec has no systemd binds"
 
-# Run a script in the guest, as the gate user, in a login shell. The launcher's
+# Run a script in the guest, as the selkie user, in a login shell. The launcher's
 # /run is a root-owned tmpfs. Under Selkie the app uid owns the whole guest, so
 # droidc's journal stand-in and the buses make their sockets there: give /run
 # (this namespace's own tmpfs, not the host's) to the gate user first.
@@ -116,9 +126,8 @@ guest() {
     --bind "$WORK/group:/etc/group" \
     -- /bin/sh -c 'chown "$1" /run && shift && exec "$@"' sh "$U:$G" \
     /usr/bin/setpriv --reuid="$U" --regid="$G" --clear-groups -- \
-    /usr/bin/env -i DROIDC_ROOT=/run/droidc/root HOME=/home/gate USER=gate LOGNAME=gate SHELL=/bin/bash TERM=dumb \
-    LANG=C.UTF-8 PATH=/usr/local/bin:/usr/bin:/usr/sbin XDG_RUNTIME_DIR=/home/.gate-run "$@" \
-    /bin/bash -l -i /home/gate/.gate-step 2>&1
+    /usr/bin/env -i "${SPEC_ENV[@]}" XDG_RUNTIME_DIR=/home/.gate-run "$@" \
+    /bin/bash -c 'cd ~ 2>/dev/null || cd /; exec /bin/bash -l -i /home/gate/.gate-step' 2>&1
 }
 
 section "terminal: brew, BROWSER, tools (first login)"
@@ -135,6 +144,11 @@ prefix=$(brew --prefix)
 mkdir -p "$prefix/var/homebrew/locks" || fail "brew can't write $prefix/var/homebrew"
 ro=$(find "$prefix" ! -type l ! -perm -u+w -print -quit 2>/dev/null)
 [ -z "$ro" ] || fail "the Homebrew prefix isn't writable: $ro"
+# A real install, as a tester's first command would be: it fetches brew's
+# portable Ruby into ~/.cache, so it also needs a HOME the user can write.
+[ -d "$HOME" ] && [ -w "$HOME" ] || fail "HOME ($HOME) isn't a directory the user can write"
+timeout 600 brew install --quiet hello || fail "brew install hello failed (HOME=$HOME)"
+hello | grep -q 'Hello, world!' || fail "hello from Homebrew doesn't run"
 [ "${BROWSER:-}" = /usr/libexec/pinniped-os/droidc-browser ] || fail "BROWSER is '${BROWSER:-}'"
 # No Android here, so droidc open fails and droidc-browser prints the link.
 out=$(timeout 30 "$BROWSER" https://example.org/droidc-gate 2>&1) || fail "BROWSER exited $?: $out"
