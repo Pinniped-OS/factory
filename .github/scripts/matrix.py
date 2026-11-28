@@ -49,6 +49,8 @@ def main(path: str = "images.toml") -> None:
             "description": cfg.get("description", ""),
             "base_image": cfg["base_image"],
             "release": release,
+            # Passed as BASE_DIGEST, which the Containerfile appends to the tag.
+            "base_digest": f"@{cfg['base_digest']}" if cfg.get("base_digest") else "",
             "registry": cfg["registry"],
         }
         ref = (repo, common["tag"])

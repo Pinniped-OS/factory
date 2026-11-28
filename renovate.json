@@ -1,0 +1,23 @@
+{
+  "$schema": "https://docs.renovatebot.com/renovate-schema.json",
+  "extends": ["config:best-practices"],
+  "minimumReleaseAge": "3 days",
+  "customManagers": [
+    {
+      "customType": "regex",
+      "description": "The Fedora bootc base in images.toml: tag plus pinned index digest",
+      "managerFilePatterns": ["/^images\\.toml$/"],
+      "matchStrings": [
+        "base_image = \"(?<depName>[^\"]+)\"\\nrelease = \"(?<currentValue>[^\"]+)\"\\nbase_digest = \"(?<currentDigest>sha256:[a-f0-9]+)\""
+      ],
+      "datasourceTemplate": "docker"
+    }
+  ],
+  "packageRules": [
+    {
+      "description": "One PR per base bump",
+      "matchDepNames": ["quay.io/fedora/fedora-bootc"],
+      "groupName": "Fedora bootc base"
+    }
+  ]
+}

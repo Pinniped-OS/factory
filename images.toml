@@ -10,9 +10,13 @@
 #   harbor:45-<device> device overlay (not built yet)
 
 [defaults]
-# Fedora bootc base. Tags follow the Fedora release.
+# Fedora bootc base. Tags follow the Fedora release. base_digest pins the
+# multi-arch index that release resolves to, so upstream changes reach the
+# build only through a Renovate PR that runs the full CI. Keep these three
+# lines together: renovate.json's regex manager matches them as a block.
 base_image = "quay.io/fedora/fedora-bootc"
 release = "45"
+base_digest = "sha256:28d699682aa6f6b48c96864032717c596020d5d9890f83f488454e0d72f955b7"
 registry = "ghcr.io/pinniped-os"
 arches = ["x86_64", "aarch64"]
 

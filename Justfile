@@ -4,6 +4,9 @@
 #   just build monk 45 droidc     (platform overlay: localhost/monk:45-droidc)
 
 registry := "ghcr.io/pinniped-os"
+# The pinned base from images.toml, used when building its release.
+pinned_release := `python3 -c 'import tomllib; print(tomllib.load(open("images.toml","rb"))["defaults"]["release"])'`
+base_digest := `python3 -c 'import tomllib; d=tomllib.load(open("images.toml","rb"))["defaults"]; print("@"+d["base_digest"] if d.get("base_digest") else "")'`
 
 default:
     @just --list
@@ -15,6 +18,7 @@ build image release="45" platform="":
         --build-arg IMAGE_NAME={{image}} \
         --build-arg IMAGE_PLATFORM={{platform}} \
         --build-arg RELEASE={{release}} \
+        --build-arg BASE_DIGEST={{ if release == pinned_release { base_digest } else { "" } }} \
         --target {{ if platform == "droidc" { "droidc" } else { "bootc" } }} \
         --build-arg IMAGE_REF={{registry}}/{{image}} \
         --tag localhost/{{image}}:{{release}}{{ if platform != "" { "-" + platform } else { "" } }} \

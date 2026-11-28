@@ -136,6 +136,7 @@ jobs:
           build-args: |
             BASE_IMAGE=${{ matrix.base_image }}
             RELEASE=${{ matrix.release }}
+            BASE_DIGEST=${{ matrix.base_digest }}
             IMAGE_NAME=${{ matrix.image }}
             IMAGE_PLATFORM=${{ matrix.overlay }}
             IMAGE_PRETTY_NAME=${{ matrix.pretty_name }}
