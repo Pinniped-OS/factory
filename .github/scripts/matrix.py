@@ -4,6 +4,12 @@
 Prints two lines for $GITHUB_OUTPUT:
   build=<JSON>  one entry per image and architecture
   merge=<JSON>  one entry per image, for the multi-arch manifest step
+
+Each [images.<id>] entry is one tag. `repo` names the registry repository
+and the build_files/ directory (default: the id). `platform` adds a platform
+overlay: build_files/platforms/<platform>/ runs after the image's own layer,
+and the tag gets a suffix, so [images.monk-droidc] with repo = "monk" and
+platform = "droidc" publishes monk:45-droidc.
 """
 
 import json
@@ -22,6 +28,7 @@ def main(path: str = "images.toml") -> None:
     data = tomllib.loads(Path(path).read_text())
     defaults = data["defaults"]
     build, merge = [], []
+    seen = set()
 
     for name, image in data["images"].items():
         cfg = {**defaults, **image}
@@ -29,14 +36,27 @@ def main(path: str = "images.toml") -> None:
         unknown = set(arches) - ARCHES.keys()
         if unknown:
             sys.exit(f"{name}: unknown arch {sorted(unknown)}; known: {sorted(ARCHES)}")
+        repo = cfg.get("repo", name)
+        # "overlay" in the matrix: "platform" is already the container platform.
+        overlay = cfg.get("platform", "")
+        release = str(cfg["release"])
         common = {
-            "image": name,
-            "pretty_name": cfg.get("pretty_name", name.capitalize()),
+            "id": name,
+            "image": repo,
+            "overlay": overlay,
+            "tag": f"{release}-{overlay}" if overlay else release,
+            "pretty_name": cfg.get("pretty_name", repo.capitalize()),
             "description": cfg.get("description", ""),
             "base_image": cfg["base_image"],
-            "release": str(cfg["release"]),
+            "release": release,
             "registry": cfg["registry"],
         }
+        ref = (repo, common["tag"])
+        if ref in seen:
+            sys.exit(f"{name}: {repo}:{common['tag']} is already built by another entry")
+        seen.add(ref)
+        if overlay and not Path(f"build_files/platforms/{overlay}").is_dir():
+            sys.exit(f"{name}: no build_files/platforms/{overlay}/ directory")
         for arch in arches:
             build.append({**common, "arch": arch, **ARCHES[arch]})
         merge.append({**common, "arches": " ".join(arches)})

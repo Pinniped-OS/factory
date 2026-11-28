@@ -1,0 +1,47 @@
+#!/usr/bin/bash
+# claude-tester: start a Claude Code session for testing droidc and Selkie
+# from inside the guest.
+#
+#   claude-tester [DIR] [-- CLAUDE_ARGS...]
+#
+# DIR defaults to $PINNIPED_TESTER_DIR, else ~/tester. On first use it gets a
+# CLAUDE.md that tells the session where it is running and what it can and
+# can't do there. An existing CLAUDE.md is never overwritten.
+set -euo pipefail
+
+usage() {
+    sed -n '2,10s/^# \{0,1\}//p' "$0"
+}
+
+dir=""
+args=()
+while [[ $# -gt 0 ]]; do
+    case "$1" in
+        -h|--help) usage; exit 0 ;;
+        --) shift; args=("$@"); break ;;
+        *) if [[ -z "${dir}" ]]; then dir="$1"; shift; else usage >&2; exit 2; fi ;;
+    esac
+done
+
+dir="${dir:-${PINNIPED_TESTER_DIR:-${HOME}/tester}}"
+mkdir -p "${dir}"
+cd "${dir}"
+
+guide=/usr/share/pinniped-os/droidc/tester-CLAUDE.md
+if [[ ! -e CLAUDE.md && -r "${guide}" ]]; then
+    cp "${guide}" CLAUDE.md
+fi
+
+if [[ ! -x /usr/bin/droidc ]]; then
+    echo "claude-tester: no /usr/bin/droidc here, so this isn't a droidc guest; starting anyway." >&2
+fi
+
+if [[ ! -e "${HOME}/.claude/.credentials.json" && -z "${ANTHROPIC_API_KEY:-}" ]]; then
+    cat >&2 <<'MSG'
+Claude Code will ask you to sign in. The sign-in link opens in Android's
+browser; paste the code it gives you back here. Your sign-in stays in this
+container's home directory, which survives image upgrades.
+MSG
+fi
+
+exec /usr/bin/claude "${args[@]}"
