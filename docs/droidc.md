@@ -1,10 +1,18 @@
-# The droidc overlay: `monk:45-droidc`
+# The droidc overlay
 
-`ghcr.io/pinniped-os/monk:45-droidc` is Monk tuned to run under
+The droidc overlay tunes Pinniped OS images to run under
 [droidc](https://github.com/droidc-dev/droidc) in
-[Selkie](https://github.com/droidc-dev/Selkie) on Android. Its first job is
-testing: load it in Selkie, open the terminal, and test droidc and Selkie
-from the inside with the tools below.
+[Selkie](https://github.com/droidc-dev/Selkie) on Android. One overlay,
+`build_files/platforms/droidc/`, goes on top of each base, so every
+`-droidc` tag gets the same tools and checks:
+
+| Tag | Base | Session in Selkie | Suits |
+| --- | --- | --- | --- |
+| `ghcr.io/pinniped-os/monk:45-droidc` | Monk | none, terminal only | any |
+| `ghcr.io/pinniped-os/harbor:45-droidc` | Harbor (GNOME) | GNOME Shell, headless, through droidc's ScreenCast bridge | tablet, desktop |
+| `ghcr.io/pinniped-os/hooded:45-droidc` | Hooded (Phosh) | Phosh, nested in Selkie's compositor | phone |
+
+Adding another base is one entry in `images.toml` with `platform = "droidc"`.
 
 ## What droidc already does, so the image doesn't
 
@@ -18,6 +26,15 @@ from the inside with the tools below.
 | `droidc open` hands a link to Android's browser; `droidc adb` reaches this device through Wireless debugging | The image adds `BROWSER`, `xdg-utils` and `android-tools` so both work from the terminal. |
 
 ## What the overlay adds
+
+- **A session droidc can start.** droidc reads `/usr/share/wayland-sessions`
+  and its `X-Droidc-*` keys (droidc's docs/design-mvp.md, "Graphical
+  session"). Phosh runs nested as shipped, so Hooded needs nothing. GNOME
+  Shell has no nested mode, so on Harbor the overlay adds
+  `X-Droidc-Renderer=screencast`, `X-Droidc-Exec=gnome-shell --headless`
+  and `X-Droidc-Services=pipewire;wireplumber` to `gnome.desktop`, and
+  installs what the bridge needs: PipeWire, WirePlumber, `gst-launch-1.0`
+  with the PipeWire plugin, and `pw-link`.
 
 - **Dev tools**: git, gh, jq, ripgrep, fd, make, gcc, pkgconf, nodejs and
   npm, python3, android-tools, xdg-utils, openssh-clients, on top of Monk's
@@ -35,7 +52,7 @@ No account, token, API key or setting is baked in.
 ## Loading it in Selkie
 
 1. In Selkie, create a container (or change the image of one) and choose a
-   custom image: `ghcr.io/pinniped-os/monk:45-droidc`.
+   custom image, one of the `-droidc` tags above.
 2. Selkie checks the signature first. Until droidc trusts Pinniped OS (see
    below), the check fails and Selkie offers to install it unchecked; the
    container is then marked Unsigned.
@@ -51,5 +68,6 @@ No account, token, API key or setting is baked in.
   needs `bootc container lint` relaxed for those tags.
 - **Selkie's catalog.** Selkie lists Monk as a tuned variant with no address
   yet. Pointing it at `ghcr.io/pinniped-os/monk:45-droidc` is a Selkie change.
-- **Harbor.** `harbor:45-droidc` (GNOME with droidc's session labels) comes
-  after this, once Monk's overlay is settled.
+- **Untested on a device.** The session keys follow droidc's docs, and the
+  build checks they're there, but neither session has been started in
+  Selkie on a phone yet.

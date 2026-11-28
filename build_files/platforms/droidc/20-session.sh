@@ -1,0 +1,45 @@
+#!/usr/bin/env bash
+# droidc overlay: make the base image's graphical session start in Selkie.
+#
+# droidc reads sessions from /usr/share/wayland-sessions, plus its own
+# X-Droidc-* keys that say how to show each one (droidc docs/design-mvp.md,
+# "Graphical session").
+#
+# - Monk has no session: nothing to do.
+# - Hooded's Phosh runs nested in Selkie's compositor as shipped; droidc
+#   knows it and needs no extra keys.
+# - Harbor's GNOME Shell has no nested mode, so it runs headless and droidc's
+#   bridge shows it through Mutter's ScreenCast API. That needs PipeWire,
+#   WirePlumber, gst-launch-1.0 with the PipeWire plugin, and pw-link.
+set -euo pipefail
+
+sessions=/usr/share/wayland-sessions
+
+if rpm -q phosh >/dev/null 2>&1; then
+    echo "Phosh session: runs nested in Selkie with no extra keys"
+elif rpm -q gnome-shell >/dev/null 2>&1; then
+    dnf -y install \
+        gstreamer1 \
+        pipewire \
+        pipewire-gstreamer \
+        pipewire-utils \
+        wireplumber
+
+    entry="${sessions}/gnome.desktop"
+    if [[ ! -f "${entry}" ]]; then
+        echo "No ${entry} to give droidc keys to. Sessions here:" >&2
+        ls "${sessions}" >&2 || true
+        exit 1
+    fi
+    sed -i '/^X-Droidc-/d' "${entry}"
+    cat >>"${entry}" <<'KEYS'
+X-Droidc-Renderer=screencast
+X-Droidc-Exec=gnome-shell --headless
+X-Droidc-Services=pipewire;wireplumber
+X-Droidc-FormFactors=tablet;desktop
+KEYS
+    echo "GNOME session for droidc:"
+    cat "${entry}"
+else
+    echo "No graphical session in this image"
+fi

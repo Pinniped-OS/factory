@@ -6,7 +6,7 @@
 #
 # Tag rule: <image>:<release>[-<platform>]
 #   harbor:45          generic UEFI image, multi-arch (x86_64 + aarch64)
-#   monk:45-droidc     platform overlay (see [images.monk-droidc] below)
+#   monk:45-droidc     platform overlay (see the droidc entries below)
 #   harbor:45-<device> device overlay (not built yet)
 
 [defaults]
@@ -37,4 +37,18 @@ platform = "droidc"
 pretty_name = "Monk"
 description = "Pinniped OS Monk tuned for droidc and Selkie on Android"
 # aarch64 first: phones and tablets. x86_64 is for the Android emulator.
+arches = ["aarch64", "x86_64"]
+
+[images.harbor-droidc]
+repo = "harbor"
+platform = "droidc"
+pretty_name = "Harbor"
+description = "Pinniped OS Harbor (GNOME) tuned for droidc and Selkie on Android tablets"
+arches = ["aarch64", "x86_64"]
+
+[images.hooded-droidc]
+repo = "hooded"
+platform = "droidc"
+pretty_name = "Hooded"
+description = "Pinniped OS Hooded (Phosh) tuned for droidc and Selkie on Android phones"
 arches = ["aarch64", "x86_64"]
