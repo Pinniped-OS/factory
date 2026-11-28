@@ -248,6 +248,25 @@ tail_log() {
   echo "== $1.log (tail)"
   tail -n "${2:-40}" "$WORK/$1.log" 2>/dev/null || true
 }
+# A call on the guest's session bus, as one of Selkie's processes makes it.
+on_bus() {
+  gx DBUS_SESSION_BUS_ADDRESS="unix:path=/run/user/$U/bus" XDG_RUNTIME_DIR="/run/user/$U" "$@"
+}
+bus_names() {
+  on_bus gdbus call --session --dest org.freedesktop.DBus --object-path /org/freedesktop/DBus \
+    --method org.freedesktop.DBus.ListNames
+}
+# What the guest runs and what the keeper said, once, when something fails to show.
+DIAGNOSED=
+diagnose() {
+  [[ -z "$DIAGNOSED" ]] || return 0
+  DIAGNOSED=1
+  echo "== guest processes"
+  ps -u "$U" -o pid,ppid,etimes,args --forest 2>/dev/null | cut -c1-200 | head -n 80
+  echo "== session bus names"
+  bus_names 2>&1 | tr ',' '\n' | head -n 80
+  tail_log keeper 120
+}
 
 section "the user-services keeper (droidc user-services --systemd auto --stay)"
 gbg keeper "${DIAG[@]}" "${SESSION_DEFAULTS[@]}" /usr/bin/droidc user-services --systemd auto --stay
@@ -376,6 +395,33 @@ changed() { python3 "$HERE/frame.py" diff "$WORK/$1.ppm" "$WORK/$2.ppm" "${3:-0.
 shot empty || fatal "grim can't read sway's frames: $(tail -n3 "$WORK/grim.log")"
 blank empty || problem "the frame check is broken: sway's empty output doesn't count as blank ($(cat "$WORK/empty.json"))"
 
+# --- Portals. GTK and libadwaita apps ask xdg-desktop-portal for settings,
+# the file chooser and more as they start, and wait 25s for each call that
+# goes unanswered, so a portal that never answers makes every app slow to open.
+if [[ "$SESSION" != none ]]; then
+  section "xdg-desktop-portal answers on the session bus"
+  t0=$SECONDS
+  if out=$(on_bus WAYLAND_DISPLAY=wayland-0 gdbus call --session --timeout 40 \
+    --dest org.freedesktop.portal.Desktop --object-path /org/freedesktop/portal/desktop \
+    --method org.freedesktop.DBus.Properties.Get org.freedesktop.portal.Settings version 2>&1); then
+    echo "portal Settings version $out after $((SECONDS - t0))s"
+    on_bus gdbus call --session --timeout 10 --dest org.freedesktop.portal.Desktop \
+      --object-path /org/freedesktop/portal/desktop --method org.freedesktop.portal.Settings.ReadOne \
+      org.freedesktop.appearance color-scheme 2>&1 | sed 's/^/color-scheme: /' || true
+  else
+    echo "$out" | tail -n 5
+    diagnose
+    problem "xdg-desktop-portal didn't answer in 40s, so every GTK app waits on it as it opens"
+  fi
+fi
+
+# The portal calls an app gave up on as it started (GLib logs each one).
+portal_waits() {
+  local waits
+  waits=$(grep -c 'Cannot get portal .* Timeout was reached' "$WORK/$2.log" 2>/dev/null || true)
+  [[ "${waits:-0}" -eq 0 ]] || problem "$1 waited for xdg-desktop-portal $waits times as it started (25s each): $(grep -o 'portal [^ ]* version' "$WORK/$2.log" | tr '\n' ' ')"
+}
+
 # --- Apps on their own, as Selkie's Apps tab opens them
 section "apps on their own (supervise --systemd auto -- argv)"
 J apps | jq '.data' >"$WORK/apps.json"
@@ -400,6 +446,7 @@ for c in "${CANDIDATES[@]}"; do
   gbg "$name" "${DIAG[@]}" "${SESSION_DEFAULTS[@]}" "${JOIN[@]}" "${WAYLAND_ONLY[@]}" WAYLAND_DISPLAY=wayland-0 \
     /usr/bin/droidc supervise --systemd auto -- "${argv[@]}"
   seen=
+  t0=$SECONDS
   for _ in $(seq 120); do
     if views | jq -e --arg a "$stem" --arg w "$wm" '
       def lc: (. // "") | ascii_downcase;
@@ -413,10 +460,13 @@ for c in "${CANDIDATES[@]}"; do
   if [[ -z "$seen" ]]; then
     echo "windows: $(views)"
     tail_log "$name" 60
+    diagnose
     problem "$id opened no window in 120s$(alive "$name" || echo ' (its process exited)')"
+    portal_waits "$id" "$name"
     gstop "$name"
     continue
   fi
+  echo "its window came after $((SECONDS - t0))s"
   sleep 4 # its first frames
   echo "window: $(views | jq -c '.[0] | {app_id, name, rect}')"
   if ! shot "$name"; then
@@ -429,6 +479,7 @@ for c in "${CANDIDATES[@]}"; do
     echo "$id shows: $(jq -c '{dominant, colours}' "$WORK/$name.json")"
     OPENED=$((OPENED + 1))
   fi
+  portal_waits "$id" "$name"
   gstop "$name"
   for _ in $(seq 20); do
     [[ "$(views | jq length)" == 0 ]] && break
@@ -460,6 +511,8 @@ done
 if [[ -z "$up" ]]; then
   echo "windows: $(views)"
   tail_log session 150
+  DIAGNOSED=
+  diagnose
   if alive session; then problem "the $SID session showed nothing in 300s"; else problem "the $SID session exited before it showed anything"; fi
   finish
 fi
@@ -483,12 +536,6 @@ pgrep -u "$U" -x "$SHELL_PROC" >/dev/null || problem "no $SHELL_PROC process in 
 # The session bus names it owns. Every app the gate opens is a GApplication,
 # which owns its app id there while it runs. (GNOME Shell's own window list,
 # org.gnome.Shell.Introspect, only answers in unsafe mode.)
-bus_names() {
-  gx DBUS_SESSION_BUS_ADDRESS="unix:path=/run/user/$U/bus" XDG_RUNTIME_DIR="/run/user/$U" \
-    gdbus call --session --dest org.freedesktop.DBus --object-path /org/freedesktop/DBus \
-    --method org.freedesktop.DBus.ListNames
-}
-
 section "apps in the session"
 prev=session
 SOPENED=0

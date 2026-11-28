@@ -38,6 +38,11 @@ the guest's logs, the screenshots (`*.png`) and what droidc listed
    Editor, Files and the image's terminal (Ptyxis on Harbor, Console on
    Hooded). droidc must list each as openable on its own with an icon; each
    must open a window with the right app id, and its frame must not be blank.
+   Before them, xdg-desktop-portal must answer on the session bus, and no app
+   may give up on a portal call as it starts: GTK waits 25 seconds for each
+   one, so an unanswered portal makes every app slow to open. When an app or
+   the session shows nothing, the gate prints the guest's processes, the
+   session bus names and the keeper's log.
 7. **The session Selkie starts** on the image's first recommended device
    (`supervise --session --session-id … --width … --height … --scale 1`):
    Harbor's GNOME through droidc's screencast bridge, Hooded's Phosh nested in
