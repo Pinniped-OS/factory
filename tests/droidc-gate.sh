@@ -229,14 +229,17 @@ gbg() {
   "${GUEST_CMD[@]}" >"$WORK/$name.log" 2>&1 &
   BG[$name]=$!
 }
-alive() { [[ -n "${BG[$1]:-}" ]] && kill -0 "${BG[$1]}" 2>/dev/null; }
+# Whether PID still runs. The launcher is sudo, which runs as root, so
+# `kill -0` from here gets EPERM; read /proc instead (a zombie has exited).
+running() { [[ -r "/proc/$1/stat" ]] && [[ "$(cut -d' ' -f3 "/proc/$1/stat" 2>/dev/null)" != Z ]]; }
+alive() { [[ -n "${BG[$1]:-}" ]] && running "${BG[$1]}"; }
 # Stop NAME as Selkie does when its window closes: TERM to the launcher.
 gstop() {
   local name=$1 pid=${BG[$1]:-}
   [[ -n "$pid" ]] || return 0
   unset "BG[$name]"
   sudo kill -TERM "$pid" 2>/dev/null || true
-  for _ in $(seq 50); do kill -0 "$pid" 2>/dev/null || break; sleep 0.2; done
+  for _ in $(seq 50); do running "$pid" || break; sleep 0.2; done
   sudo kill -KILL "$pid" 2>/dev/null || true
   wait "$pid" 2>/dev/null || true
   [[ "${2:-}" == quiet ]] || echo "stopped $name"
