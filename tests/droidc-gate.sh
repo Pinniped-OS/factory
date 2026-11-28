@@ -282,6 +282,12 @@ diagnose() {
     echo "-- $l"
     sudo tail -n 40 "$l" 2>/dev/null
   done < <(sudo find "$GUEST/run" -name '*.log' -type f 2>/dev/null | head -n 8)
+  # phosh-session runs phoc under `systemd-cat -t phoc`, and the shells log to
+  # the journal too, so the compositor's own lines are in the keeper's log
+  # (DROIDC_JOURNAL=stderr), far above its tail.
+  echo "== the session compositor's own log (from the keeper's journal)"
+  grep -aE '^journal: (phoc|gnome-shell|mutter|phosh): ' "$WORK/keeper.log" 2>/dev/null |
+    grep -avE 'keybinding|dconf-DEBUG|Remote wayland global' | cut -c1-240 | tail -n 80
   tail_log keeper 120
 }
 
@@ -566,6 +572,7 @@ pgrep -u "$U" -x "$SHELL_PROC" >/dev/null || problem "no $SHELL_PROC process in 
 # which owns its app id there while it runs. (GNOME Shell's own window list,
 # org.gnome.Shell.Introspect, only answers in unsafe mode.)
 section "apps in the session"
+DIAGNOSED= # the first app that doesn't show here gets its own look at the session
 prev=session
 SOPENED=0
 STRIED=0
@@ -596,6 +603,11 @@ for c in "${CANDIDATES[@]}"; do
     tail_log "launch-$stem" 30
     bus_names | grep -q "'$stem'" || echo "$stem isn't on the session bus: $(bus_names | head -c 2000)"
     ps -u "$U" -o pid,etimes,args 2>/dev/null | grep -E "gio launch|$stem${argv0:+|$argv0}" | grep -v grep | cut -c1-200 || true
+    # gio launch asks the session bus to activate a DBusActivatable app and
+    # exits without waiting: what the bus and systemd made of it is in the
+    # keeper's journal.
+    echo "== $stem in the keeper's journal"
+    grep -aF -e "$stem" ${argv0:+-e "$argv0"} "$WORK/keeper.log" 2>/dev/null | cut -c1-240 | tail -n 30
     diagnose
     problem "$id didn't show in the $SID session in 120s ($(cat "$WORK/$name-diff.json" 2>/dev/null || echo 'no frame'))"
     continue

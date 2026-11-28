@@ -42,7 +42,9 @@ the guest's logs, the screenshots (`*.png`) and what droidc listed
    may give up on a portal call as it starts: GTK waits 25 seconds for each
    one, so an unanswered portal makes every app slow to open. When an app or
    the session shows nothing, the gate prints the guest's processes, the
-   session bus names and the keeper's log.
+   session bus names, the session compositor's own log lines and the
+   keeper's log, and for an app launched in the session what the bus and
+   systemd said about activating it.
 7. **The session Selkie starts** on the image's first recommended device
    (`supervise --session --session-id … --width … --height … --scale 1`):
    Harbor's GNOME through droidc's screencast bridge, Hooded's Phosh nested in
