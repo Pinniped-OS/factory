@@ -1,0 +1,6 @@
+#!/usr/bin/env bash
+# Start Steam's game mode under gamescope. A stand-in until the
+# gamescope-session package (Pinniped-OS/packages#2) lands.
+set -euo pipefail
+
+exec gamescope --steam --fullscreen -- steam -gamepadui -steamos3
