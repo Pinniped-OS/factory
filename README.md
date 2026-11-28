@@ -8,7 +8,7 @@ shell, published as OCI images you can install or `bootc switch` to.
 | --- | --- | --- |
 | Monk | Terminal only, no desktop | `ghcr.io/pinniped-os/monk:45` |
 | Harbor | GNOME desktop | `ghcr.io/pinniped-os/harbor:45` |
-| Phosh (working name) | Phosh mobile shell for phones and small touch screens | `ghcr.io/pinniped-os/phosh:45` |
+| Hooded | Phosh mobile shell for phones and small touch screens | `ghcr.io/pinniped-os/hooded:45` |
 
 All three are multi-arch: one tag covers x86_64 and aarch64 generic UEFI machines.
 

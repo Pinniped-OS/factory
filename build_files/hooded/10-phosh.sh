@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Phosh: the Phosh mobile shell for phones and small touch screens.
+# Hooded: the Phosh mobile shell for phones and small touch screens.
 #
 # Phosh replaces GNOME Shell; the apps are the adaptive GNOME ones.
 # GDM is the login screen, so the image works on any device and does not

@@ -24,9 +24,8 @@ description = "Pinniped OS with no desktop: a terminal-only bootc image"
 pretty_name = "Harbor"
 description = "Pinniped OS with the GNOME desktop"
 
-# Working name until factory#6 picks a seal name for it.
-[images.phosh]
-pretty_name = "Phosh"
+[images.hooded]
+pretty_name = "Hooded"
 description = "Pinniped OS with the Phosh mobile shell, for phones and small touch screens"
 
 # Platform overlays: the same image with build_files/platforms/<platform>/
