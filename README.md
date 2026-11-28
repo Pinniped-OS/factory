@@ -15,7 +15,7 @@ shell, published as OCI images you can install or `bootc switch` to.
 | Leopard | Steam game mode on gamescope, for handhelds and TVs | `ghcr.io/pinniped-os/leopard:45` |
 
 All are multi-arch, one tag covering x86_64 and aarch64 generic UEFI
-machines, except Leopard, which is x86_64 only because Steam is. See
+machines. On aarch64, Leopard runs the x86 Steam client under FEX. See
 [docs/variants.md](docs/variants.md) for what each one carries.
 
 ## Tags
