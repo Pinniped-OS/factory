@@ -9,7 +9,7 @@
 set -euo pipefail
 
 echo "Before:"
-du -sh /boot /usr/lib/modules /usr/lib/firmware 2>/dev/null || true
+du -sh /boot /usr/lib/modules /usr/lib/firmware /sysroot 2>/dev/null || true
 
 # Every package that owns a file under the kernel module or firmware trees.
 mapfile -t pkgs < <(
@@ -30,6 +30,13 @@ fi
 rm -rf /usr/lib/modules /usr/lib/firmware
 find /boot -mindepth 1 -delete
 
+# The base image's layers are ostree-container exports: every file under
+# /usr is a hardlink to an object in /sysroot/ostree/repo. Removing the
+# /usr side above leaves the object, so the firmware would still be in the
+# flattened layer. droidc unpacks layers itself and never reads the ostree
+# repo, so drop it; the /usr links become the only copy of what's left.
+rm -rf /sysroot/ostree
+
 fail() {
     echo "::error::$*" >&2
     exit 1
@@ -37,8 +44,11 @@ fail() {
 [[ ! -e /usr/lib/modules ]] || fail "/usr/lib/modules is still there"
 [[ ! -e /usr/lib/firmware ]] || fail "/usr/lib/firmware is still there"
 [[ -z "$(ls -A /boot)" ]] || fail "/boot is not empty"
+[[ ! -e /sysroot/ostree ]] || fail "/sysroot/ostree is still there"
 left="$(rpm -qa --qf '[%{=NAME} %{FILENAMES}\n]' | awk '$2 ~ "^/usr/lib/(modules|firmware)/" { print $1 }' | sort -u)"
 [[ -z "${left}" ]] || fail "packages still own kernel or firmware files: ${left//$'\n'/ }"
 rpm -q kernel-core >/dev/null 2>&1 && fail "kernel-core is still installed"
 
+echo "After:"
+du -sh /usr /sysroot 2>/dev/null || true
 echo "Kernel and firmware stripped for droidc"

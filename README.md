@@ -53,6 +53,8 @@ as a system remote on first boot, so `flatpak install` and the app stores
 work out of the box. `-droidc` images have no systemd, so they add it as a
 user remote on the first login instead.
 
+Every glibc locale is installed too, so `LANG` can be any language.
+
 ### Homebrew
 
 Every image comes with [Homebrew](https://brew.sh) set up, for command line

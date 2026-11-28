@@ -54,6 +54,13 @@ Adding another base is one entry in `images.toml` with `platform = "droidc"`.
 - **`BROWSER=/usr/libexec/pinniped-os/droidc-browser`** when `/usr/bin/droidc`
   is there, so sign-in links from terminal programs open in Android's
   browser.
+- **GNOME defaults on Harbor-droidc**, in the `pinniped-droidc` dconf
+  database. GNOME's touch keyboard stays hidden (the
+  `pinniped-droidc-no-osk@pinniped-os` extension, with
+  `screen-keyboard-enabled` off), because Android shows its own keyboard
+  and GNOME's is cut off at scale 2 in split screen. Animations are off,
+  because the desktop renders on llvmpipe. Both are defaults, so a user
+  setting overrides them.
 - **A note on containers.** podman and distrobox are in the shared base,
   but droidc can't create user namespaces, so both fail with
   `cannot clone: Invalid argument`. The first time either runs in a login
@@ -67,7 +74,9 @@ No account, token, API key or setting is baked in.
 `-droidc` tags carry no kernel, modules or firmware. The Containerfile
 builds and lints the full bootable image first (target `bootc`), then the
 `droidc` target removes the kernel and firmware packages, empties `/boot`,
-and flattens the result into one layer. Flattening is what saves the
+drops the ostree repo under `/sysroot` (droidc never reads it, and its
+objects are the other half of every hardlinked file in `/usr`), and
+flattens the result into one layer. Flattening is what saves the
 download: deleting files in a later layer would leave them in the base
 image's layers.
 
