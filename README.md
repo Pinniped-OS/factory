@@ -45,6 +45,8 @@ Every image, desktop or not, has git, gh, ripgrep, fd, jq, make, gcc,
 pkgconf, nodejs and npm, python3, openssh-clients, tmux, vim, htop and
 distrobox.
 
+Every glibc locale is installed too, so `LANG` can be any language.
+
 ### Homebrew
 
 Every image comes with [Homebrew](https://brew.sh) set up, for command line
