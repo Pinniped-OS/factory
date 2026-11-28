@@ -1,0 +1,25 @@
+# Pinniped OS build list.
+#
+# Every image the factory builds is listed here. CI reads this file
+# (.github/scripts/matrix.py) to make its build matrix, so adding an image
+# or an architecture is a change to this file and nothing else.
+#
+# Tag rule: <image>:<release>[-<platform>]
+#   harbor:45          generic UEFI image, multi-arch (x86_64 + aarch64)
+#   harbor:45-droidc   platform overlay (not built yet)
+#   harbor:45-<device> device overlay (not built yet)
+
+[defaults]
+# Fedora bootc base. Tags follow the Fedora release.
+base_image = "quay.io/fedora/fedora-bootc"
+release = "45"
+registry = "ghcr.io/pinniped-os"
+arches = ["x86_64", "aarch64"]
+
+[images.monk]
+pretty_name = "Monk"
+description = "Pinniped OS with no desktop: a terminal-only bootc image"
+
+[images.harbor]
+pretty_name = "Harbor"
+description = "Pinniped OS with the GNOME desktop"
