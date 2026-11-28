@@ -46,6 +46,10 @@ Adding another base is one entry in `images.toml` with `platform = "droidc"`.
   first login shell copies the image's Homebrew into
   `/home/linuxbrew/.linuxbrew` instead. It lives in
   `/home`, so `brew install` works even though `/usr` is read-only.
+  droidc marks `/usr` read-only by clearing its write bits, so the copy
+  gets them back (`chmod -R u+w`), and a login repairs a prefix that an
+  older image set up read-only. The droidc gate checks the prefix is
+  writable.
 - **`BROWSER=/usr/libexec/pinniped-os/droidc-browser`** when `/usr/bin/droidc`
   is there, so sign-in links from terminal programs open in Android's
   browser.

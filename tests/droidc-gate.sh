@@ -128,6 +128,13 @@ fail() { echo "FAIL: $*"; exit 1; }
 [ "$(id -u)" != 0 ] || fail "running as root"
 command -v brew >/dev/null || fail "brew is not on PATH after the first login"
 brew --version | head -n1
+# droidc clears the write bits under /usr (its stand-in for bootc's read-only
+# /usr), so the prefix copied from the seed must get them back: brew takes
+# its locks in var/homebrew and installs into Cellar.
+prefix=$(brew --prefix)
+mkdir -p "$prefix/var/homebrew/locks" || fail "brew can't write $prefix/var/homebrew"
+ro=$(find "$prefix" ! -type l ! -perm -u+w -print -quit 2>/dev/null)
+[ -z "$ro" ] || fail "the Homebrew prefix isn't writable: $ro"
 [ "${BROWSER:-}" = /usr/libexec/pinniped-os/droidc-browser ] || fail "BROWSER is '${BROWSER:-}'"
 # No Android here, so droidc open fails and droidc-browser prints the link.
 out=$(timeout 30 "$BROWSER" https://example.org/droidc-gate 2>&1) || fail "BROWSER exited $?: $out"

@@ -7,8 +7,10 @@ if [ -x /usr/bin/droidc ] && [ -z "${BROWSER:-}" ]; then
 fi
 
 # There's no systemd under droidc, so pinniped-brew-setup.service never
-# runs. Set Homebrew up from the image's copy on the first login instead.
-if [ ! -x /home/linuxbrew/.linuxbrew/bin/brew ] && [ -x /usr/libexec/pinniped-os/brew-setup ]; then
+# runs. Set Homebrew up from the image's copy on the first login instead,
+# and repair a prefix an older image set up without write permission.
+if { [ ! -x /home/linuxbrew/.linuxbrew/bin/brew ] || [ ! -w /home/linuxbrew/.linuxbrew/var/homebrew ]; } \
+    && [ -x /usr/libexec/pinniped-os/brew-setup ]; then
     /usr/libexec/pinniped-os/brew-setup >/dev/null 2>&1 || true
     if [ -x /home/linuxbrew/.linuxbrew/bin/brew ]; then
         case "$-" in
