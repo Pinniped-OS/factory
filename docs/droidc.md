@@ -18,7 +18,7 @@ Adding another base is one entry in `images.toml` with `platform = "droidc"`.
 
 | droidc behaviour | What it means for the image |
 | --- | --- |
-| Drops `/boot`, `/usr/lib/modules`, `/usr/lib/firmware`, kernel and UKI files at unpack | Nothing to strip for correctness. The kernel stays so the image is still a valid bootc image and `bootc container lint` passes; it only costs download size. |
+| Drops `/boot`, `/usr/lib/modules`, `/usr/lib/firmware`, kernel and UKI files at unpack | They're only download size, so `-droidc` tags leave them out (see "Kernel and firmware" below). |
 | Runs the guest under proot as the app uid, `/usr` read-only, no systemd as PID 1 (`supervise` starts D-Bus; `--systemd=on` runs `systemd --user` through its cgroup shim) | No systemd units to add or mask. Everything a tester needs has to be in the image or in Homebrew, because `dnf install` can't change `/usr` there. |
 | Binds its own binary at `/usr/bin/droidc` | The image must not ship one. The build fails if anything puts a file there. |
 | Pulls by platform from the multi-arch index (`uname` machine) | One tag, `aarch64` and `x86_64` (the Android emulator) in one index. |
@@ -50,6 +50,24 @@ Adding another base is one entry in `images.toml` with `platform = "droidc"`.
 
 No account, token, API key or setting is baked in.
 
+## Kernel and firmware
+
+`-droidc` tags carry no kernel, modules or firmware. The Containerfile
+builds and lints the full bootable image first (target `bootc`), then the
+`droidc` target removes the kernel and firmware packages, empties `/boot`,
+and flattens the result into one layer. Flattening is what saves the
+download: deleting files in a later layer would leave them in the base
+image's layers.
+
+What that costs:
+
+- A `-droidc` tag can't be booted on hardware or switched to with
+  `bootc switch`. Use the tag without the suffix for that.
+- One layer means an update downloads the whole image again, where a
+  layered image would share unchanged base layers. Rechunking (factory#36)
+  is the way to get that back.
+
+
 ## Loading it in Selkie
 
 1. In Selkie, create a container (or change the image of one) and choose a
@@ -64,9 +82,8 @@ No account, token, API key or setting is baked in.
 - **Trust.** droidc's default policy trusts only Bluefin LTS. Pinniped OS
   needs its cosign key (factory#20) and a `keys` entry for
   `ghcr.io/pinniped-os/*` added to droidc's default policy.
-- **Download size.** Keeping the kernel and firmware keeps the image a valid
-  bootc image. Dropping them for `-droidc` tags would cut the download but
-  needs `bootc container lint` relaxed for those tags.
+- **Download size on a phone.** The kernel and firmware are gone from
+  `-droidc` tags, but nobody has measured a pull on the OnePlus 6 yet.
 - **Selkie's catalog.** Selkie lists Monk as a tuned variant with no address
   yet. Pointing it at `ghcr.io/pinniped-os/monk:45-droidc` is a Selkie change.
 - **Untested on a device.** The session keys follow droidc's docs, and the

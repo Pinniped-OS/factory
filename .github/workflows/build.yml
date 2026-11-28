@@ -129,6 +129,7 @@ jobs:
         with:
           context: .
           file: Containerfile
+          target: ${{ matrix.overlay == 'droidc' && 'droidc' || 'bootc' }}
           platforms: ${{ matrix.platform }}
           provenance: false
           sbom: false
