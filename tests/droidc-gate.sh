@@ -327,28 +327,33 @@ probe_nested() {
   done
 }
 
-# When Phosh's session shows nothing: start it once more as Selkie does, with
-# phoc's side of the Wayland protocol logged, and show what phoc did with the
-# toplevel it made in sway: whether it got configured, attached a buffer and
-# committed it. Its stderr goes to the keeper's journal through systemd-cat.
+# When Phosh's session shows nothing: start it twice more as Selkie does,
+# first just again, then with phoc's side of the Wayland protocol logged, and
+# say whether sway got a window each time. Tells a session that never maps
+# from one that only fails on its first start, and shows what phoc did with
+# the toplevel it made in sway: configures, buffers, attaches and commits.
+# phoc's stderr goes to the keeper's journal through systemd-cat.
 probe_session() {
-  local from
-  echo "== the $SID session again, with phoc's Wayland calls logged"
+  local mode from debug note
   gstop session quiet
-  sleep 5
-  from=$(wc -l <"$WORK/keeper.log")
-  gbg session-debug "${DIAG[@]}" "${SESSION_DEFAULTS[@]}" "${JOIN[@]}" WAYLAND_DISPLAY=wayland-0 WAYLAND_DEBUG=client \
-    /usr/bin/droidc supervise --session --systemd auto --session-id "$SID" --width "$W" --height "$H" --scale 1
-  sleep 45
-  echo "sway's windows after 45s: $(views | jq -c '[.[] | {app_id, name, pid}]')"
-  gstop session-debug quiet
-  tail -n +"$((from + 1))" "$WORK/keeper.log" | grep -aE '^journal: phoc: \[' |
-    grep -aE 'xdg_toplevel|xdg_surface|wl_surface#[0-9]+\.(attach|commit|frame)|wl_shm_pool|presentation|error' |
-    cut -c1-200 >"$WORK/session-debug.wl" || true
-  echo "-- phoc's first calls on its toplevel ($(wc -l <"$WORK/session-debug.wl") in all)"
-  head -n 40 "$WORK/session-debug.wl"
-  echo "-- and its last"
-  tail -n 20 "$WORK/session-debug.wl"
+  for mode in again debug; do
+    debug=() note=
+    [[ $mode == debug ]] && { debug=(WAYLAND_DEBUG=client); note=", with phoc's Wayland calls logged"; }
+    echo "== the $SID session started $mode$note"
+    sleep 5
+    from=$(wc -l <"$WORK/keeper.log")
+    gbg "session-$mode" "${DIAG[@]}" "${SESSION_DEFAULTS[@]}" "${JOIN[@]}" WAYLAND_DISPLAY=wayland-0 "${debug[@]}" \
+      /usr/bin/droidc supervise --session --systemd auto --session-id "$SID" --width "$W" --height "$H" --scale 1
+    sleep 45
+    echo "sway's windows after 45s: $(views | jq -c '[.[] | {app_id, name, pid}]')"
+    gstop "session-$mode" quiet
+    [[ $mode == debug ]] || continue
+    tail -n +"$((from + 1))" "$WORK/keeper.log" | grep -aE '^journal: phoc: \[' |
+      grep -aE 'xdg_toplevel|xdg_surface|wl_surface#[0-9]+\.(attach|commit|frame)|wl_shm_pool|presentation|error' |
+      cut -c1-200 >"$WORK/session-debug.wl" || true
+    echo "-- phoc's first calls on its toplevel ($(wc -l <"$WORK/session-debug.wl") in all)"
+    head -n 40 "$WORK/session-debug.wl"
+  done
 }
 
 section "the user-services keeper (droidc user-services --systemd auto --stay)"
