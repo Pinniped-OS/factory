@@ -275,14 +275,20 @@ diagnose() {
     # Where it is stuck, and whether it holds a connection to sway's socket.
     echo "  threads: $(for t in /proc/$pid/task/*; do printf '%s:%s:%s ' "$(cat "$t/comm" 2>/dev/null)" \
       "$(cut -d' ' -f3 "$t/stat" 2>/dev/null)" "$(cat "$t/wchan" 2>/dev/null)"; done)"
-    echo "  unix sockets to the host compositor: $(ss -xp 2>/dev/null | grep -F "pid=$pid," | grep -cF "$RUNTIME/$SWAY_SOCK" || true)"
+    # A client's end of a socket has no path; sway's end does, and names the
+    # client's end as its peer.
+    echo "  connections to the host compositor: $(comm -12 \
+      <(ls -l "/proc/$pid/fd" 2>/dev/null | grep -o 'socket:\[[0-9]*\]' | tr -dc '0-9\n' | sort -u) \
+      <(ss -x 2>/dev/null | awk -v p="$RUNTIME/$SWAY_SOCK" '$5 == p {print $8}' | sort -u) | wc -l)"
   done
   echo "== Wayland sockets: $(cd "$RUNTIME" && ls -l wayland-* 2>&1 | awk '{print $9, $10, $11}' | tr '\n' ';')"
   echo "== sway's windows: $(swaymsg -t get_tree 2>&1 | jq -c '[.. | objects | select(.type? == "con" or .type? == "floating_con") | {app_id, name, pid, visible}]' 2>&1 | head -c 2000)"
   echo "== what sway saw of its clients' surfaces"
-  grep -aE 'xdg_shell|xdg_surface|layer_shell|[Uu]nmap|[Dd]estroy|[Cc]lient|[Ee]rror' "$WORK/sway.log" 2>/dev/null |
-    cut -c1-220 | tail -n 40 || true
-  tail_log sway 30
+  # (Not its IPC clients: the gate asks for sway's tree every few seconds.)
+  grep -av 'ipc-server' "$WORK/sway.log" 2>/dev/null |
+    grep -aE 'xdg_shell|xdg_surface|layer_shell|[Uu]nmap|[Dd]estroy|[Cc]lient|[Ee]rror' | cut -c1-220 | tail -n 40 || true
+  echo "== sway.log (tail, without IPC)"
+  grep -av 'ipc-server' "$WORK/sway.log" 2>/dev/null | tail -n 30 || true
   echo "== droidc's logs in the guest"
   local l
   while IFS= read -r l; do
