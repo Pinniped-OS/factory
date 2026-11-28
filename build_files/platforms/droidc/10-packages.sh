@@ -8,6 +8,8 @@
 #   user bus under systemd --user run on dbus-daemon. Fedora bootc ships only
 #   dbus-broker, whose system scope needs systemd as PID 1 and root
 #   (droidc docs/systemd-on-proot.md). Without it GNOME aborts at start.
+# - skopeo: copies and inspects images without running them, which works
+#   under droidc where podman and distrobox can't (see pinniped-droidc.sh).
 #
 # Under droidc /usr is read-only, so these have to be in the image.
 set -euo pipefail
@@ -15,4 +17,5 @@ set -euo pipefail
 dnf -y install \
     android-tools \
     dbus-daemon \
+    skopeo \
     xdg-utils

@@ -70,6 +70,11 @@ Adding another base is one entry in `images.toml` with `platform = "droidc"`.
   and GNOME's is cut off at scale 2 in split screen. Animations are off,
   because the desktop renders on llvmpipe. Both are defaults, so a user
   setting overrides them.
+- **A note on containers.** podman and distrobox are in the shared base,
+  but droidc can't create user namespaces, so both fail with
+  `cannot clone: Invalid argument`. The first time either runs in a login
+  shell, it says so and points to `skopeo`, which the overlay adds and
+  which works.
 
 No account, token, API key or setting is baked in.
 

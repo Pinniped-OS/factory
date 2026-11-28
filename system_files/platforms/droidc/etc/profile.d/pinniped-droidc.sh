@@ -40,3 +40,17 @@ if command -v flatpak >/dev/null 2>&1 \
     flatpak remote-add --user --if-not-exists flathub \
         /usr/share/flatpak/remotes.d/flathub.flatpakrepo >/dev/null 2>&1 || true
 fi
+
+# podman and distrobox can't create user namespaces under droidc, so they
+# fail with "cannot clone: Invalid argument". Say why the first time either
+# runs in a shell, then run it anyway, in case a later droidc allows it.
+if [ -x /usr/bin/droidc ]; then
+    _pinniped_droidc_containers_notice() {
+        if [ -z "${PINNIPED_DROIDC_CONTAINERS_NOTICE:-}" ]; then
+            PINNIPED_DROIDC_CONTAINERS_NOTICE=1
+            echo "Note: containers can't run inside Selkie, because droidc can't create user namespaces. skopeo works for copying and inspecting images." >&2
+        fi
+    }
+    podman() { _pinniped_droidc_containers_notice; command podman "$@"; }
+    distrobox() { _pinniped_droidc_containers_notice; command distrobox "$@"; }
+fi

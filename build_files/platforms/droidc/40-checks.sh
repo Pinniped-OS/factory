@@ -5,10 +5,12 @@ set -euo pipefail
 fail() { echo "droidc check failed: $*" >&2; exit 1; }
 
 [[ ! -e /usr/bin/droidc ]] || fail "/usr/bin/droidc must stay free for Selkie's bind"
-for tool in adb xdg-open dbus-daemon; do
+for tool in adb skopeo xdg-open dbus-daemon; do
     command -v "${tool}" >/dev/null || fail "${tool} is missing"
 done
 [[ -x /usr/libexec/pinniped-os/droidc-browser ]] || fail "droidc-browser is missing"
+grep -q 'create user namespaces' /etc/profile.d/pinniped-droidc.sh \
+    || fail "the login script doesn't explain why containers fail"
 
 if rpm -q phosh >/dev/null 2>&1; then
     grep -qs '^DesktopNames=.*Phosh' /usr/share/wayland-sessions/*.desktop \
