@@ -8,9 +8,15 @@ shell, published as OCI images you can install or `bootc switch` to.
 | --- | --- | --- |
 | Monk | Terminal only, no desktop | `ghcr.io/pinniped-os/monk:45` |
 | Harbor | GNOME desktop | `ghcr.io/pinniped-os/harbor:45` |
-| Hooded | Phosh mobile shell for phones and small touch screens | `ghcr.io/pinniped-os/hooded:45` |
+| Ringed | KDE Plasma desktop | `ghcr.io/pinniped-os/ringed:45` |
+| Hooded | Phosh mobile shell for phones and tablets | `ghcr.io/pinniped-os/hooded:45` |
+| Harp | Plasma Mobile for phones and tablets | `ghcr.io/pinniped-os/harp:45` |
+| Elephant | Plasma Bigscreen for TVs | `ghcr.io/pinniped-os/elephant:45` |
+| Leopard | Steam game mode on gamescope, for handhelds and TVs | `ghcr.io/pinniped-os/leopard:45` |
 
-All three are multi-arch: one tag covers x86_64 and aarch64 generic UEFI machines.
+All are multi-arch, one tag covering x86_64 and aarch64 generic UEFI
+machines, except Leopard, which is x86_64 only because Steam is. See
+[docs/variants.md](docs/variants.md) for what each one carries.
 
 ## Tags
 

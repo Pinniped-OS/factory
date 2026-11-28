@@ -1,0 +1,6 @@
+[Desktop Entry]
+Name=Steam (gamescope)
+Comment=Steam Big Picture in a gamescope session
+Exec=/usr/libexec/pinniped-os/gamescope-session
+Type=Application
+DesktopNames=gamescope

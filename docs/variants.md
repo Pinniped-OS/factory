@@ -1,0 +1,46 @@
+# Variants
+
+Every Pinniped OS image is named for a pinniped. These names are final
+(settled in [#6](https://github.com/Pinniped-OS/factory/issues/6)).
+
+| Name | Image | What it is | Form factor | Arches | Login |
+| --- | --- | --- | --- | --- | --- |
+| Monk | `monk` | Terminal only, no desktop | servers, VMs, containers, droidc | x86_64, aarch64 | console |
+| Harbor | `harbor` | GNOME desktop | desktop, laptop, tablet | x86_64, aarch64 | GDM |
+| Ringed | `ringed` | KDE Plasma desktop | desktop, laptop | x86_64, aarch64 | SDDM |
+| Hooded | `hooded` | Phosh mobile shell | phone, tablet | x86_64, aarch64 | GDM |
+| Harp | `harp` | Plasma Mobile | phone, tablet | x86_64, aarch64 | SDDM |
+| Elephant | `elephant` | Plasma Bigscreen | TV | x86_64, aarch64 | SDDM |
+| Leopard | `leopard` | Steam game mode on gamescope | handheld, TV | x86_64 | GDM |
+
+Every variant is built from the same shared base (`build_files/shared/`):
+Homebrew, the dev tools and the update and signing setup. No variant ships
+Claude Code; `build_files/checks.sh` fails the build if one does.
+
+Each variant is one `[images.<name>]` entry in `images.toml`, one
+`build_files/<name>/` directory and, where it needs files,
+`system_files/<name>/`. Platform and device overlays (for example
+`harbor:45-droidc`) go on top of a variant; see [droidc.md](droidc.md).
+
+## Notes per variant
+
+- **Ringed** installs Fedora's `kde-desktop` group and Discover with
+  Flatpak, with Flathub as a system remote.
+- **Harp** installs `plasma-mobile`, the modem and sensor stack shared with
+  Hooded, and the Kirigami phone apps Fedora packages. The build fails
+  without an on-screen keyboard or a Plasma Mobile session.
+- **Elephant** installs `plasma-bigscreen` and, where Fedora has them, the
+  remote control and media apps. The build fails without a Bigscreen
+  session.
+- **Leopard** is a scaffold. Steam comes from Fedora's own
+  `rpmfusion-nonfree-steam` repository and starts in Big Picture under
+  gamescope from `/usr/libexec/pinniped-os/gamescope-session`. Steam is
+  x86_64 only, so Leopard is too. The full gamescope session (return to
+  desktop, Steam Deck tuning) is
+  [packages#2](https://github.com/Pinniped-OS/packages/issues/2), and the
+  handheld target is [#16](https://github.com/Pinniped-OS/factory/issues/16).
+
+## Names not yet used
+
+New variants take the name of another pinniped species. Pick one that hints
+at what the variant is for, and add it to this table in the same change.

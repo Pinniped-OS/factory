@@ -28,6 +28,24 @@ description = "Pinniped OS with the GNOME desktop"
 pretty_name = "Hooded"
 description = "Pinniped OS with the Phosh mobile shell, for phones and small touch screens"
 
+[images.ringed]
+pretty_name = "Ringed"
+description = "Pinniped OS with the KDE Plasma desktop"
+
+[images.harp]
+pretty_name = "Harp"
+description = "Pinniped OS with Plasma Mobile, for phones and tablets"
+
+[images.elephant]
+pretty_name = "Elephant"
+description = "Pinniped OS with Plasma Bigscreen, for TVs"
+
+[images.leopard]
+pretty_name = "Leopard"
+description = "Pinniped OS with a Steam game mode session on gamescope, for handhelds and TVs"
+# Steam is x86_64 only. Steam Deck first.
+arches = ["x86_64"]
+
 # Platform overlays: the same image with build_files/platforms/<platform>/
 # on top, published as <repo>:<release>-<platform>.
 
