@@ -47,8 +47,7 @@ description = "Pinniped OS with Plasma Bigscreen, for TVs"
 [images.leopard]
 pretty_name = "Leopard"
 description = "Pinniped OS with a Steam game mode session on gamescope, for handhelds and TVs"
-# Steam is x86_64 only. Steam Deck first.
-arches = ["x86_64"]
+# Steam Deck first. On aarch64 the x86 Steam client runs under FEX.
 
 # Platform overlays: the same image with build_files/platforms/<platform>/
 # on top, published as <repo>:<release>-<platform>.

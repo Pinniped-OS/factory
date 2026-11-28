@@ -1,14 +1,18 @@
 name: Build images
 
 # Builds every image in images.toml for every listed architecture, each on a
-# native runner. Pull requests only build. Pushes to main, the daily
-# schedule and manual runs also publish one multi-arch tag per image to
-# ghcr.io, signed with the key in SIGNING_SECRET once keys/cosign.pub is
-# committed.
+# native runner. Pull requests and merge queue batches only build and test.
+# Pushes to main, the daily schedule and manual runs also publish one
+# multi-arch tag per image to ghcr.io, signed with the key in SIGNING_SECRET
+# once keys/cosign.pub is committed.
 
 on:
   pull_request:
     branches: [main]
+  # The merge queue tests each batch on a temporary gh-readonly-queue/main/*
+  # branch before it lands, so the checks the ruleset requires must run here
+  # too or the queue never moves. See docs/merge-queue.md.
+  merge_group:
   push:
     branches: [main]
     paths-ignore:
@@ -25,7 +29,8 @@ permissions:
   contents: read
 
 env:
-  PUBLISH: ${{ github.event_name != 'pull_request' && github.ref == 'refs/heads/main' }}
+  # Never on pull requests or merge queue batches: those only build and test.
+  PUBLISH: ${{ github.event_name != 'pull_request' && github.event_name != 'merge_group' && github.ref == 'refs/heads/main' }}
 
 jobs:
   matrix:
@@ -92,6 +97,14 @@ jobs:
             exit 1
           fi
           echo "Unsigned image rejected"
+
+  merge-order:
+    name: Test the merge order script
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - working-directory: .github/scripts
+        run: python3 -m unittest -v test_merge_order
 
   build:
     name: ${{ matrix.image }}:${{ matrix.tag }} (${{ matrix.arch }})
@@ -168,10 +181,27 @@ jobs:
           if-no-files-found: error
           retention-days: 1
 
+  # One check for the ruleset to require, since the build jobs' names come
+  # from images.toml. Add the boot gate (#29) to needs once it exists.
+  passed:
+    name: CI passed
+    needs: [matrix, signing, merge-order, build]
+    if: always()
+    runs-on: ubuntu-24.04
+    steps:
+      - env:
+          RESULTS: ${{ toJSON(needs.*.result) }}
+        run: |
+          echo "${RESULTS}"
+          if jq -e 'any(. != "success")' <<< "${RESULTS}" > /dev/null; then
+            echo "::error::A required job did not pass"
+            exit 1
+          fi
+
   publish:
     name: Publish ${{ matrix.image }}:${{ matrix.tag }}
     needs: [matrix, build]
-    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    if: github.event_name != 'pull_request' && github.event_name != 'merge_group' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
     permissions:
       contents: read
