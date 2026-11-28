@@ -9,7 +9,10 @@
 set -euo pipefail
 
 pretty="${IMAGE_PRETTY_NAME:-${IMAGE_NAME^}}"
-version="${IMAGE_VERSION:-${RELEASE}}"
+platform="${IMAGE_PLATFORM:-}"
+tag="${RELEASE}${platform:+-${platform}}"
+version="${IMAGE_VERSION:-${tag}}"
+variant_id="${IMAGE_NAME}${platform:+-${platform}}"
 osr=/usr/lib/os-release
 
 set_key() {
@@ -22,9 +25,9 @@ set_key() {
 }
 
 set_key NAME "Pinniped OS"
-set_key PRETTY_NAME "Pinniped OS ${pretty} ${RELEASE}"
-set_key VARIANT "${pretty}"
-set_key VARIANT_ID "${IMAGE_NAME}"
+set_key PRETTY_NAME "Pinniped OS ${pretty} ${RELEASE}${platform:+ (${platform})}"
+set_key VARIANT "${pretty}${platform:+ for ${platform}}"
+set_key VARIANT_ID "${variant_id}"
 set_key IMAGE_ID "${IMAGE_NAME}"
 set_key IMAGE_VERSION "${version}"
 set_key HOME_URL "https://github.com/Pinniped-OS"
@@ -39,6 +42,8 @@ cat > /usr/share/pinniped-os/image-info.json <<JSON
   "image-name": "${IMAGE_NAME}",
   "image-vendor": "${IMAGE_VENDOR:-pinniped-os}",
   "image-ref": "${IMAGE_REF}",
+  "image-tag": "${tag}",
+  "image-platform": "${platform}",
   "image-version": "${version}",
   "fedora-version": "${RELEASE}"
 }

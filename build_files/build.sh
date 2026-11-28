@@ -39,6 +39,18 @@ run_dir "${CTX}/build_files/shared"
 copy_files "${IMAGE_NAME}"
 run_dir "${CTX}/build_files/${IMAGE_NAME}"
 
+# Platform overlay (for example droidc) on top of the image's own layer.
+IMAGE_PLATFORM="${IMAGE_PLATFORM:-}"
+export IMAGE_PLATFORM
+if [[ -n "${IMAGE_PLATFORM}" ]]; then
+    if [[ ! -d "${CTX}/build_files/platforms/${IMAGE_PLATFORM}" ]]; then
+        echo "No build_files/platforms/${IMAGE_PLATFORM}/ directory: unknown platform '${IMAGE_PLATFORM}'" >&2
+        exit 1
+    fi
+    copy_files "platforms/${IMAGE_PLATFORM}"
+    run_dir "${CTX}/build_files/platforms/${IMAGE_PLATFORM}"
+fi
+
 # Branding last, so it describes the finished image.
 bash "${CTX}/build_files/os-release.sh"
 

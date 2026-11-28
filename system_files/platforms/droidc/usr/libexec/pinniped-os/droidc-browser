@@ -1,0 +1,9 @@
+#!/usr/bin/bash
+# BROWSER for programs in the guest (Claude Code's sign-in among them):
+# hand each link to Android through droidc, which opens it in the Android
+# browser. Falls back to printing the link when droidc can't.
+for uri in "$@"; do
+    if ! /usr/bin/droidc open "${uri}" 2>/dev/null; then
+        printf 'Open this link: %s\n' "${uri}" >&2
+    fi
+done

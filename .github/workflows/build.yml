@@ -42,7 +42,7 @@ jobs:
         run: echo "date=$(date -u +%Y%m%d)" >> "$GITHUB_OUTPUT"
 
   build:
-    name: ${{ matrix.image }} ${{ matrix.release }} (${{ matrix.arch }})
+    name: ${{ matrix.image }}:${{ matrix.tag }} (${{ matrix.arch }})
     needs: matrix
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 90
@@ -84,15 +84,16 @@ jobs:
             BASE_IMAGE=${{ matrix.base_image }}
             RELEASE=${{ matrix.release }}
             IMAGE_NAME=${{ matrix.image }}
+            IMAGE_PLATFORM=${{ matrix.overlay }}
             IMAGE_PRETTY_NAME=${{ matrix.pretty_name }}
             IMAGE_REF=${{ matrix.registry }}/${{ matrix.image }}
-            IMAGE_VERSION=${{ matrix.release }}.${{ needs.matrix.outputs.date }}
+            IMAGE_VERSION=${{ matrix.tag }}.${{ needs.matrix.outputs.date }}
           labels: |
             org.opencontainers.image.title=Pinniped OS ${{ matrix.pretty_name }}
             org.opencontainers.image.description=${{ matrix.description }}
             org.opencontainers.image.source=https://github.com/${{ github.repository }}
             org.opencontainers.image.revision=${{ github.sha }}
-            org.opencontainers.image.version=${{ matrix.release }}.${{ needs.matrix.outputs.date }}
+            org.opencontainers.image.version=${{ matrix.tag }}.${{ needs.matrix.outputs.date }}
             org.opencontainers.image.licenses=MIT
             org.opencontainers.image.vendor=Pinniped OS
           outputs: ${{ env.PUBLISH == 'true' && format('type=image,name={0}/{1},push-by-digest=true,name-canonical=true,push=true', matrix.registry, matrix.image) || 'type=cacheonly' }}
@@ -108,13 +109,13 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: env.PUBLISH == 'true'
         with:
-          name: digests-${{ matrix.image }}-${{ matrix.arch }}
+          name: digests-${{ matrix.id }}--${{ matrix.arch }}
           path: ${{ runner.temp }}/digests/*
           if-no-files-found: error
           retention-days: 1
 
   publish:
-    name: Publish ${{ matrix.image }}:${{ matrix.release }}
+    name: Publish ${{ matrix.image }}:${{ matrix.tag }}
     needs: [matrix, build]
     if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
@@ -126,14 +127,14 @@ jobs:
       matrix: ${{ fromJSON(needs.matrix.outputs.merge) }}
     env:
       REPO: ${{ matrix.registry }}/${{ matrix.image }}
-      RELEASE: ${{ matrix.release }}
+      TAG: ${{ matrix.tag }}
       DATE: ${{ needs.matrix.outputs.date }}
       SIGNING_SECRET: ${{ secrets.SIGNING_SECRET }}
     steps:
       - uses: actions/download-artifact@v4
         with:
           path: ${{ runner.temp }}/digests
-          pattern: digests-${{ matrix.image }}-*
+          pattern: digests-${{ matrix.id }}--*
           merge-multiple: true
 
       - uses: docker/setup-buildx-action@v3
@@ -158,10 +159,10 @@ jobs:
             --annotation "index:org.opencontainers.image.description=${DESCRIPTION}" \
             --annotation "index:org.opencontainers.image.source=${SOURCE}" \
             --annotation "index:org.opencontainers.image.licenses=MIT" \
-            --tag "${REPO}:${RELEASE}" \
-            --tag "${REPO}:${RELEASE}-${DATE}" \
+            --tag "${REPO}:${TAG}" \
+            --tag "${REPO}:${TAG}-${DATE}" \
             "${refs[@]}"
-          docker buildx imagetools inspect "${REPO}:${RELEASE}"
+          docker buildx imagetools inspect "${REPO}:${TAG}"
 
       - uses: sigstore/cosign-installer@v3
         if: env.SIGNING_SECRET != ''
@@ -172,5 +173,5 @@ jobs:
           COSIGN_PRIVATE_KEY: ${{ secrets.SIGNING_SECRET }}
           COSIGN_PASSWORD: ""
         run: |
-          digest="$(docker buildx imagetools inspect "${REPO}:${RELEASE}" --format '{{json .Manifest}}' | jq -r .digest)"
+          digest="$(docker buildx imagetools inspect "${REPO}:${TAG}" --format '{{json .Manifest}}' | jq -r .digest)"
           cosign sign --yes --recursive --key env://COSIGN_PRIVATE_KEY "${REPO}@${digest}"
