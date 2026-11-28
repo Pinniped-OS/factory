@@ -1,0 +1,12 @@
+[Unit]
+Description=Add Flathub as a system Flatpak remote
+Documentation=https://github.com/Pinniped-OS/factory
+ConditionPathExists=!/var/lib/pinniped-os/flathub-setup.done
+
+[Service]
+Type=oneshot
+ExecStart=/usr/libexec/pinniped-os/flathub-setup
+RemainAfterExit=yes
+
+[Install]
+WantedBy=multi-user.target

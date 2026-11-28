@@ -9,6 +9,10 @@ fail() { echo "check failed: $*" >&2; exit 1; }
 [[ -L /usr/share/homebrew/.linuxbrew/bin/brew ]] || fail "no brew link in the Homebrew seed"
 [[ -x /usr/libexec/pinniped-os/brew-setup ]] || fail "no brew-setup"
 systemctl is-enabled --quiet pinniped-brew-setup.service || fail "pinniped-brew-setup.service is not enabled"
+command -v flatpak >/dev/null || fail "flatpak is missing from the shared base"
+[[ -r /usr/share/flatpak/remotes.d/flathub.flatpakrepo ]] || fail "no Flathub remote file"
+[[ -x /usr/libexec/pinniped-os/flathub-setup ]] || fail "no flathub-setup"
+systemctl is-enabled --quiet pinniped-flathub-setup.service || fail "pinniped-flathub-setup.service is not enabled"
 
 for tool in fd file gcc gh git jq make node npm python3 rg ssh unzip zstd; do
     command -v "${tool}" >/dev/null || fail "${tool} is missing from the shared base"

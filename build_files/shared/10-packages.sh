@@ -8,6 +8,7 @@ set -euo pipefail
 dnf -y install \
     bash-completion \
     distrobox \
+    flatpak \
     fwupd \
     htop \
     tmux \
