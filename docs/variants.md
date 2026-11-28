@@ -11,7 +11,7 @@ Every Pinniped OS image is named for a pinniped. These names are final
 | Hooded | `hooded` | Phosh mobile shell | phone, tablet | x86_64, aarch64 | GDM |
 | Harp | `harp` | Plasma Mobile | phone, tablet | x86_64, aarch64 | SDDM |
 | Elephant | `elephant` | Plasma Bigscreen | TV | x86_64, aarch64 | SDDM |
-| Leopard | `leopard` | Steam game mode on gamescope | handheld, TV | x86_64 | GDM |
+| Leopard | `leopard` | Steam game mode on gamescope | handheld, TV | x86_64, aarch64 | GDM |
 
 Every variant is built from the same shared base (`build_files/shared/`):
 Homebrew, the dev tools and the update and signing setup. No variant ships
@@ -36,10 +36,13 @@ Each variant is one `[images.<name>]` entry in `images.toml`, one
   session, and the Plasma desktop session is removed so SDDM always starts
   Bigscreen. Fedora 45 doesn't package the remote control service or the
   Aura browser and Plank player apps yet.
-- **Leopard** is a scaffold. Steam comes from Fedora's own
-  `rpmfusion-nonfree-steam` repository and starts in Big Picture under
-  gamescope from `/usr/libexec/pinniped-os/gamescope-session`. Steam is
-  x86_64 only, so Leopard is too. The full gamescope session (return to
+- **Leopard** is a scaffold. Steam starts in Big Picture under gamescope
+  from `/usr/libexec/pinniped-os/gamescope-session`. On x86_64 it comes
+  from Fedora's own `rpmfusion-nonfree-steam` repository. On aarch64 the
+  Steam client is still x86, so it runs under FEX (Fedora's `fex-emu` and
+  its x86 root filesystem) from Valve's own launcher package, the stack
+  DroidDeck uses on Android handhelds. Games then run through Valve's
+  arm64 Proton or FEX. The full gamescope session (return to
   desktop, Steam Deck tuning) is
   [packages#2](https://github.com/Pinniped-OS/packages/issues/2), and the
   handheld target is [#16](https://github.com/Pinniped-OS/factory/issues/16).
