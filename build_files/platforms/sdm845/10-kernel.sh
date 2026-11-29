@@ -19,11 +19,28 @@ rm -rf /usr/lib/modules/*
 # The kernel's scripts may write DTBs to /boot; bootc owns /boot, so give them
 # a place to write and clear it after.
 mkdir -p /boot/dtb
+
+# kernel-core's %posttrans runs kernel-install, whose rpm-ostree hook builds
+# the initramfs and moves it into place with a rename, which fails across the
+# build's overlay mounts (EXDEV). Stub the hooks out for the install and build
+# the initramfs ourselves below.
+hooks=/usr/lib/kernel/install.d
+stubbed=()
+for hook in 05-rpmostree.install 50-dracut.install; do
+    if [[ -e "${hooks}/${hook}" ]]; then
+        mv "${hooks}/${hook}" "${hooks}/${hook}.pinniped"
+        printf '#!/bin/sh\nexit 0\n' > "${hooks}/${hook}"
+        chmod 0755 "${hooks}/${hook}"
+        stubbed+=("${hook}")
+    fi
+done
 dnf -y install kernel kernel-modules-extra
+for hook in "${stubbed[@]}"; do
+    mv -f "${hooks}/${hook}.pinniped" "${hooks}/${hook}"
+done
 rm -rf /boot/dtb
 
-# kernel-install doesn't always build the initramfs inside a container build,
-# so build it the way bootc expects: generic, with the ostree module.
+# Build the initramfs the way bootc expects: generic, with the ostree module.
 mapfile -t kvers < <(ls /usr/lib/modules)
 [[ ${#kvers[@]} -eq 1 ]] || { echo "expected one kernel, found: ${kvers[*]}" >&2; exit 1; }
 kver="${kvers[0]}"
