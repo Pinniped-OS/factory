@@ -63,6 +63,8 @@ compress=zstd
 add_dracutmodules+=" bootc "
 # QEMU arm virt disks (virtio-mmio), for the CI gate.
 add_drivers+=" virtio_mmio virtio_blk virtio_pci "
+# Root, ESP and composefs file systems, whatever the build host has loaded.
+filesystems+=" ext4 vfat erofs overlay "
 CONF
 dracut --force --kver "${kver}" "${moddir}/initramfs.img"
 

@@ -48,18 +48,33 @@ rm -f "${DISK}"
 truncate -s "${DISK_SIZE}" "${DISK}"
 
 echo "Booting the installer (kernel ${kver})"
-timeout --foreground "${INSTALL_TIMEOUT}" qemu-system-arm \
+qemu-system-arm \
     -machine virt,highmem=off \
     -cpu cortex-a15 -smp 4 -m 2048 \
     -kernel "${work}/vmlinuz" -initrd "${work}/initramfs.img" \
-    -append "root=LABEL=installer rw init=/pinniped-install console=ttyAMA0 panic=-1 rd.emergency=poweroff rd.timeout=600" \
+    -append "root=LABEL=installer rw init=/pinniped-install console=ttyAMA0 panic=-1 rd.timeout=600 loglevel=6 systemd.journald.forward_to_console=1" \
     -drive if=none,id=inst,format=raw,file="${work}/installer.img" \
     -device virtio-blk-device,drive=inst,serial=installer \
     -drive if=none,id=tgt,format=raw,file="${DISK}" \
     -device virtio-blk-device,drive=tgt,serial=target \
     -device virtio-rng-device -nic none \
     -display none -serial "file:${log}" -monitor none \
-    -no-reboot || echo "QEMU ended with $?"
+    -no-reboot &
+qemu=$!
+
+# Stop early on an initrd emergency (it waits at a locked console forever)
+# or the overall timeout.
+deadline=$((SECONDS + INSTALL_TIMEOUT))
+while kill -0 "${qemu}" 2>/dev/null; do
+    if grep -q -E 'Entering emergency mode|Kernel panic' "${log}" || ((SECONDS > deadline)); then
+        sleep 5
+        echo "Stopping the installer VM"
+        kill "${qemu}" 2>/dev/null || true
+        break
+    fi
+    sleep 10
+done
+wait "${qemu}" || echo "QEMU ended with $?"
 
 sed 's/\r//' "${log}" | grep -v -E '^\s*$' | tail -n 300 || true
 grep -q 'PINNIPED-INSTALL-RESULT: 0' "${log}" || {
