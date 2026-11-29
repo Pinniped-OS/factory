@@ -29,7 +29,10 @@ and bootcrew already builds bootc images on Debian. So this lane uses
    The emulated install also passes `--allow-missing-verity`: enabling
    fs-verity on the composefs repository fails there ("filesystem does not
    support fs-verity"), most likely because QEMU user mode doesn't pass the
-   ioctl through. An install on real hardware should keep verity on.
+   ioctl through. bootc 1.17.5 ignores that flag when the target filesystem
+   can hold verity, so the same patch makes an explicit flag relax the
+   provisional repository too. An install on real hardware should keep
+   verity on.
 2. The armhf image gets Debian's `armmp` kernel, systemd, systemd-boot, a
    dracut initramfs with bootc's composefs root setup, Monk's shared CLI
    tools, the `ghcr.io/pinniped-os` signature policy, and the bootc
