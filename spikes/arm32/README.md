@@ -22,7 +22,10 @@ and bootcrew already builds bootc images on Debian. So this lane uses
    `armv7-unknown-linux-gnueabihf` on the build machine's own arch, with
    `bootc-arm32-efi.patch`: two lines that let `bootc install` lay out an
    EFI disk on 32-bit ARM (upstream, bootc only does that on x86_64 and
-   aarch64).
+   aarch64). `bootc-emulated-install.patch` adds an opt-in
+   (`BOOTC_SPIKE_NO_HOST_MOUNTNS`) so CI can run `bootc install` under
+   QEMU user emulation, where `setns()` into the host's mount namespace
+   fails because emulated processes are multithreaded.
 2. The armhf image gets Debian's `armmp` kernel, systemd, systemd-boot, a
    dracut initramfs with bootc's composefs root setup, Monk's shared CLI
    tools, the `ghcr.io/pinniped-os` signature policy, and the bootc

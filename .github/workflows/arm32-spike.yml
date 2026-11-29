@@ -73,6 +73,8 @@ jobs:
             org.opencontainers.image.licenses=MIT
             org.opencontainers.image.vendor=Pinniped OS
           outputs: type=image,name=${{ env.REF }},push=true,registry.insecure=true
+          cache-from: type=gha,scope=arm32-spike
+          cache-to: type=gha,mode=max,scope=arm32-spike
 
       - uses: sigstore/cosign-installer@v3
         with:
@@ -113,6 +115,10 @@ jobs:
             cat /etc/containers/policy.json | jq -e '.transports.docker["ghcr.io/pinniped-os"][0].type == "sigstoreSigned"'
 
       # Under QEMU user emulation on the x86_64 runner, as the image is armhf.
+      # Emulated processes are multithreaded, so bootc can't setns() into the
+      # host's mount namespace to run podman and udevadm there. So the image
+      # is named with --source-imgref (no podman needed), and the spike's
+      # bootc patch runs udevadm in the container, against the host's /run/udev.
       - name: Install to a disk with bootc
         run: |
           set -euo pipefail
@@ -122,10 +128,14 @@ jobs:
             --security-opt label=type:unconfined_t \
             -v /var/lib/containers:/var/lib/containers \
             -v /dev:/dev \
+            -v /run/udev:/run/udev \
             -v "${PWD}/out:/output" \
             -e RUST_LOG=info \
+            -e BOOTC_SPIKE_NO_HOST_MOUNTNS=1 \
             localhost/monk:spike-armv7 \
             bootc install to-disk --composefs-backend --bootloader systemd \
+              --source-imgref containers-storage:localhost/monk:spike-armv7 \
+              --target-imgref ghcr.io/pinniped-os/monk:spike-armv7 \
               --filesystem ext4 --wipe --via-loopback /output/disk.raw
           sudo chown "$(id -u):$(id -g)" out/disk.raw
           sudo sfdisk -l out/disk.raw

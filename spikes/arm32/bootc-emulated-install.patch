@@ -1,0 +1,18 @@
+diff --git a/crates/lib/src/install.rs b/crates/lib/src/install.rs
+index c972c0f..384fd45 100644
+--- a/crates/lib/src/install.rs
++++ b/crates/lib/src/install.rs
+@@ -1457,6 +1457,13 @@ pub(crate) fn exec_in_host_mountns(args: &[std::ffi::OsString]) -> Result<()> {
+         .split_first()
+         .ok_or_else(|| anyhow::anyhow!("Missing command"))?;
+     tracing::trace!("{cmd:?} {args:?}");
++    // Pinniped OS spike: under QEMU user emulation the process is
++    // multithreaded, so setns(CLONE_NEWNS) fails with EINVAL. CI opts in
++    // to running the command in the container's own mount namespace.
++    if std::env::var_os("BOOTC_SPIKE_NO_HOST_MOUNTNS").is_some() {
++        tracing::warn!("Not entering the host mount namespace for {cmd:?}");
++        return Err(Command::new(cmd).args(args).arg0(bootc_utils::NAME).exec()).context("exec");
++    }
+     let pid1mountns = std::fs::File::open("/proc/1/ns/mnt").context("open pid1 mountns")?;
+     rustix::thread::move_into_link_name_space(
+         pid1mountns.as_fd(),
