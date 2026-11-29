@@ -209,8 +209,20 @@ make -C "${lk}" -j"$(nproc)" TOOLCHAIN_PREFIX=arm-none-eabi- lk2nd-msm8916 \
     > "${logs}/lk2nd.log" 2>&1 || { tail -n 40 "${logs}/lk2nd.log"; fail "lk2nd didn't build"; }
 lkimg="${lk}/build-lk2nd-msm8916/lk2nd.img"
 [[ -s "${lkimg}" ]] || fail "no lk2nd.img"
-unpack_bootimg --boot_img "${lkimg}" --out "${work}/lk2nd-unpacked" > /dev/null \
-    || fail "lk2nd.img isn't a valid Android boot image"
+# lk2nd's header has non-UTF-8 bytes in its cmdline field, which
+# unpack_bootimg can't decode, so read the v0 header directly: magic, a
+# payload, a sane page size, and a file long enough to hold the payload.
+python3 - "${lkimg}" <<'PY' || fail "lk2nd.img isn't a valid Android boot image"
+import struct, sys
+data = open(sys.argv[1], "rb").read()
+magic = data[:8]
+kernel_size, _, _, _, _, _, _, page_size = struct.unpack_from("<8I", data, 8)
+assert magic == b"ANDROID!", magic
+assert kernel_size > 0, "empty payload"
+assert page_size in (2048, 4096), page_size
+assert len(data) >= page_size + kernel_size, (len(data), page_size, kernel_size)
+print(f"lk2nd.img: Android boot image, payload {kernel_size} bytes, page size {page_size}")
+PY
 echo "lk2nd.img: $(stat -c %s "${lkimg}") bytes"
 endgroup
 
