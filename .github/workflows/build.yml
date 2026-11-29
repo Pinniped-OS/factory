@@ -246,6 +246,8 @@ jobs:
       matrix: ${{ fromJSON(needs.matrix.outputs.build) }}
     env:
       GATE: ${{ matrix.overlay == 'droidc' }}
+      # PUBLISH, except for images.toml entries with publish = false.
+      PUSH: ${{ github.event_name != 'pull_request' && github.event_name != 'merge_group' && github.ref == 'refs/heads/main' && matrix.publish }}
       BUILD_TARGET: ${{ matrix.overlay == 'droidc' && 'droidc' || 'bootc' }}
       BUILD_ARGS: |
         BASE_IMAGE=${{ matrix.base_image }}
@@ -346,7 +348,7 @@ jobs:
           sudo rm -rf "${RUNNER_TEMP}/gate"
           df -h /
 
-      - name: Build${{ env.PUBLISH == 'true' && ' and push by digest' || '' }}
+      - name: Build${{ env.PUSH == 'true' && ' and push by digest' || '' }}
         id: build
         uses: docker/build-push-action@v6
         with:
@@ -358,10 +360,10 @@ jobs:
           sbom: false
           build-args: ${{ env.BUILD_ARGS }}
           labels: ${{ env.BUILD_LABELS }}
-          outputs: ${{ env.PUBLISH == 'true' && format('type=image,name={0}/{1},push-by-digest=true,name-canonical=true,push=true', matrix.registry, matrix.image) || 'type=cacheonly' }}
+          outputs: ${{ env.PUSH == 'true' && format('type=image,name={0}/{1},push-by-digest=true,name-canonical=true,push=true', matrix.registry, matrix.image) || 'type=cacheonly' }}
 
       - name: Save digest
-        if: env.PUBLISH == 'true'
+        if: env.PUSH == 'true'
         env:
           DIGEST: ${{ steps.build.outputs.digest }}
         run: |
@@ -369,7 +371,7 @@ jobs:
           touch "${RUNNER_TEMP}/digests/${DIGEST#sha256:}"
 
       - uses: actions/upload-artifact@v4
-        if: env.PUBLISH == 'true'
+        if: env.PUSH == 'true'
         with:
           name: digests-${{ matrix.id }}--${{ matrix.arch }}
           path: ${{ runner.temp }}/digests/*

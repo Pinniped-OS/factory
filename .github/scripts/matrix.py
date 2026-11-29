@@ -10,6 +10,10 @@ and the build_files/ directory (default: the id). `platform` adds a platform
 overlay: build_files/platforms/<platform>/ runs after the image's own layer,
 and the tag gets a suffix, so [images.monk-droidc] with repo = "monk" and
 platform = "droidc" publishes monk:45-droidc.
+
+`publish = false` keeps an entry in CI (built, linted and checked on every
+pull request) without pushing it to the registry or the catalog, for images
+that haven't booted on their hardware yet.
 """
 
 import json
@@ -57,7 +61,10 @@ def main(path: str = "images.toml") -> None:
             "registry": cfg["registry"],
             # droidc overlays: the session tests/droidc-gate.sh must start.
             "session": cfg.get("session", ""),
+            "publish": cfg.get("publish", True),
         }
+        if not isinstance(common["publish"], bool):
+            sys.exit(f"{name}: publish must be true or false")
         ref = (repo, common["tag"])
         if ref in seen:
             sys.exit(f"{name}: {repo}:{common['tag']} is already built by another entry")
@@ -70,7 +77,8 @@ def main(path: str = "images.toml") -> None:
             sys.exit(f"{name}: session only applies to droidc overlays")
         for arch in arches:
             build.append({**common, "arch": arch, **ARCHES[arch]})
-        merge.append({**common, "arches": " ".join(arches)})
+        if common["publish"]:
+            merge.append({**common, "arches": " ".join(arches)})
 
     print("build=" + json.dumps({"include": build}))
     print("merge=" + json.dumps({"include": merge}))

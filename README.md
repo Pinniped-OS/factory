@@ -28,6 +28,9 @@ machines. On aarch64, Leopard runs the x86 Steam client under FEX. See
   tunes Monk, Harbor and Hooded for droidc and Selkie on Android:
   `monk:45-droidc`, `harbor:45-droidc` and `hooded:45-droidc`. See
   [docs/droidc.md](docs/droidc.md).
+- `hooded:45-sdm845` boots Hooded natively on SDM845 phones (OnePlus 6, 6T,
+  Poco F1). It's built and checked in CI but not published until it has
+  booted on a phone. See [docs/sdm845.md](docs/sdm845.md).
 - Every publish also gets a dated tag, such as `harbor:45-20261128`.
 
 ## Switching an existing bootc or Atomic Fedora system

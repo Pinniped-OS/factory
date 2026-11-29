@@ -32,6 +32,9 @@ def build(data: dict, digests: dict, revision: str | None) -> dict:
     images = []
     for name, image in entries.items():
         cfg = {**defaults, **image}
+        # Built and tested in CI but never pushed (images.toml), so not offered.
+        if not cfg.get("publish", True):
+            continue
         repo = cfg.get("repo", name)
         platform = cfg.get("platform", "")
         release = str(cfg["release"])
