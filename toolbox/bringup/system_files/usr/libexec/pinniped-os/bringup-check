@@ -36,11 +36,15 @@ check "ccache, sparse, codespell" ccache sparse codespell
 check "Fedora packaging" rpmbuild rpmdev-setuptree fedpkg koji rpm2cpio
 check "device tree compiler" dtc fdtdump
 check "device tree schemas" dt-validate dt-mk-schema dt-doc-validate
-check "b4 and git send-email" b4 git
-if git send-email -h > /dev/null 2>&1 || [[ $? -eq 129 ]]; then
+check "b4" b4 git
+# git send-email is a Perl script; it is usable when it is there and its
+# modules load. (Running it needs a repository, so compile it instead.)
+send_email="$(git --exec-path 2>/dev/null)/git-send-email"
+if [[ -x "${send_email}" ]] && perl -c "${send_email}" > /dev/null 2>&1; then
     echo "ok       git send-email"
 else
-    echo "MISSING  git send-email"
+    echo "MISSING  git send-email: ${send_email}"
+    [[ -e "${send_email}" ]] && perl -c "${send_email}" 2>&1 | sed 's/^/           /' | head -n 5
     failed=1
 fi
 check "Android boot images" mkbootimg unpack_bootimg repack_bootimg avbtool mkdtboimg
