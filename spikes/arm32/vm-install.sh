@@ -57,11 +57,11 @@ timeout --foreground "${INSTALL_TIMEOUT}" qemu-system-arm \
     -device virtio-blk-device,drive=inst,serial=installer \
     -drive if=none,id=tgt,format=raw,file="${DISK}" \
     -device virtio-blk-device,drive=tgt,serial=target \
-    -device virtio-rng-device \
+    -device virtio-rng-device -nic none \
     -display none -serial "file:${log}" -monitor none \
     -no-reboot || echo "QEMU ended with $?"
 
-sed 's/\r//' "${log}" | grep -v -E '^\s*$' | tail -n 60
+sed 's/\r//' "${log}" | grep -v -E '^\s*$' | tail -n 60 || true
 grep -q 'PINNIPED-INSTALL-RESULT: 0' "${log}" || {
     echo "::error::bootc install in the installer VM didn't succeed"
     exit 1

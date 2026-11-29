@@ -121,4 +121,8 @@ d /var/usrlocal 0755 root root -
 d /var/roothome 0700 root root -
 d /run/media 0755 root root -
 CONF
+# The build can't point /etc/resolv.conf at resolved (the build bind-mounts
+# it), so the deployed system does it at boot.
+printf 'L+ /etc/resolv.conf - - - - ../run/systemd/resolve/stub-resolv.conf\n' \
+    > /usr/lib/tmpfiles.d/pinniped-resolv.conf
 printf '[composefs]\nenabled = yes\n[sysroot]\nreadonly = true\n' > /usr/lib/ostree/prepare-root.conf
