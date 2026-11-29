@@ -17,10 +17,24 @@ apt-get install -y --no-install-recommends \
     linux-image-armmp dracut \
     libostree-1-1 ostree skopeo \
     e2fsprogs dosfstools fdisk util-linux \
-    ca-certificates sudo \
-    bash-completion htop tmux vim \
-    fd-find file gcc gh git jq less make nodejs npm openssh-client \
-    pkgconf procps python3 ripgrep unzip zstd
+    ca-certificates sudo
+
+# Monk's shared CLI tools, as far as Debian builds them for armhf. Any that
+# armhf lacks (gh, for one) are listed in the build log, not silently lost.
+tools=(bash-completion htop tmux vim fd-find file gcc gh git jq less make
+    nodejs npm openssh-client pkgconf procps python3 ripgrep unzip zstd)
+have=() missing=()
+for t in "${tools[@]}"; do
+    if apt-cache show --no-all-versions "${t}" 2>/dev/null | grep -q '^Package:'; then
+        have+=("${t}")
+    else
+        missing+=("${t}")
+    fi
+done
+apt-get install -y --no-install-recommends "${have[@]}"
+if ((${#missing[@]})); then
+    echo "Not built for armhf, left out: ${missing[*]}"
+fi
 
 kver="$(find /usr/lib/modules -mindepth 1 -maxdepth 1 -type d -printf '%f\n' | sort -V | tail -n 1)"
 moddir="/usr/lib/modules/${kver}"
