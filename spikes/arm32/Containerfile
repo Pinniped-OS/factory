@@ -26,7 +26,7 @@ ENV DEBIAN_FRONTEND=noninteractive
 RUN dpkg --add-architecture armhf && \
     apt-get update && \
     apt-get install -y --no-install-recommends \
-        ca-certificates curl file git make gcc libc6-dev pkgconf \
+        ca-certificates curl file git make gcc libc6-dev pkgconf clang libclang-dev \
         gcc-arm-linux-gnueabihf libc6-dev-armhf-cross \
         libostree-dev:armhf libzstd-dev:armhf libssl-dev:armhf libselinux1-dev:armhf
 
@@ -35,6 +35,8 @@ RUN curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | \
         sh -s -- -y --profile minimal --default-toolchain stable --no-modify-path && \
     rustup target add "${RUST_TARGET}"
 
+# selinux-sys runs bindgen, which needs libclang and the armhf headers.
+#
 # Debian armhf's C libraries use 64-bit time_t (the t64 transition), but
 # Rust's armv7 gnueabihf target still uses 32-bit time_t, and the libc
 # crate's opt-in for 64-bit time breaks crates bootc uses (rustix, socket2).
@@ -46,7 +48,8 @@ ENV PKG_CONFIG_ALLOW_CROSS=1 \
     PKG_CONFIG_LIBDIR=/usr/lib/arm-linux-gnueabihf/pkgconfig:/usr/share/pkgconfig \
     CC_armv7_unknown_linux_gnueabihf=arm-linux-gnueabihf-gcc \
     AR_armv7_unknown_linux_gnueabihf=arm-linux-gnueabihf-ar \
-    CARGO_TARGET_ARMV7_UNKNOWN_LINUX_GNUEABIHF_LINKER=arm-linux-gnueabihf-gcc
+    CARGO_TARGET_ARMV7_UNKNOWN_LINUX_GNUEABIHF_LINKER=arm-linux-gnueabihf-gcc \
+    BINDGEN_EXTRA_CLANG_ARGS_armv7_unknown_linux_gnueabihf="--target=arm-linux-gnueabihf -I/usr/include/arm-linux-gnueabihf"
 
 RUN --mount=type=bind,from=ctx,source=/,target=/ctx \
     git clone --depth 1 --branch "${BOOTC_VERSION}" https://github.com/bootc-dev/bootc /src && \
