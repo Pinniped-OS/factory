@@ -114,40 +114,22 @@ jobs:
           sudo podman run --rm --platform linux/arm/v7 localhost/monk:spike-armv7 \
             cat /etc/containers/policy.json | jq -e '.transports.docker["ghcr.io/pinniped-os"][0].type == "sigstoreSigned"'
 
-      # Under QEMU user emulation on the x86_64 runner, as the image is armhf.
-      # Emulated processes are multithreaded, so bootc can't setns() into the
-      # host's mount namespace to run podman and udevadm there. So the image
-      # is named with --source-imgref (no podman needed), and the spike's
-      # bootc patch runs udevadm in the container, against the host's /run/udev.
-      # Every host mount bootc wants (/dev, /var/lib/containers, /var/tmp,
-      # /run/udev) is passed in, so it never has to bind one from pid 1.
-      - name: Install to a disk with bootc
-        run: |
-          set -euo pipefail
-          mkdir -p out
-          fallocate -l 8G out/disk.raw
-          sudo podman run --rm --privileged --pid=host --ipc=host --platform linux/arm/v7 \
-            --security-opt label=type:unconfined_t \
-            -v /var/lib/containers:/var/lib/containers \
-            -v /dev:/dev \
-            -v /var/tmp:/var/tmp \
-            -v /run/udev:/run/udev \
-            -v "${PWD}/out:/output" \
-            -e RUST_LOG=info \
-            -e BOOTC_SPIKE_NO_HOST_MOUNTNS=1 \
-            localhost/monk:spike-armv7 \
-            bootc install to-disk --composefs-backend --bootloader systemd --allow-missing-verity \
-              --source-imgref containers-storage:localhost/monk:spike-armv7 \
-              --target-imgref ghcr.io/pinniped-os/monk:spike-armv7 \
-              --filesystem ext4 --wipe --via-loopback /output/disk.raw
-          sudo chown "$(id -u):$(id -g)" out/disk.raw
-          sudo sfdisk -l out/disk.raw
-
       - name: Install QEMU for 32-bit ARM
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends qemu-system-arm qemu-efi-arm
           ls -l /usr/share/AAVMF/
+
+      # bootc install runs natively inside a 32-bit arm virt VM: QEMU user
+      # emulation lacks syscalls it needs (setns from a multithreaded process,
+      # the new mount API, the fs-verity ioctl).
+      - name: Install to a disk with bootc, in an armhf VM
+        run: |
+          set -euo pipefail
+          mkdir -p out
+          sudo bash spikes/arm32/vm-install.sh localhost/monk:spike-armv7 out/disk.raw
+          sudo chown "$(id -u):$(id -g)" out/disk.raw out/install.log
+          sfdisk -l out/disk.raw
 
       - name: Boot the disk on arm virt with UEFI
         run: bash spikes/arm32/boot-test.sh out/disk.raw out/boot.log
@@ -155,7 +137,9 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: arm32-boot-log
-          path: out/boot.log
+          name: arm32-logs
+          path: |
+            out/install.log
+            out/boot.log
           if-no-files-found: ignore
           retention-days: 14

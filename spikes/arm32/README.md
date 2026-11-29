@@ -22,17 +22,7 @@ and bootcrew already builds bootc images on Debian. So this lane uses
    `armv7-unknown-linux-gnueabihf` on the build machine's own arch, with
    `bootc-arm32-efi.patch`: two lines that let `bootc install` lay out an
    EFI disk on 32-bit ARM (upstream, bootc only does that on x86_64 and
-   aarch64). `bootc-emulated-install.patch` adds an opt-in
-   (`BOOTC_SPIKE_NO_HOST_MOUNTNS`) so CI can run `bootc install` under
-   QEMU user emulation, where `setns()` into the host's mount namespace
-   fails because emulated processes are multithreaded.
-   The emulated install also passes `--allow-missing-verity`: enabling
-   fs-verity on the composefs repository fails there ("filesystem does not
-   support fs-verity"), most likely because QEMU user mode doesn't pass the
-   ioctl through. bootc 1.17.5 ignores that flag when the target filesystem
-   can hold verity, so the same patch makes an explicit flag relax the
-   provisional repository too. An install on real hardware should keep
-   verity on.
+   aarch64).
 2. The armhf image gets Debian's `armmp` kernel, systemd, systemd-boot, a
    dracut initramfs with bootc's composefs root setup, Monk's shared CLI
    tools, the `ghcr.io/pinniped-os` signature policy, and the bootc
@@ -52,7 +42,11 @@ runs on pull requests that touch this directory, weekly, and by hand:
    under a policy `build_files/signing.sh` writes, and that the image's own
    policy requires signatures for `ghcr.io/pinniped-os`.
 3. Runs `bootc install to-disk --composefs-backend --bootloader systemd`
-   from the image onto a loopback disk.
+   onto a blank disk with `vm-install.sh`, inside a 32-bit `virt` VM that
+   boots the image's own kernel and initramfs with the image as its root.
+   QEMU user emulation can't run the install: it lacks syscalls bootc
+   needs (setns from a multithreaded process, the new mount API, the
+   fs-verity ioctl).
 4. Boots that disk with `boot-test.sh` on QEMU's 32-bit `virt` machine
    (Cortex-A15, 1 GB, EDK2 UEFI), and passes when it reaches a console
    login on bootc's composefs root.
