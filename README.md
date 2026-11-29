@@ -68,6 +68,13 @@ into place on first boot, owned by the first user (uid 1000). Interactive
 shells get `brew` on `PATH` from `/etc/profile.d/pinniped-brew.sh`. After
 that, `brew update` keeps Homebrew itself current.
 
+## Bring-up toolbox
+
+`ghcr.io/pinniped-os/bringup:45` is a toolbox image for porting devices:
+cross toolchains, `dtbs_check`, Android boot tools, fastboot, QEMU arm64 and
+pmbootstrap. It is built and signed here but isn't an OS image. See
+[toolbox/bringup/README.md](toolbox/bringup/README.md).
+
 ## How it is built
 
 - `images.toml` lists every image, its base and its architectures. CI reads it

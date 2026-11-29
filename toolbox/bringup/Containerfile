@@ -1,0 +1,35 @@
+# Pinniped OS bring-up toolbox: a Fedora toolbox image with everything a
+# device bring-up needs, for distrobox or toolbox on a desktop.
+#
+#   podman build -f toolbox/bringup/Containerfile -t localhost/bringup:45 .
+#   distrobox create --name bringup --image localhost/bringup:45
+#
+# Build from the top of the repository: it reuses the shared Homebrew
+# seed (build_files/shared/30-homebrew.sh) and brew-setup. It isn't a bootc
+# image and isn't in images.toml or the catalog. CI builds, tests and
+# publishes it as ghcr.io/pinniped-os/bringup:<release>
+# (.github/workflows/bringup.yml). See toolbox/bringup/README.md.
+#
+# Claude Code is not in the image (factory rule): install it in your home
+# directory, which the toolbox shares with the host. README.md has the line.
+
+ARG RELEASE=45
+FROM registry.fedoraproject.org/fedora-toolbox:${RELEASE}
+
+ARG RELEASE
+ARG IMAGE_VERSION=""
+
+LABEL com.github.containers.toolbox="true" \
+      org.opencontainers.image.title="Pinniped OS bring-up toolbox" \
+      org.opencontainers.image.description="Fedora toolbox for Pinniped OS device bring-up: arm64 cross kernel builds, device tree checks, Android boot images, fastboot, QEMU and bootc tooling" \
+      org.opencontainers.image.licenses="MIT" \
+      org.opencontainers.image.vendor="Pinniped OS"
+
+COPY system_files/shared/usr/libexec/pinniped-os/brew-setup /usr/libexec/pinniped-os/brew-setup
+COPY system_files/shared/etc/profile.d/pinniped-brew.sh /etc/profile.d/pinniped-brew.sh
+COPY toolbox/bringup/system_files/ /
+
+RUN --mount=type=bind,target=/ctx \
+    --mount=type=tmpfs,dst=/tmp \
+    RELEASE="${RELEASE}" IMAGE_VERSION="${IMAGE_VERSION}" \
+    bash /ctx/toolbox/bringup/build.sh

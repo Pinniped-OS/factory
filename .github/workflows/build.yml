@@ -378,12 +378,27 @@ jobs:
           if-no-files-found: error
           retention-days: 1
 
+  # The bring-up toolbox (toolbox/bringup): built and tested on every run,
+  # published from main like the images. Its own workflow, called here so
+  # "CI passed" covers it.
+  bringup:
+    name: Bring-up toolbox
+    needs: [matrix]
+    permissions:
+      contents: read
+      packages: write
+    uses: ./.github/workflows/bringup.yml
+    with:
+      publish: ${{ github.event_name != 'pull_request' && github.event_name != 'merge_group' && github.ref == 'refs/heads/main' }}
+      date: ${{ needs.matrix.outputs.date }}
+    secrets: inherit
+
   # One check for the ruleset to require, since the build jobs' names come
   # from images.toml. The droidc gate (#45) runs inside the build jobs. Add
   # the VM boot gate (#29) to needs once it exists.
   passed:
     name: CI passed
-    needs: [matrix, signing, merge-order, base, droidc, build]
+    needs: [matrix, signing, merge-order, base, droidc, build, bringup]
     if: always()
     runs-on: ubuntu-24.04
     steps:
