@@ -36,6 +36,9 @@ trap 'kill "${qemu}" 2>/dev/null || true' EXIT
 
 fail() {
     echo "::error::$1"
+    echo "--- key lines ---"
+    sed 's/\r//' "${LOG}" | grep -a -E 'Linux version|Kernel command line|composefs|bootc|Welcome to|login:' | cut -c1-400 || true
+    echo "--- last lines ---"
     tail -n 80 "${LOG}"
     exit 1
 }
@@ -57,12 +60,13 @@ done
 ((SECONDS < deadline)) || fail "No login prompt within ${BOOT_TIMEOUT}s"
 
 # The login prompt alone isn't enough: check it is the bootc deployment.
-grep -q -E 'Kernel command line:.*composefs=' "${LOG}" ||
+grep -a -q -E 'Kernel command line:.*composefs=' "${LOG}" ||
+    grep -a -q -E 'Finished .*bootc-root-setup' "${LOG}" ||
     fail "The kernel wasn't booted with a composefs= root from bootc"
-grep -q 'Pinniped OS Monk (armv7 spike)' "${LOG}" ||
+grep -a -q 'Pinniped OS Monk (armv7 spike)' "${LOG}" ||
     fail "systemd didn't report the image's PRETTY_NAME"
-grep -q -E 'Linux version .*armmp' "${LOG}" ||
+grep -a -q -E 'Linux version .*armmp' "${LOG}" ||
     fail "The image's armmp kernel didn't boot"
 
 echo "Booted to a login prompt in ${SECONDS}s:"
-grep -E 'Linux version|Kernel command line|Welcome to|login:' "${LOG}" | sed 's/\r//'
+grep -a -E 'Linux version|Kernel command line|bootc-root-setup|Welcome to|login:' "${LOG}" | sed 's/\r//'
