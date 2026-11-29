@@ -5,6 +5,9 @@
 # "target", then prints the result and powers off.
 set -uo pipefail
 export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin
+# systemd hands over with stdio on /dev/null; talk on the serial console.
+exec </dev/console >/dev/console 2>&1
+echo "pinniped-install: started as pid $$"
 # shellcheck disable=SC1091
 . /pinniped-install.env
 

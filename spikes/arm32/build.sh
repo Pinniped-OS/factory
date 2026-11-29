@@ -61,6 +61,8 @@ reproducible=yes
 hostonly=no
 compress=zstd
 add_dracutmodules+=" bootc "
+# QEMU arm virt disks (virtio-mmio), for the CI gate.
+add_drivers+=" virtio_mmio virtio_blk virtio_pci "
 CONF
 dracut --force --kver "${kver}" "${moddir}/initramfs.img"
 

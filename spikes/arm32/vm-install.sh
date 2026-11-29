@@ -52,7 +52,7 @@ timeout --foreground "${INSTALL_TIMEOUT}" qemu-system-arm \
     -machine virt,highmem=off \
     -cpu cortex-a15 -smp 4 -m 2048 \
     -kernel "${work}/vmlinuz" -initrd "${work}/initramfs.img" \
-    -append "root=LABEL=installer rw init=/pinniped-install console=ttyAMA0 panic=-1 systemd.show_status=0" \
+    -append "root=LABEL=installer rw init=/pinniped-install console=ttyAMA0 panic=-1 rd.emergency=poweroff rd.timeout=600" \
     -drive if=none,id=inst,format=raw,file="${work}/installer.img" \
     -device virtio-blk-device,drive=inst,serial=installer \
     -drive if=none,id=tgt,format=raw,file="${DISK}" \
@@ -61,7 +61,7 @@ timeout --foreground "${INSTALL_TIMEOUT}" qemu-system-arm \
     -display none -serial "file:${log}" -monitor none \
     -no-reboot || echo "QEMU ended with $?"
 
-sed 's/\r//' "${log}" | grep -v -E '^\s*$' | tail -n 60 || true
+sed 's/\r//' "${log}" | grep -v -E '^\s*$' | tail -n 300 || true
 grep -q 'PINNIPED-INSTALL-RESULT: 0' "${log}" || {
     echo "::error::bootc install in the installer VM didn't succeed"
     exit 1
