@@ -25,4 +25,8 @@ ln -s ../Homebrew/bin/brew "${seed}/bin/brew"
 
 echo "Homebrew seed: $(git -C "${seed}/Homebrew" describe --tags --abbrev=0)"
 
-systemctl enable pinniped-brew-setup.service
+# The bring-up toolbox (toolbox/bringup) has no systemd: it only wants the
+# seed, and its profile.d script runs brew-setup on the first login.
+if [[ "${BREW_SEED_ONLY:-}" != 1 ]]; then
+    systemctl enable pinniped-brew-setup.service
+fi

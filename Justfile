@@ -40,3 +40,17 @@ build-all release="45":
 # Run bootc's checks against a local build.
 lint image release="45":
     podman run --rm localhost/{{image}}:{{release}} bootc container lint
+
+# Build the bring-up toolbox (toolbox/bringup) into localhost/bringup:<release>.
+bringup release=pinned_release:
+    podman build -f toolbox/bringup/Containerfile \
+        --build-arg RELEASE={{release}} \
+        --tag localhost/bringup:{{release}} \
+        .
+
+# Run the bring-up toolbox's CI tests against a local build.
+bringup-test release=pinned_release:
+    podman run --rm -v ./toolbox/bringup/tests:/tests:ro,z localhost/bringup:{{release}} bash /tests/smoke.sh
+    mkdir -p .bringup-work
+    podman run --rm -v ./toolbox/bringup/tests:/tests:ro,z -v ./.bringup-work:/work:z \
+        localhost/bringup:{{release}} bash /tests/kernel.sh /work
