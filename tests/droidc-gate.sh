@@ -540,10 +540,11 @@ if [[ -z "$SID" || "$SID" == - ]]; then
   problem "Selkie would start no session on a $FIRST_DEVICE"
   finish
 fi
-# For a nested session (Phosh), have phoc and phosh say when the shell comes
-# up: phoc covers its output with a black shield until phosh says it is.
+# For a nested session (Phosh), log phoc's and phosh's debug messages and
+# Wayland calls: phoc covers its output with a black shield until phosh says
+# the shell is up, and only the calls show whether it did.
 SESSION_DEBUG=()
-[[ "$SESSION" == wayland ]] && SESSION_DEBUG=(G_MESSAGES_DEBUG=phoc-server,phosh-shell)
+[[ "$SESSION" == wayland ]] && SESSION_DEBUG=(G_MESSAGES_DEBUG=all WAYLAND_DEBUG=client)
 gbg session "${DIAG[@]}" "${SESSION_DEFAULTS[@]}" "${JOIN[@]}" WAYLAND_DISPLAY=wayland-0 "${SESSION_DEBUG[@]}" \
   /usr/bin/droidc supervise --session --systemd auto --session-id "$SID" --width "$W" --height "$H" --scale 1
 # Wait for a window that shows something. Note when the window came and went
@@ -582,8 +583,15 @@ if [[ -z "$up" ]]; then
     python3 "$HERE/frame.py" ascii "$WORK/session-start.ppm" || true
     if [[ "$SESSION" == wayland ]]; then
       echo "== the shell's state, as phoc and phosh tell it"
-      grep -aiE 'shell state|shield|phosh-shell|\(phosh:[0-9]+\)' "$WORK/keeper.log" "$WORK/session.log" 2>/dev/null |
-        grep -avE 'keybinding|Found icon of unknown type' | cut -c1-240 | head -n 60 || true
+      grep -ahiE 'shell state|shield|\(phosh:[0-9]+\): [a-z-]*-(WARNING|CRITICAL)' "$WORK/keeper.log" "$WORK/session.log" 2>/dev/null |
+        grep -avE 'keybinding|Found icon of unknown type' | cut -c1-240 | head -n 40 || true
+      # phosh's own Wayland calls to phoc (the lines without phoc's journal
+      # prefix): whether it said the shell is up, and the layer surfaces it
+      # made (panels, lock screen, home) with their sizes.
+      echo "== phosh's calls to phoc: shell state, layer surfaces, locks"
+      grep -avE '^journal: ' "$WORK/keeper.log" |
+        grep -aE 'phosh_private#[0-9]+\.(set_shell_state|get_)|zwlr_layer_shell_v1#[0-9]+\.get_layer_surface|zwlr_layer_surface_v1#[0-9]+\.(set_size|configure)|ext_session_lock|zwlr_output_power_v1#[0-9]+\.set_mode|idled' |
+        cut -c1-200 | head -n 60 || true
     fi
   fi
   alive session || what+=" (it exited)"
