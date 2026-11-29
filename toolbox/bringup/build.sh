@@ -16,7 +16,7 @@ packages=(
     clang lld llvm
     rust rust-src bindgen-cli
     gcc gcc-c++ make bc bison flex perl perl-FindBin dwarves
-    elfutils-libelf-devel elfutils-devel openssl openssl-devel openssl-devel-engine
+    elfutils-libelf-devel elfutils-devel openssl openssl-devel
     ncurses-devel python3 python3-devel rsync cpio kmod
     xz lz4 zstd gzip bzip2 patch diffutils findutils hostname which tar
     ccache sparse codespell
