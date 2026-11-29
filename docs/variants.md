@@ -20,7 +20,8 @@ Claude Code; `build_files/checks.sh` fails the build if one does.
 Each variant is one `[images.<name>]` entry in `images.toml`, one
 `build_files/<name>/` directory and, where it needs files,
 `system_files/<name>/`. Platform and device overlays (for example
-`harbor:45-droidc`) go on top of a variant; see [droidc.md](droidc.md).
+`harbor:45-droidc`) go on top of a variant; see [droidc.md](droidc.md) and
+[sdm845.md](sdm845.md).
 
 ## Notes per variant
 

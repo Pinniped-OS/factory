@@ -98,3 +98,14 @@ pretty_name = "Hooded"
 description = "Pinniped OS Hooded (Phosh) tuned for droidc and Selkie on Android phones"
 session = "wayland"
 arches = ["aarch64", "x86_64"]
+
+# SDM845 phones (OnePlus 6, 6T, Poco F1) booting bootc natively through
+# U-Boot and EFI (docs/sdm845.md, factory#12). publish = false until it has
+# booted on a phone: CI builds and checks it but pushes nothing.
+[images.hooded-sdm845]
+repo = "hooded"
+platform = "sdm845"
+pretty_name = "Hooded"
+description = "Pinniped OS Hooded (Phosh) for SDM845 phones: OnePlus 6, 6T and Poco F1"
+arches = ["aarch64"]
+publish = false

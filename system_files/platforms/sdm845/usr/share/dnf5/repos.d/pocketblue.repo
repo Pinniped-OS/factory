@@ -1,0 +1,37 @@
+# Pocketblue's Copr repositories, for the SDM845 kernel and the Qualcomm
+# phone userspace Fedora doesn't ship (factory#12, packages#3, packages#10).
+# A lower priority number wins, so the sdm845 kernel replaces Fedora's.
+# A missing repository fails the build rather than quietly falling back.
+
+[copr:copr.fedorainfracloud.org:pocketblue:common]
+name=Pocketblue Copr: common
+baseurl=https://download.copr.fedorainfracloud.org/results/pocketblue/common/fedora-$releasever-$basearch/
+type=rpm-md
+gpgcheck=1
+gpgkey=https://download.copr.fedorainfracloud.org/results/pocketblue/common/pubkey.gpg
+repo_gpgcheck=0
+enabled=1
+skip_if_unavailable=False
+priority=50
+
+[copr:copr.fedorainfracloud.org:pocketblue:sdm845]
+name=Pocketblue Copr: sdm845
+baseurl=https://download.copr.fedorainfracloud.org/results/pocketblue/sdm845/fedora-$releasever-$basearch/
+type=rpm-md
+gpgcheck=1
+gpgkey=https://download.copr.fedorainfracloud.org/results/pocketblue/sdm845/pubkey.gpg
+repo_gpgcheck=0
+enabled=1
+skip_if_unavailable=False
+priority=98
+
+[copr:copr.fedorainfracloud.org:pocketblue:droid-juicer]
+name=Pocketblue Copr: droid-juicer
+baseurl=https://download.copr.fedorainfracloud.org/results/pocketblue/droid-juicer/fedora-$releasever-$basearch/
+type=rpm-md
+gpgcheck=1
+gpgkey=https://download.copr.fedorainfracloud.org/results/pocketblue/droid-juicer/pubkey.gpg
+repo_gpgcheck=0
+enabled=1
+skip_if_unavailable=False
+priority=98
