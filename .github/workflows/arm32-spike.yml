@@ -119,15 +119,18 @@ jobs:
       # host's mount namespace to run podman and udevadm there. So the image
       # is named with --source-imgref (no podman needed), and the spike's
       # bootc patch runs udevadm in the container, against the host's /run/udev.
+      # Every host mount bootc wants (/dev, /var/lib/containers, /var/tmp,
+      # /run/udev) is passed in, so it never has to bind one from pid 1.
       - name: Install to a disk with bootc
         run: |
           set -euo pipefail
           mkdir -p out
           fallocate -l 8G out/disk.raw
-          sudo podman run --rm --privileged --pid=host --platform linux/arm/v7 \
+          sudo podman run --rm --privileged --pid=host --ipc=host --platform linux/arm/v7 \
             --security-opt label=type:unconfined_t \
             -v /var/lib/containers:/var/lib/containers \
             -v /dev:/dev \
+            -v /var/tmp:/var/tmp \
             -v /run/udev:/run/udev \
             -v "${PWD}/out:/output" \
             -e RUST_LOG=info \
