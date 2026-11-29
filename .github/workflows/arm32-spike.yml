@@ -1,0 +1,166 @@
+name: 32-bit ARM spike
+
+# Builds the Monk-equivalent armhf bootc image from spikes/arm32/, signs it
+# in a registry on the runner, installs it to a disk with bootc and boots
+# that disk on QEMU's 32-bit arm virt machine under UEFI. Nothing here is
+# published, and images.toml and the main build are untouched.
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - spikes/arm32/**
+      - .github/workflows/arm32-spike.yml
+      - build_files/signing.sh
+      - keys/**
+  schedule:
+    - cron: "15 7 * * 1" # weekly, to catch Debian or bootc breaking the lane
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+jobs:
+  # Informational: can GitHub's arm64 runners run 32-bit ARM code natively?
+  # If they can, the image build could skip QEMU user emulation.
+  aarch32-probe:
+    name: Probe AArch32 on arm64 runners
+    runs-on: ubuntu-24.04-arm
+    continue-on-error: true
+    steps:
+      - run: |
+          set -x
+          lscpu | head -20
+          grep -m1 -i features /proc/cpuinfo || true
+          ls /proc/sys/fs/binfmt_misc/ || true
+          if docker run --rm --platform linux/arm/v7 docker.io/library/debian:forky uname -m; then
+            echo "::notice::arm64 runner ran an armv7 container without QEMU"
+          else
+            echo "::notice::arm64 runner can't run armv7 code natively"
+          fi
+
+  image:
+    name: Build, sign, install and boot monk:spike-armv7
+    runs-on: ubuntu-24.04
+    timeout-minutes: 240
+    env:
+      REF: localhost:5000/pinniped-os/monk:spike-armv7
+    steps:
+      - name: Free disk space
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc \
+            /usr/local/share/boost /opt/hostedtoolcache || true
+          df -h /
+
+      - uses: actions/checkout@v4
+
+      - uses: docker/setup-qemu-action@v3
+        with:
+          platforms: arm
+
+      - name: Start a local registry
+        run: docker run -d --name registry -p 5000:5000 registry:2
+
+      - uses: docker/setup-buildx-action@v3
+        with:
+          driver-opts: network=host
+          buildkitd-config-inline: |
+            [registry."localhost:5000"]
+              http = true
+              insecure = true
+
+      # bootc container lint runs as the last build step.
+      - name: Build the armhf image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: spikes/arm32/Containerfile
+          platforms: linux/arm/v7
+          provenance: false
+          sbom: false
+          build-args: |
+            IMAGE_VERSION=spike-armv7.${{ github.run_number }}
+          labels: |
+            org.opencontainers.image.title=Pinniped OS Monk (armv7 spike)
+            org.opencontainers.image.source=https://github.com/${{ github.repository }}
+            org.opencontainers.image.revision=${{ github.sha }}
+            org.opencontainers.image.licenses=MIT
+            org.opencontainers.image.vendor=Pinniped OS
+          outputs: type=image,name=${{ env.REF }},push=true,registry.insecure=true
+
+      - uses: sigstore/cosign-installer@v3
+        with:
+          cosign-release: v2.6.3
+
+      # The same check as build.yml's signing job, on the 32-bit image: a
+      # cosign signature made the way publish signs, accepted by a policy
+      # build_files/signing.sh writes, read by skopeo (bootc's image code).
+      - name: Sign the image and check the signature
+        env:
+          COSIGN_PASSWORD: ""
+        run: |
+          set -euo pipefail
+          work="$(mktemp -d)"
+          mkdir -p "${work}/ctx/keys" "${work}/root/etc/containers"
+          echo '{"default":[{"type":"insecureAcceptAnything"}]}' > "${work}/root/etc/containers/policy.json"
+          (cd "${work}/ctx/keys" && cosign generate-key-pair)
+          digest="$(skopeo inspect --tls-verify=false --format '{{.Digest}}' "docker://${REF}")"
+          skopeo inspect --tls-verify=false --format '{{.Os}}/{{.Architecture}}' "docker://${REF}" | tee "${work}/platform"
+          grep -qx 'linux/arm' "${work}/platform"
+          cosign sign --yes --tlog-upload=false --allow-insecure-registry \
+            --key "${work}/ctx/keys/cosign.key" "${REF%:*}@${digest}"
+          CTX="${work}/ctx" ROOT="${work}/root" SCOPE=localhost:5000/pinniped-os \
+            PUB="${work}/root/etc/pki/containers/pinniped-os.pub" bash build_files/signing.sh
+          skopeo copy --src-tls-verify=false \
+            --policy "${work}/root/etc/containers/policy.json" \
+            --registries.d "${work}/root/etc/containers/registries.d" \
+            "docker://${REF}" "dir:${work}/out"
+          echo "Signed armhf image accepted"
+
+      - name: Pull the image into root's container storage
+        run: |
+          sudo skopeo copy --src-tls-verify=false "docker://${REF}" \
+            containers-storage:localhost/monk:spike-armv7
+          sudo podman run --rm --platform linux/arm/v7 localhost/monk:spike-armv7 \
+            sh -c 'uname -m; cat /usr/lib/os-release; bootc --version; ls /usr/lib/modules/*/'
+          sudo podman run --rm --platform linux/arm/v7 localhost/monk:spike-armv7 \
+            cat /etc/containers/policy.json | jq -e '.transports.docker["ghcr.io/pinniped-os"][0].type == "sigstoreSigned"'
+
+      # Under QEMU user emulation on the x86_64 runner, as the image is armhf.
+      - name: Install to a disk with bootc
+        run: |
+          set -euo pipefail
+          mkdir -p out
+          fallocate -l 8G out/disk.raw
+          sudo podman run --rm --privileged --pid=host --platform linux/arm/v7 \
+            --security-opt label=type:unconfined_t \
+            -v /var/lib/containers:/var/lib/containers \
+            -v /dev:/dev \
+            -v "${PWD}/out:/output" \
+            -e RUST_LOG=info \
+            localhost/monk:spike-armv7 \
+            bootc install to-disk --composefs-backend --bootloader systemd \
+              --filesystem ext4 --wipe --via-loopback /output/disk.raw
+          sudo chown "$(id -u):$(id -g)" out/disk.raw
+          sudo sfdisk -l out/disk.raw
+
+      - name: Install QEMU for 32-bit ARM
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends qemu-system-arm qemu-efi-arm
+          ls -l /usr/share/AAVMF/
+
+      - name: Boot the disk on arm virt with UEFI
+        run: bash spikes/arm32/boot-test.sh out/disk.raw out/boot.log
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: arm32-boot-log
+          path: out/boot.log
+          if-no-files-found: ignore
+          retention-days: 14

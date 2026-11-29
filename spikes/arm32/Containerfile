@@ -1,0 +1,76 @@
+# Pinniped OS on 32-bit ARM: a spike, not a published image.
+#
+# Fedora dropped ARMv7 in Fedora 37 and freedesktop-sdk no longer builds an
+# armv7 target, so this lane builds a Monk-equivalent bootc image on Debian
+# armhf instead. See spikes/arm32/README.md and the write-up it links.
+#
+#   docker buildx build --platform linux/arm/v7 -f spikes/arm32/Containerfile \
+#       -t localhost/monk:spike-armv7 .
+#
+# bootc isn't packaged in Debian, so it's cross-built from a pinned release
+# on the build machine's own arch (fast), with a two-line patch that lets
+# `bootc install` lay out an EFI disk on 32-bit ARM.
+
+FROM scratch AS ctx
+COPY spikes/arm32 /arm32
+COPY keys /keys
+COPY build_files/signing.sh /signing.sh
+
+# --- bootc, cross-built for armhf on the build platform ---------------------
+FROM --platform=$BUILDPLATFORM docker.io/library/debian:forky AS bootc-build
+
+ARG BOOTC_VERSION=v1.17.5
+ARG RUST_TARGET=armv7-unknown-linux-gnueabihf
+ENV DEBIAN_FRONTEND=noninteractive
+
+RUN dpkg --add-architecture armhf && \
+    apt-get update && \
+    apt-get install -y --no-install-recommends \
+        ca-certificates curl file git make gcc libc6-dev pkgconf \
+        gcc-arm-linux-gnueabihf libc6-dev-armhf-cross \
+        libostree-dev:armhf libzstd-dev:armhf libssl-dev:armhf libselinux1-dev:armhf
+
+ENV CARGO_HOME=/opt/rust RUSTUP_HOME=/opt/rust PATH=/opt/rust/bin:$PATH
+RUN curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | \
+        sh -s -- -y --profile minimal --default-toolchain stable --no-modify-path && \
+    rustup target add "${RUST_TARGET}"
+
+# Debian armhf moved to 64-bit time_t and off_t (the t64 transition), so the
+# Rust side must use the same C ABI as the libostree and glib it links.
+ENV PKG_CONFIG_ALLOW_CROSS=1 \
+    PKG_CONFIG_SYSROOT_DIR=/ \
+    PKG_CONFIG_LIBDIR=/usr/lib/arm-linux-gnueabihf/pkgconfig:/usr/share/pkgconfig \
+    CC_armv7_unknown_linux_gnueabihf=arm-linux-gnueabihf-gcc \
+    AR_armv7_unknown_linux_gnueabihf=arm-linux-gnueabihf-ar \
+    CARGO_TARGET_ARMV7_UNKNOWN_LINUX_GNUEABIHF_LINKER=arm-linux-gnueabihf-gcc \
+    RUST_LIBC_UNSTABLE_GNU_TIME_BITS=64
+
+RUN --mount=type=bind,from=ctx,source=/,target=/ctx \
+    git clone --depth 1 --branch "${BOOTC_VERSION}" https://github.com/bootc-dev/bootc /src && \
+    cd /src && \
+    git apply /ctx/arm32/bootc-arm32-efi.patch && \
+    cargo build --release --locked --target "${RUST_TARGET}" \
+        -p bootc -p system-reinstall-bootc -p bootc-initramfs-setup && \
+    mkdir -p target/release && \
+    cp "target/${RUST_TARGET}/release/bootc" \
+       "target/${RUST_TARGET}/release/system-reinstall-bootc" \
+       "target/${RUST_TARGET}/release/bootc-initramfs-setup" target/release/ && \
+    rm -rf "target/${RUST_TARGET}" && \
+    file target/release/bootc
+
+# --- the image ---------------------------------------------------------------
+FROM docker.io/library/debian:forky AS bootc
+
+ARG IMAGE_VERSION=spike
+
+# bootc's own `make install` lays it out, from a bind mount so the source
+# never becomes a layer.
+RUN --mount=type=bind,from=ctx,source=/,target=/ctx \
+    --mount=type=bind,from=bootc-build,source=/src,target=/src,rw \
+    --mount=type=tmpfs,dst=/tmp \
+    --mount=type=tmpfs,dst=/boot \
+    IMAGE_VERSION="${IMAGE_VERSION}" /ctx/arm32/build.sh
+
+LABEL containers.bootc=1 ostree.bootable=1
+
+RUN bootc container lint
