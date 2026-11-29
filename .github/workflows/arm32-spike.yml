@@ -25,24 +25,6 @@ permissions:
   contents: read
 
 jobs:
-  # Informational: can GitHub's arm64 runners run 32-bit ARM code natively?
-  # If they can, the image build could skip QEMU user emulation.
-  aarch32-probe:
-    name: Probe AArch32 on arm64 runners
-    runs-on: ubuntu-24.04-arm
-    continue-on-error: true
-    steps:
-      - run: |
-          set -x
-          lscpu | head -20
-          grep -m1 -i features /proc/cpuinfo || true
-          ls /proc/sys/fs/binfmt_misc/ || true
-          if docker run --rm --platform linux/arm/v7 docker.io/library/debian:forky uname -m; then
-            echo "::notice::arm64 runner ran an armv7 container without QEMU"
-          else
-            echo "::notice::arm64 runner can't run armv7 code natively"
-          fi
-
   image:
     name: Build, sign, install and boot monk:spike-armv7
     runs-on: ubuntu-24.04

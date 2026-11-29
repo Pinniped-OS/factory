@@ -35,15 +35,18 @@ RUN curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | \
         sh -s -- -y --profile minimal --default-toolchain stable --no-modify-path && \
     rustup target add "${RUST_TARGET}"
 
-# Debian armhf moved to 64-bit time_t and off_t (the t64 transition), so the
-# Rust side must use the same C ABI as the libostree and glib it links.
+# Debian armhf's C libraries use 64-bit time_t (the t64 transition), but
+# Rust's armv7 gnueabihf target still uses 32-bit time_t, and the libc
+# crate's opt-in for 64-bit time breaks crates bootc uses (rustix, socket2).
+# bootc's FFI to libostree and glib passes no time_t, and glibc still exports
+# the 32-bit time symbols Rust calls, so this builds with the target's
+# default ABI. That leaves bootc itself with a 2038 limit on this lane.
 ENV PKG_CONFIG_ALLOW_CROSS=1 \
     PKG_CONFIG_SYSROOT_DIR=/ \
     PKG_CONFIG_LIBDIR=/usr/lib/arm-linux-gnueabihf/pkgconfig:/usr/share/pkgconfig \
     CC_armv7_unknown_linux_gnueabihf=arm-linux-gnueabihf-gcc \
     AR_armv7_unknown_linux_gnueabihf=arm-linux-gnueabihf-ar \
-    CARGO_TARGET_ARMV7_UNKNOWN_LINUX_GNUEABIHF_LINKER=arm-linux-gnueabihf-gcc \
-    RUST_LIBC_UNSTABLE_GNU_TIME_BITS=64
+    CARGO_TARGET_ARMV7_UNKNOWN_LINUX_GNUEABIHF_LINKER=arm-linux-gnueabihf-gcc
 
 RUN --mount=type=bind,from=ctx,source=/,target=/ctx \
     git clone --depth 1 --branch "${BOOTC_VERSION}" https://github.com/bootc-dev/bootc /src && \

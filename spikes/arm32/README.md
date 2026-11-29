@@ -47,8 +47,6 @@ runs on pull requests that touch this directory, weekly, and by hand:
    (Cortex-A15, 1 GB, EDK2 UEFI), and passes when it reaches a console
    login on bootc's composefs root.
 
-It also probes whether GitHub's arm64 runners can run armv7 code natively.
-
 ## Building locally
 
 ```bash
