@@ -540,7 +540,11 @@ if [[ -z "$SID" || "$SID" == - ]]; then
   problem "Selkie would start no session on a $FIRST_DEVICE"
   finish
 fi
-gbg session "${DIAG[@]}" "${SESSION_DEFAULTS[@]}" "${JOIN[@]}" WAYLAND_DISPLAY=wayland-0 \
+# For a nested session (Phosh), have phoc and phosh say when the shell comes
+# up: phoc covers its output with a black shield until phosh says it is.
+SESSION_DEBUG=()
+[[ "$SESSION" == wayland ]] && SESSION_DEBUG=(G_MESSAGES_DEBUG=phoc-server,phosh-shell)
+gbg session "${DIAG[@]}" "${SESSION_DEFAULTS[@]}" "${JOIN[@]}" WAYLAND_DISPLAY=wayland-0 "${SESSION_DEBUG[@]}" \
   /usr/bin/droidc supervise --session --systemd auto --session-id "$SID" --width "$W" --height "$H" --scale 1
 # Wait for a window that shows something. Note when the window came and went
 # and keep the last frame, so a failure says which of the three it was: no
@@ -576,6 +580,11 @@ if [[ -z "$up" ]]; then
     [[ -n "$unmapped" ]] && what+=" and was gone by ${unmapped}s"
     echo "== the session's last frame: $(cat "$WORK/session-start.json")"
     python3 "$HERE/frame.py" ascii "$WORK/session-start.ppm" || true
+    if [[ "$SESSION" == wayland ]]; then
+      echo "== the shell's state, as phoc and phosh tell it"
+      grep -aiE 'shell state|shield|phosh-shell|\(phosh:[0-9]+\)' "$WORK/keeper.log" "$WORK/session.log" 2>/dev/null |
+        grep -avE 'keybinding|Found icon of unknown type' | cut -c1-240 | head -n 60 || true
+    fi
   fi
   alive session || what+=" (it exited)"
   problem "in 300s the $SID session $what"
