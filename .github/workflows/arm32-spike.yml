@@ -136,7 +136,7 @@ jobs:
             -e RUST_LOG=info \
             -e BOOTC_SPIKE_NO_HOST_MOUNTNS=1 \
             localhost/monk:spike-armv7 \
-            bootc install to-disk --composefs-backend --bootloader systemd \
+            bootc install to-disk --composefs-backend --bootloader systemd --allow-missing-verity \
               --source-imgref containers-storage:localhost/monk:spike-armv7 \
               --target-imgref ghcr.io/pinniped-os/monk:spike-armv7 \
               --filesystem ext4 --wipe --via-loopback /output/disk.raw

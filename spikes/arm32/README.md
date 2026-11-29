@@ -26,6 +26,10 @@ and bootcrew already builds bootc images on Debian. So this lane uses
    (`BOOTC_SPIKE_NO_HOST_MOUNTNS`) so CI can run `bootc install` under
    QEMU user emulation, where `setns()` into the host's mount namespace
    fails because emulated processes are multithreaded.
+   The emulated install also passes `--allow-missing-verity`: enabling
+   fs-verity on the composefs repository fails there ("filesystem does not
+   support fs-verity"), most likely because QEMU user mode doesn't pass the
+   ioctl through. An install on real hardware should keep verity on.
 2. The armhf image gets Debian's `armmp` kernel, systemd, systemd-boot, a
    dracut initramfs with bootc's composefs root setup, Monk's shared CLI
    tools, the `ghcr.io/pinniped-os` signature policy, and the bootc
