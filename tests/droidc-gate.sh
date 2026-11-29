@@ -535,16 +535,34 @@ echo "opened $OPENED of $TRIED apps"
 [[ $TRIED -ge 2 ]] || problem "only $TRIED of ${APPS[*]} are in the image for Selkie's Apps tab"
 
 # --- The graphical session, as Selkie starts it
+# phosh_checks: what a phone user would hit in Phosh under Selkie, from the
+# clients' Wayland calls since the session started. droidc's guest user has no
+# password, so a lock screen can't be unlocked; and Android owns the screen,
+# so phosh turning its output off takes the window away from Selkie.
+phosh_checks() {
+  [[ "$SESSION" == wayland ]] || return 0
+  local calls
+  calls=$(tail -n +"$((SESSION_FROM + 1))" "$WORK/keeper.log" | grep -avE '^journal: ' || true)
+  if grep -qaF '"phosh lockscreen")' <<<"$calls"; then
+    problem "Phosh started on its lock screen, and Selkie's user has no password to unlock it (factory #72)"
+  fi
+  if grep -qaE 'zwlr_output_power_v1#[0-9]+\.set_mode\(0\)' <<<"$calls"; then
+    problem "Phosh turned its screen off when idle, so Selkie's window went away (factory #72)"
+  fi
+}
+
 section "the session Selkie starts on a $FIRST_DEVICE: ${SID:-none} (supervise --session)"
 if [[ -z "$SID" || "$SID" == - ]]; then
   problem "Selkie would start no session on a $FIRST_DEVICE"
   finish
 fi
-# For a nested session (Phosh), log phoc's and phosh's debug messages and
-# Wayland calls: phoc covers its output with a black shield until phosh says
-# the shell is up, and only the calls show whether it did.
+# For a nested session (Phosh), log the clients' Wayland calls. They are the
+# only way to see what phosh did: whether it said the shell is up (phoc keeps
+# a black shield over its output until it does), whether it started on its
+# lock screen, and whether it turned the screen off.
 SESSION_DEBUG=()
-[[ "$SESSION" == wayland ]] && SESSION_DEBUG=(G_MESSAGES_DEBUG=all WAYLAND_DEBUG=client)
+[[ "$SESSION" == wayland ]] && SESSION_DEBUG=(WAYLAND_DEBUG=client)
+SESSION_FROM=$(wc -l <"$WORK/keeper.log")
 gbg session "${DIAG[@]}" "${SESSION_DEFAULTS[@]}" "${JOIN[@]}" WAYLAND_DISPLAY=wayland-0 "${SESSION_DEBUG[@]}" \
   /usr/bin/droidc supervise --session --systemd auto --session-id "$SID" --width "$W" --height "$H" --scale 1
 # Wait for a window that shows something. Note when the window came and went
@@ -596,6 +614,7 @@ if [[ -z "$up" ]]; then
   fi
   alive session || what+=" (it exited)"
   problem "in 300s the $SID session $what"
+  phosh_checks
   finish
 fi
 echo "the session showed its first frame after ${up}s: $(views | jq -c '[.[] | {app_id, name}]')"
@@ -603,6 +622,7 @@ sleep 20 # the shell settles: animations, the overview, first-run dialogs
 shot session || problem "grim failed on the session"
 if blank session; then problem "the session's screen went blank ($(cat "$WORK/session.json"))"; fi
 alive session || { tail_log session 150; fatal "the $SID session exited after its first frame"; }
+phosh_checks
 
 # The session's own compositor socket, for its apps.
 SOCK=

@@ -52,7 +52,10 @@ the guest's logs, the screenshots (`*.png`) and what droidc listed
    running, and show each app launched in it the way the shell's launcher
    does: a D-Bus `Activate` call for apps that are DBusActivatable, `gio
    launch` on the session's own display for the rest. Each app must own its
-   app id on the session bus.
+   app id on the session bus. Phosh must not start on its lock screen (the
+   guest user has no password to unlock it) or turn its screen off when idle
+   (Android owns the screen, and Selkie loses the window); the gate reads
+   both from the clients' Wayland calls.
 
 Monk has no session, so it stops after the terminal.
 
