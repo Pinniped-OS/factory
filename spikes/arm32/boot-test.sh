@@ -63,7 +63,7 @@ done
 grep -a -q -E 'Kernel command line:.*composefs=' "${LOG}" ||
     grep -a -q -E 'Finished .*bootc-root-setup' "${LOG}" ||
     fail "The kernel wasn't booted with a composefs= root from bootc"
-grep -a -q 'Pinniped OS Monk (armv7 spike)' "${LOG}" ||
+grep -a -q 'Pinniped OS Monk forky' "${LOG}" ||
     fail "systemd didn't report the image's PRETTY_NAME"
 grep -a -q -E 'Linux version .*armmp' "${LOG}" ||
     fail "The image's armmp kernel didn't boot"
