@@ -1,3 +1,1 @@
-# The serial console on QEMU's x86 q35 machine, where the CI boot test reads
-# the boot log, plus the VGA console for anyone watching a real screen.
-kargs = ["console=tty0", "console=ttyS0,115200n8"]
+kargs = ["console=tty0", "console=ttyS0,115200n8", "init=/usr/lib/systemd/systemd"]

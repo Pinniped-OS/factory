@@ -66,14 +66,18 @@ if [ ! -L /bin ] || [ ! -L /lib ]; then
     merge-usr
 fi
 if [ ! -L /bin ] || [ ! -L /lib ]; then echo "/usr is not merged" >&2; exit 1; fi
-if [ ! -e /usr/sbin/init ]; then
-    ln -sf ../lib/systemd/systemd /usr/sbin/init
-fi
-readlink -f /sbin/init
+# Busybox owns /sbin/init on Alpine; systemd must be PID 1.
+ln -sf ../lib/systemd/systemd /usr/sbin/init
+test "$(readlink -f /sbin/init)" = /usr/lib/systemd/systemd
 
 kver="$(ls /usr/lib/modules | sort -V | tail -n 1)"
 moddir="/usr/lib/modules/${kver}"
-cp /boot/vmlinuz-lts "${moddir}/vmlinuz"
+# Alpine's kernel packages already install vmlinuz into the modules
+# directory (with /boot/vmlinuz-lts pointing at it); copy only if not.
+if [ ! -e "${moddir}/vmlinuz" ]; then
+    cp /boot/vmlinuz-lts "${moddir}/vmlinuz"
+fi
+test -s "${moddir}/vmlinuz"
 
 # Initramfs with bootc's composefs root setup, as on Fedora and Debian.
 mkdir -p /usr/lib/dracut/dracut.conf.d
