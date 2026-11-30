@@ -71,7 +71,8 @@ CMD ["/sbin/init"]
 FROM droidc-none AS droidc-phosh
 # Compatibility with older Selkie releases: drop these once Selkie ships
 # droidc with droidc-dev/droidc#127 (desktop-entry session support).
-LABEL containers.droidc.session.renderer="wayland" \
+LABEL containers.droidc.session="Phosh:GNOME" \
+      containers.droidc.session.renderer="wayland" \
       containers.droidc.session.exec='["env","WLR_BACKENDS=wayland","phosh-session"]'
 
 FROM droidc-${DROIDC_SESSION_COMPAT} AS droidc
