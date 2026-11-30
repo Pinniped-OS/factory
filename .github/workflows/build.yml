@@ -198,6 +198,16 @@ jobs:
       - working-directory: .github/scripts
         run: python3 -m unittest -v test_merge_order
 
+  # The tag scheme (docs/tags.md): every images.toml entry must make valid,
+  # distinct tags, and the Fedora tags published so far must still be built.
+  tags:
+    name: Test the tag scheme
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - working-directory: .github/scripts
+        run: python3 -m unittest -v test_tags
+
   # Copies the pinned Fedora base (images.toml base_digest) from quay.io to
   # base_mirror on ghcr.io, all arches, keeping its digest. quay.io stops
   # serving a digest soon after the tag moves on; ghcr.io keeps it. A Renovate
@@ -254,6 +264,7 @@ jobs:
         BASE_IMAGE=${{ matrix.base_image }}
         RELEASE=${{ matrix.release }}
         BASE_DIGEST=${{ matrix.base_digest }}
+        IMAGE_BASE=${{ matrix.base }}
         IMAGE_NAME=${{ matrix.image }}
         IMAGE_PLATFORM=${{ matrix.overlay }}
         IMAGE_PRETTY_NAME=${{ matrix.pretty_name }}
@@ -267,6 +278,7 @@ jobs:
         org.opencontainers.image.version=${{ matrix.tag }}.${{ needs.matrix.outputs.date }}
         org.opencontainers.image.licenses=MIT
         org.opencontainers.image.vendor=Pinniped OS
+        io.github.pinniped-os.base=${{ matrix.base }}
     steps:
       - name: Free disk space
         run: |
@@ -399,7 +411,7 @@ jobs:
   # the VM boot gate (#29) to needs once it exists.
   passed:
     name: CI passed
-    needs: [matrix, signing, merge-order, base, droidc, build, bringup]
+    needs: [matrix, signing, merge-order, tags, base, droidc, build, bringup]
     if: always()
     runs-on: ubuntu-24.04
     steps:
@@ -426,6 +438,7 @@ jobs:
     env:
       REPO: ${{ matrix.registry }}/${{ matrix.image }}
       TAG: ${{ matrix.tag }}
+      ALIAS: ${{ matrix.alias }}
       DATE: ${{ needs.matrix.outputs.date }}
       SIGNING_SECRET: ${{ secrets.SIGNING_SECRET }}
     steps:
@@ -477,6 +490,7 @@ jobs:
             --annotation "index:org.opencontainers.image.licenses=MIT" \
             --tag "${REPO}:${TAG}" \
             --tag "${REPO}:${TAG}-${DATE}" \
+            --tag "${REPO}:${ALIAS}" \
             "${refs[@]}"
           docker buildx imagetools inspect "${REPO}:${TAG}"
 
