@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
-# droidc overlay: GNOME defaults for Harbor-droidc.
+# droidc overlay: desktop defaults, plus GNOME settings for Harbor-droidc.
 #
+# - Locking (#72): Android owns locking and screen-off. The guest has no
+#   password with which to unlock Phosh, so disable locking and idling.
 # - Touch keyboard (#48): under droidc, Android shows its own keyboard, but
 #   GNOME also raises its touch keyboard for every focused text field. At
 #   scale 2 in split screen it's cut off and its space bar row is out of
@@ -14,8 +16,28 @@
 # database directly, so `dconf update` here is enough.
 set -euo pipefail
 
+db=pinniped-droidc
+mkdir -p "/etc/dconf/db/${db}.d"
+cat >"/etc/dconf/db/${db}.d/00-droidc" <<'KEYS'
+[org/gnome/desktop/screensaver]
+lock-enabled=false
+
+[org/gnome/desktop/session]
+idle-delay=uint32 0
+KEYS
+
+profile=/etc/dconf/profile/user
+mkdir -p "$(dirname "${profile}")"
+if [[ ! -f "${profile}" ]]; then
+    printf 'user-db:user\n' >"${profile}"
+fi
+grep -qx "system-db:${db}" "${profile}" || printf 'system-db:%s\n' "${db}" >>"${profile}"
+dconf update
+echo "Desktop defaults for droidc (profile ${profile}):"
+cat "${profile}"
+
 if rpm -q phosh >/dev/null 2>&1 || ! rpm -q gnome-shell >/dev/null 2>&1; then
-    echo "No GNOME Shell session: no GNOME defaults to set"
+    echo "No GNOME Shell session: no Shell-specific defaults to set"
     exit 0
 fi
 
@@ -55,9 +77,8 @@ export default class NoTouchKeyboard extends Extension {
 }
 JS
 
-db=pinniped-droidc
-mkdir -p "/etc/dconf/db/${db}.d"
-cat >"/etc/dconf/db/${db}.d/00-droidc" <<KEYS
+cat >>"/etc/dconf/db/${db}.d/00-droidc" <<KEYS
+
 [org/gnome/shell]
 enabled-extensions=['${uuid}']
 
@@ -68,12 +89,6 @@ screen-keyboard-enabled=false
 enable-animations=false
 KEYS
 
-profile=/etc/dconf/profile/user
-mkdir -p "$(dirname "${profile}")"
-if [[ ! -f "${profile}" ]]; then
-    printf 'user-db:user\n' >"${profile}"
-fi
-grep -qx "system-db:${db}" "${profile}" || printf 'system-db:%s\n' "${db}" >>"${profile}"
 dconf update
 echo "GNOME defaults for droidc (profile ${profile}):"
 cat "${profile}"

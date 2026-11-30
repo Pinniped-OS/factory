@@ -32,6 +32,18 @@ elif rpm -q gnome-shell >/dev/null 2>&1; then
     [[ -f /etc/dconf/db/pinniped-droidc ]] || fail "the droidc dconf database isn't compiled"
 fi
 
+# Read the effective defaults without a user database or a session bus.
+grep -qx 'system-db:pinniped-droidc' /etc/dconf/profile/user || fail "the dconf profile doesn't read the droidc defaults"
+[[ -f /etc/dconf/db/pinniped-droidc ]] || fail "the droidc dconf database isn't compiled"
+config=$(mktemp -d)
+trap 'rm -rf "${config}"' EXIT
+[[ "$(env GSETTINGS_BACKEND=dconf DCONF_PROFILE=user XDG_CONFIG_HOME="${config}" \
+    gsettings get org.gnome.desktop.screensaver lock-enabled)" == false ]] \
+    || fail "lock-enabled must default to false (the guest has no unlock password)"
+[[ "$(env GSETTINGS_BACKEND=dconf DCONF_PROFILE=user XDG_CONFIG_HOME="${config}" \
+    gsettings get org.gnome.desktop.session idle-delay)" == 'uint32 0' ]] \
+    || fail "idle-delay must default to zero (Android owns screen-off)"
+
 # No systemd here, so the first login adds Flathub as a user remote.
 grep -q 'remote-add --user' /etc/profile.d/pinniped-droidc.sh \
     || fail "the droidc login script doesn't add Flathub"
