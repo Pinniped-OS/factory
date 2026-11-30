@@ -38,16 +38,16 @@ jobs:
             /usr/local/share/boost /opt/hostedtoolcache || true
           df -h /
 
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
-      - uses: docker/setup-qemu-action@v3
+      - uses: docker/setup-qemu-action@c7c53464625b32c7a7e944ae62b3e17d2b600130 # v3.7.0
         with:
           platforms: arm
 
       - name: Start a local registry
         run: docker run -d --name registry -p 5000:5000 registry:2
 
-      - uses: docker/setup-buildx-action@v3
+      - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3.12.0
         with:
           driver-opts: network=host
           buildkitd-config-inline: |
@@ -57,7 +57,7 @@ jobs:
 
       # bootc container lint runs as the last build step.
       - name: Build the armhf image
-        uses: docker/build-push-action@v6
+        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6.19.2
         with:
           context: .
           file: spikes/arm32/Containerfile
@@ -76,7 +76,7 @@ jobs:
           cache-from: type=gha,scope=arm32-spike
           cache-to: type=gha,mode=max,scope=arm32-spike
 
-      - uses: sigstore/cosign-installer@v3
+      - uses: sigstore/cosign-installer@398d4b0eeef1380460a10c8013a76f728fb906ac # v3.9.1
         with:
           cosign-release: v2.6.3
 
@@ -134,7 +134,7 @@ jobs:
       - name: Boot the disk on arm virt with UEFI
         run: bash spikes/arm32/boot-test.sh out/disk.raw out/boot.log
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: always()
         with:
           name: arm32-logs
