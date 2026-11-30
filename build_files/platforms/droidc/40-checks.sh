@@ -36,4 +36,9 @@ fi
 grep -q 'remote-add --user' /etc/profile.d/pinniped-droidc.sh \
     || fail "the droidc login script doesn't add Flathub"
 
+if [[ "${IMAGE_NAME}" == hooded ]]; then
+    [[ "${DROIDC_SESSION_COMPAT:-none}" == phosh ]] \
+        || fail "Hooded needs the Phosh session label compatibility shim"
+fi
+
 echo "droidc checks passed"

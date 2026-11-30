@@ -37,6 +37,10 @@ Adding another base is one entry in `images.toml` with `platform = "droidc"`.
   WirePlumber, `gst-launch-1.0` with the PipeWire plugin, and `pw-link`.
   `pipewire-pulse` serves the PulseAudio socket, so apps that speak
   PulseAudio have somewhere to play.
+  Hooded also carries session OCI labels for older Selkie releases whose
+  bundled droidc does not yet read these desktop-entry keys. Labels take
+  precedence; remove the shim when Selkie ships droidc with
+  droidc-dev/droidc#127.
 - **adb and xdg-utils**, for `droidc adb` and for links opened from the
   terminal. The dev tools (git, gh, ripgrep, fd, jq, make, gcc, pkgconf,
   nodejs and npm, python3, openssh-clients) are not part of the overlay:
@@ -87,7 +91,9 @@ drops the ostree repo under `/sysroot` (droidc never reads it, and its
 objects are the other half of every hardlinked file in `/usr`), and
 flattens the result into one layer. Flattening is what saves the
 download: deleting files in a later layer would leave them in the base
-image's layers.
+image's layers. Starting from scratch also discards inherited image labels:
+the flattened image restores `containers.bootc=1`, but not the `ostree.*`
+labels, since its ostree repository and boot files have been removed.
 
 What that costs:
 

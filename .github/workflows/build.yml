@@ -42,6 +42,7 @@ jobs:
       date: ${{ steps.date.outputs.date }}
     steps:
       - uses: actions/checkout@v4
+      - run: python3 -m unittest discover -s .github/scripts -p test_matrix.py -v
       - id: matrix
         run: python3 .github/scripts/matrix.py >> "$GITHUB_OUTPUT"
       - id: date
@@ -258,6 +259,7 @@ jobs:
         IMAGE_PRETTY_NAME=${{ matrix.pretty_name }}
         IMAGE_REF=${{ matrix.registry }}/${{ matrix.image }}
         IMAGE_VERSION=${{ matrix.tag }}.${{ needs.matrix.outputs.date }}
+        DROIDC_SESSION_COMPAT=${{ matrix.session_compat }}
       BUILD_LABELS: |
         org.opencontainers.image.title=Pinniped OS ${{ matrix.pretty_name }}
         org.opencontainers.image.description=${{ matrix.description }}
