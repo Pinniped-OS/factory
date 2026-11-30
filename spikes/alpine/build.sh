@@ -28,7 +28,7 @@ apk upgrade --available
 apk add \
     postmarketos-base-systemd systemd systemd-udevd systemd-networkd \
     systemd-resolved systemd-logind systemd-boot \
-    linux-lts linux-firmware-none dracut \
+    linux-lts linux-firmware-none dracut dracut-core dracut-modules \
     agetty util-linux-login shadow \
     ostree skopeo podman \
     blkid dosfstools e2fsprogs findmnt fstrim lsblk mount sfdisk umount \
@@ -80,6 +80,16 @@ fi
 test -s "${moddir}/vmlinuz"
 
 # Initramfs with bootc's composefs root setup, as on Fedora and Debian.
+# Alpine splits dracut's modules into dracut-modules; fail early, with the
+# list, if the systemd or bootc module didn't land.
+apk info -v 2>/dev/null | grep -E '^dracut' || true
+for m in 10systemd 51bootc; do
+    if [ ! -d "/usr/lib/dracut/modules.d/${m}" ]; then
+        ls /usr/lib/dracut/modules.d
+        echo "dracut module ${m} is missing" >&2
+        exit 1
+    fi
+done
 mkdir -p /usr/lib/dracut/dracut.conf.d
 cat > /usr/lib/dracut/dracut.conf.d/30-pinniped-bootc-units.conf <<'CONF'
 systemdutildir=/usr/lib/systemd
