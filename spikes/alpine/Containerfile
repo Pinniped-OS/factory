@@ -41,6 +41,16 @@ RUN git clone --depth 1 --branch "${BOOTC_VERSION}" https://github.com/bootc-dev
     rm -rf target && \
     ldd /out/usr/bin/bootc
 
+# Alpine's dracut leaves out its systemd modules (Alpine itself runs OpenRC).
+# Stage them from the same upstream dracut-ng release; build.sh adds only the
+# modules Alpine's package doesn't already ship.
+ARG DRACUT_VERSION=113
+RUN git clone --depth 1 --branch "${DRACUT_VERSION}" https://github.com/dracut-ng/dracut /dracut && \
+    mkdir -p /out/usr/lib/dracut/upstream-modules.d && \
+    cp -a /dracut/modules.d/. /out/usr/lib/dracut/upstream-modules.d/ && \
+    echo "${DRACUT_VERSION}" > /out/usr/lib/dracut/upstream-modules.d/VERSION && \
+    rm -rf /dracut
+
 # --- the image ---------------------------------------------------------------
 FROM docker.io/library/alpine:edge AS bootc
 

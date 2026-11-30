@@ -80,9 +80,21 @@ fi
 test -s "${moddir}/vmlinuz"
 
 # Initramfs with bootc's composefs root setup, as on Fedora and Debian.
-# Alpine splits dracut's modules into dracut-modules; fail early, with the
-# list, if the systemd or bootc module didn't land.
-apk info -v 2>/dev/null | grep -E '^dracut' || true
+# Alpine's dracut package leaves out the systemd modules, so add them from
+# the matching upstream release staged by the bootc-build stage, without
+# replacing anything Alpine ships. Fail early, with the list, if the systemd
+# or bootc module is still missing.
+up=/usr/lib/dracut/upstream-modules.d
+dver="$(apk info -v | sed -nE 's/^dracut-core-([0-9.]+)-r[0-9]+$/\1/p')"
+test "${dver}" = "$(cat "${up}/VERSION")"
+for d in "${up}"/[0-9][0-9]*/; do
+    m="$(basename "${d}")"
+    if [ ! -e "/usr/lib/dracut/modules.d/${m}" ]; then
+        cp -a "${d%/}" /usr/lib/dracut/modules.d/
+        echo "added dracut module ${m} from upstream ${dver}"
+    fi
+done
+rm -rf "${up}"
 for m in 10systemd 51bootc; do
     if [ ! -d "/usr/lib/dracut/modules.d/${m}" ]; then
         ls /usr/lib/dracut/modules.d
