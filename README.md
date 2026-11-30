@@ -20,14 +20,20 @@ machines. On aarch64, Leopard runs the x86 Steam client under FEX. See
 
 ## Tags
 
-`<image>:<release>[-<platform>]`
+`<image>:<release>[-<platform>]`, plus a base alias. The full rules are in
+[docs/tags.md](docs/tags.md).
 
-- `<release>` follows Fedora: `45` today.
-- No suffix means the generic UEFI image, multi-arch.
+- `<release>` is the base's own word for its release: `45` for Fedora today.
+  A Debian image would be `monk:forky`, never `monk:14`.
+- `<image>:<base>[-<platform>]` follows the base's current release:
+  `harbor:fedora` is `harbor:45` today and moves to `harbor:46` when the
+  factory does. Pin the release tag to stay put.
+- No suffix means the generic UEFI image, multi-arch. Tags never name an
+  architecture.
 - A suffix marks an overlay for one platform or device. The droidc overlay
   tunes Monk, Harbor and Hooded for droidc and Selkie on Android:
-  `monk:45-droidc`, `harbor:45-droidc` and `hooded:45-droidc`. See
-  [docs/droidc.md](docs/droidc.md).
+  `monk:45-droidc`, `harbor:45-droidc` and `hooded:45-droidc` (aliases
+  `monk:fedora-droidc` and so on). See [docs/droidc.md](docs/droidc.md).
 - `hooded:45-sdm845` boots Hooded natively on SDM845 phones (OnePlus 6, 6T,
   Poco F1). It's built and checked in CI but not published until it has
   booted on a phone. See [docs/sdm845.md](docs/sdm845.md).
