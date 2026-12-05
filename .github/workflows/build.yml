@@ -41,7 +41,7 @@ jobs:
       merge: ${{ steps.matrix.outputs.merge }}
       date: ${{ steps.date.outputs.date }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - run: python3 -m unittest discover -s .github/scripts -p test_matrix.py -v
       - id: matrix
         run: python3 .github/scripts/matrix.py >> "$GITHUB_OUTPUT"
@@ -52,9 +52,9 @@ jobs:
     name: Test signature checking
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
-      - uses: sigstore/cosign-installer@v3
+      - uses: sigstore/cosign-installer@398d4b0eeef1380460a10c8013a76f728fb906ac # v3.9.1
         with:
           cosign-release: v2.6.3
 
@@ -134,27 +134,28 @@ jobs:
           - { arch: x86_64, runner: ubuntu-24.04 }
           - { arch: aarch64, runner: ubuntu-24.04-arm }
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
       - id: ref
         run: echo "ref=$(cat tests/droidc.ref)" >> "$GITHUB_OUTPUT"
 
-      - uses: actions/cache@v4
+      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         id: cache
         with:
           path: bin
           key: droidc-${{ steps.ref.outputs.ref }}-${{ matrix.arch }}-musl-shims
 
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         if: steps.cache.outputs.cache-hit != 'true'
         with:
           repository: droidc-dev/droidc
           ref: ${{ steps.ref.outputs.ref }}
           path: droidc-src
 
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # v1
         if: steps.cache.outputs.cache-hit != 'true'
         with:
+          toolchain: stable
           targets: ${{ matrix.arch }}-unknown-linux-musl,${{ matrix.arch }}-unknown-linux-gnu
 
       # The same static build droidc's own CI makes (zig cc for ring and zstd-sys).
@@ -183,7 +184,7 @@ jobs:
           bin/droidc --version
           file bin/*.so
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: droidc-${{ matrix.arch }}
           path: bin/
@@ -194,7 +195,7 @@ jobs:
     name: Test the merge order script
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - working-directory: .github/scripts
         run: python3 -m unittest -v test_merge_order
 
@@ -219,7 +220,7 @@ jobs:
       contents: read
       packages: write
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - env:
           GH_ACTOR: ${{ github.actor }}
           GH_TOKEN: ${{ github.token }}
@@ -287,11 +288,11 @@ jobs:
             /usr/local/share/boost /opt/hostedtoolcache || true
           df -h /
 
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
       # The base comes from the ghcr.io mirror, which may not be public.
       - name: Log in to ghcr.io to pull the base
-        uses: docker/login-action@v3
+        uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3.7.0
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
@@ -303,7 +304,7 @@ jobs:
         if: env.GATE == 'true'
         run: docker run -d --name registry -p 5000:5000 registry:2
 
-      - uses: docker/setup-buildx-action@v3
+      - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3.12.0
         with:
           driver-opts: ${{ matrix.overlay == 'droidc' && 'network=host' || '' }}
           buildkitd-config-inline: |
@@ -313,7 +314,7 @@ jobs:
 
       - name: Build for the droidc gate
         if: env.GATE == 'true'
-        uses: docker/build-push-action@v6
+        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6.19.2
         with:
           context: .
           file: Containerfile
@@ -325,7 +326,7 @@ jobs:
           labels: ${{ env.BUILD_LABELS }}
           outputs: type=image,name=localhost:5000/${{ matrix.image }}:${{ matrix.tag }},push=true,registry.insecure=true
 
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         if: env.GATE == 'true'
         with:
           name: droidc-${{ matrix.arch }}
@@ -348,7 +349,7 @@ jobs:
           fi
           tests/droidc-gate.sh "${RUNNER_TEMP}/droidc/droidc" "${REF}" "${SESSION}"
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: always() && env.GATE == 'true'
         with:
           name: droidc-gate-${{ matrix.id }}--${{ matrix.arch }}
@@ -364,7 +365,7 @@ jobs:
 
       - name: Build${{ env.PUSH == 'true' && ' and push by digest' || '' }}
         id: build
-        uses: docker/build-push-action@v6
+        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6.19.2
         with:
           context: .
           file: Containerfile
@@ -384,7 +385,7 @@ jobs:
           mkdir -p "${RUNNER_TEMP}/digests"
           touch "${RUNNER_TEMP}/digests/${DIGEST#sha256:}"
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: env.PUSH == 'true'
         with:
           name: digests-${{ matrix.id }}--${{ matrix.arch }}
@@ -443,7 +444,7 @@ jobs:
       DATE: ${{ needs.matrix.outputs.date }}
       SIGNING_SECRET: ${{ secrets.SIGNING_SECRET }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
       # Images that ship cosign.pub refuse unsigned updates, so never
       # publish unsigned once the key is committed.
@@ -461,15 +462,15 @@ jobs:
             echo "sign=false" >> "$GITHUB_OUTPUT"
           fi
 
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           path: ${{ runner.temp }}/digests
           pattern: digests-${{ matrix.id }}--*
           merge-multiple: true
 
-      - uses: docker/setup-buildx-action@v3
+      - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3.12.0
 
-      - uses: docker/login-action@v3
+      - uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3.7.0
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
@@ -495,7 +496,7 @@ jobs:
             "${refs[@]}"
           docker buildx imagetools inspect "${REPO}:${TAG}"
 
-      - uses: sigstore/cosign-installer@v3
+      - uses: sigstore/cosign-installer@398d4b0eeef1380460a10c8013a76f728fb906ac # v3.9.1
         if: steps.signing.outputs.sign == 'true'
         with:
           # cosign 2 writes the .sig tags that podman and bootc read.
@@ -526,13 +527,13 @@ jobs:
     env:
       BASE: https://github.com/${{ github.repository }}/releases/download/catalog
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
-      - uses: sigstore/cosign-installer@v3
+      - uses: sigstore/cosign-installer@398d4b0eeef1380460a10c8013a76f728fb906ac # v3.9.1
         with:
           cosign-release: v2.6.3
 
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           name: droidc-x86_64
           path: ${{ runner.temp }}/droidc

@@ -166,9 +166,20 @@ ro=$(find "$prefix" ! -type l ! -perm -u+w -print -quit 2>/dev/null)
 # which the gate doesn't set up yet: #66 adds both.)
 [ -d "$HOME" ] && [ -w "$HOME" ] || fail "HOME ($HOME) isn't a directory the user can write"
 [ "${BROWSER:-}" = /usr/libexec/pinniped-os/droidc-browser ] || fail "BROWSER is '${BROWSER:-}'"
-# No Android here, so droidc open fails and droidc-browser prints the link.
-out=$(timeout 30 "$BROWSER" https://example.org/droidc-gate 2>&1) || fail "BROWSER exited $?: $out"
-case "$out" in *https://example.org/droidc-gate*) ;; *) fail "BROWSER lost the link: $out" ;; esac
+# No Android here: the link must appear before droidc open fails or times out.
+browser_log=$(mktemp)
+timeout 15 "$BROWSER" https://example.org/droidc-gate >/dev/null 2>"$browser_log" &
+browser_pid=$!
+sleep 1
+if ! grep -Fxq 'Opening on Android (or open it yourself): https://example.org/droidc-gate' "$browser_log"; then
+  kill "$browser_pid" 2>/dev/null || true
+  wait "$browser_pid" 2>/dev/null || true
+  fail "BROWSER did not promptly print the link: $(cat "$browser_log")"
+fi
+wait "$browser_pid" || fail "BROWSER failed or hung: $(cat "$browser_log")"
+grep -Fxq 'Could not reach Android; open the link above.' "$browser_log" || fail "BROWSER lost the fallback: $(cat "$browser_log")"
+cat "$browser_log"
+rm -f "$browser_log"
 for t in git gh rg jq make gcc node python3 ssh adb xdg-open; do
   command -v "$t" >/dev/null || fail "$t is missing"
 done
