@@ -74,11 +74,10 @@ if [[ -z "${osk}" ]]; then
 fi
 echo "On-screen keyboard: ${osk}"
 
-# GDM's own login screen needs GNOME Shell, which brings gnome.desktop (and
-# on some releases gnome-classic and the Xorg sessions) with it. On a phone
-# GDM would then start GNOME whenever a user's AccountsService record names
-# it, as one carried over from another image does. Phosh must be the only
-# session.
+# Phosh must be the only session. A user record whose AccountsService
+# Session= names another desktop (gnome, carried over from another image,
+# did on a OnePlus 6) must not be able to start it, and GNOME packages
+# pulled in as dependencies may ship session files.
 # xsessions may not exist; find over a missing directory fails, and set -e
 # would end the build, so only list the directories that are there.
 session_dirs=()
