@@ -23,8 +23,8 @@ use GDM.
 
 ## Tags
 
-`<image>:<release>[-<platform>]`, plus a base alias. The full rules are in
-[docs/tags.md](docs/tags.md).
+`<image>:<release>[-<platform>]`, plus a base alias, a testing tag and dated
+tags. The full rules are in [docs/tags.md](docs/tags.md).
 
 - `<release>` is the base's own word for its release: `45` for Fedora today.
   A Debian image would be `monk:forky`, never `monk:14`.
@@ -43,6 +43,12 @@ use GDM.
 - `monk:45-rpi` and `harbor:45-rpi` are aarch64 Raspberry Pi 4 and 5
   overlays. They are built but not published until both boards have been
   boot-tested.
+- Every build from `main` is published to a testing tag first, the
+  release tag with `-testing` after it: `harbor:45-testing`,
+  `hooded:45-sdm845-testing`. Stable is the release tag itself, which is
+  what installed systems follow; it moves to the same signed digest once
+  the build passes the promotion gate
+  ([docs/tags.md](docs/tags.md#testing-and-stable)).
 - Every publish also gets a dated tag, such as `harbor:45-20261128`.
 
 ### Preparing a Raspberry Pi ESP
@@ -83,6 +89,18 @@ sudo bootc switch ghcr.io/pinniped-os/harbor:45
 
 Then reboot. Updates download in the background and apply on your next
 reboot; Pinniped OS never reboots for you.
+
+To get builds before they are promoted to stable, follow the testing tag
+instead, and switch back the same way:
+
+```bash
+sudo bootc switch ghcr.io/pinniped-os/harbor:45-testing
+sudo bootc switch ghcr.io/pinniped-os/harbor:45
+```
+
+If a bad build reaches stable, maintainers hold promotion and point the
+stable tag back at an earlier signed build with the **Promote or roll back**
+workflow; [docs/tags.md](docs/tags.md#rolling-back) has the steps.
 
 ## Tools on every image
 
@@ -130,7 +148,8 @@ pmbootstrap. It is built and signed here but isn't an OS image. See
   the admin.
 - `.github/workflows/build.yml` builds each arch on a native runner
   (`ubuntu-24.04` and `ubuntu-24.04-arm`), pushes by digest, then joins the
-  two into one multi-arch tag. Pull requests build without publishing.
+  two into one multi-arch testing tag and promotes that digest to the stable
+  tags. Pull requests build without publishing.
 - Pull requests land through a merge queue that batches them by priority,
   risk and complexity. Turn on auto-merge and the **Merge order** status
   says when it's a pull request's turn. See
