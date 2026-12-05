@@ -1,0 +1,56 @@
+name: Scan published images
+
+on:
+  schedule:
+    - cron: "15 9 * * 1"
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  matrix:
+    name: Read images.toml
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    outputs:
+      matrix: ${{ steps.matrix.outputs.matrix }}
+      has_targets: ${{ steps.matrix.outputs.has_targets }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - id: matrix
+        run: python3 .github/scripts/scan_images.py matrix >> "$GITHUB_OUTPUT"
+
+  scan:
+    name: Scan ${{ matrix.image }}:${{ matrix.scan_tag }}
+    needs: matrix
+    if: needs.matrix.outputs.has_targets == 'true'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      packages: read
+      security-events: write
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.matrix.outputs.matrix) }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: aquasecurity/setup-trivy@3fb12ec12f41e471780db15c232d5dd185dcb514 # v0.2.6
+        with:
+          version: v0.65.0
+      - name: Scan each architecture
+        id: scan
+        env:
+          IMAGE_REF: ${{ matrix.registry }}/${{ matrix.image }}:${{ matrix.scan_tag }}
+          ARCHES: ${{ matrix.arches }}
+        run: python3 .github/scripts/scan_images.py scan
+      - name: Upload SARIF
+        if: steps.scan.outputs.scanned == 'true'
+        uses: github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
+        with:
+          sarif_file: ${{ runner.temp }}/results.sarif
+          category: image-${{ matrix.registry }}/${{ matrix.image }}-${{ matrix.scan_tag }}
