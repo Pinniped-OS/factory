@@ -33,11 +33,55 @@ done
 systemctl is-enabled --quiet "q6voiced@$(systemd-escape oneplus,enchilada).service" \
     || fail "q6voiced isn't enabled for the OnePlus 6"
 [[ -r /etc/q6voiced/oneplus,enchilada.conf ]] || fail "no q6voiced config for the OnePlus 6"
-grep -qx 'hexagonrpcd_fw_dir=/var/lib/droid-juicer/sensors' /usr/share/hexagonrpcd/hexagonrpcd-sdsp.conf \
-    || fail "hexagonrpcd doesn't look for the sensor libraries where droid-juicer puts them"
+hx_dropin=/usr/lib/systemd/system/hexagonrpcd-sdsp.service.d/10-pinniped-sensors.conf
+grep -qx 'ExecStart=/usr/bin/hexagonrpcd .* -R /var/lib/droid-juicer/sensors' "${hx_dropin}" \
+    || fail "hexagonrpcd doesn't serve the sensor files where droid-juicer puts them"
+grep -qx 'ExecStartPre=+-/usr/libexec/pinniped-os/sdm845-sensors-prepare' "${hx_dropin}" \
+    || fail "hexagonrpcd doesn't prepare the sensor files first"
+[[ -x /usr/libexec/pinniped-os/sdm845-sensors-prepare ]] || fail "sdm845-sensors-prepare isn't executable"
+grep -q 'ENV{IIO_SENSOR_PROXY_TYPE}+="ssc-accel ssc-proximity"' /usr/lib/udev/rules.d/90-pinniped-sdm845-sensors.rules \
+    || fail "iio-sensor-proxy isn't asked for the accelerometer and proximity sensor"
+grep -q 'ENV{ACCEL_MOUNT_MATRIX}=' /usr/lib/udev/rules.d/90-pinniped-sdm845-sensors.rules \
+    || fail "no accelerometer mount matrix for the OnePlus 6"
+wp_conf=/usr/share/wireplumber/wireplumber.conf.d/51-pinniped-sdm845.conf
+grep -q 'api.alsa.period-size = 4096' "${wp_conf}" && grep -q 'audio.format *= "S16LE"' "${wp_conf}" \
+    || fail "WirePlumber isn't set up for the ADSP (16-bit, 4096-frame periods)"
+grep -qx 'CriticalPowerAction=PowerOff' /etc/UPower/UPower.conf.d/50-pinniped-sdm845.conf \
+    || fail "UPower won't power off at critical battery"
 for pkg in alsa-ucm-mobility-sdm845 hexagonrpc libssc bootmac q6voiced droid-juicer qcom-firmware; do
     rpm -q "${pkg}" >/dev/null || fail "${pkg} is not installed"
 done
+
+sensor_repo='copr:copr.fedorainfracloud.org:group_mobility:common'
+[[ "$(dnf -q repoquery --installed --queryformat '%{from_repo}' iio-sensor-proxy)" == "${sensor_repo}" ]] \
+    || fail "iio-sensor-proxy isn't installed from the Mobility SIG Copr"
+readelf -d /usr/libexec/iio-sensor-proxy | grep -E '\(NEEDED\).*Shared library: \[libssc\.so(\.[0-9]+)*\]' >/dev/null \
+    || fail "iio-sensor-proxy isn't linked to libssc"
+
+# Pocketblue's only device karg; bootc reads kargs.d at install and upgrade.
+grep -q '"init_on_alloc=0"' /usr/lib/bootc/kargs.d/10-sdm845.toml \
+    || fail "init_on_alloc=0 isn't in the SDM845 kargs.d"
+
+# No SIM must not keep ModemManager from starting.
+for d in /etc/systemd/system /usr/lib/systemd/system; do
+    [[ ! -e "${d}/ModemManager.service.requires/msm-modem-uim-selection.service" ]] \
+        || fail "ModemManager requires msm-modem-uim-selection (${d}), so it won't start without a SIM"
+done
+grep -qx 'Wants=msm-modem-uim-selection.service' /usr/lib/systemd/system/ModemManager.service.d/10-pinniped-uim-selection.conf \
+    || fail "ModemManager doesn't pull in msm-modem-uim-selection"
+
+# The IPA has to be bound before the modem boots, once /var has its firmware.
+[[ -x /usr/libexec/pinniped-os/sdm845-remoteproc-start ]] \
+    || fail "sdm845-remoteproc-start is missing or not executable"
+grep -q 'Before=.*ModemManager.service' /usr/lib/systemd/system/pinniped-sdm845-remoteproc.service \
+    || fail "pinniped-sdm845-remoteproc doesn't run before ModemManager"
+
+# The sensors need hexagonrpcd started when /dev/fastrpc-sdsp appears, not
+# at boot, and iio-sensor-proxy started after it.
+grep -q 'SYSTEMD_WANTS}+="hexagonrpcd-sdsp.service"' /usr/lib/udev/rules.d/90-pinniped-sdm845-sensors.rules \
+    || fail "no udev rule starts hexagonrpcd-sdsp for /dev/fastrpc-sdsp"
+grep -qx 'After=hexagonrpcd-sdsp.service' /usr/lib/systemd/system/iio-sensor-proxy.service.d/10-pinniped-sensors.conf \
+    || fail "iio-sensor-proxy isn't ordered after hexagonrpcd-sdsp"
 
 [[ "$(readlink /usr/lib/firmware/updates)" == /var/lib/firmware-extract ]] \
     || fail "/usr/lib/firmware/updates doesn't point at droid-juicer's output"

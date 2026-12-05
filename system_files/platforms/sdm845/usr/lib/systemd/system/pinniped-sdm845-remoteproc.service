@@ -1,18 +1,21 @@
-# On first boot the DSPs and the Wi-Fi/Bluetooth core start before
-# droid-juicer has copied their firmware, and stay down. Start them again
-# once it has.
+# The phone's firmware lives in /var (droid-juicer, factory#79), which is
+# mounted well after the initramfs probes the DSPs, the IPA and the
+# Wi-Fi/Bluetooth core. On every boot those first attempts fail and nothing
+# retries them. Once /var is up, bind the IPA first, then start the DSPs:
+# the modem only brings up its data path if the IPA is there when it boots,
+# and binding the IPA under a running modem oopses the kernel.
 [Unit]
-Description=Restart the SDM845 remote processors after firmware extraction
+Description=Start the SDM845 IPA and remote processors once their firmware is in /var
 After=droid-juicer.service
 Wants=droid-juicer.service
-Before=bluetooth.service bootmac-bluetooth.service
+Before=bluetooth.service bootmac-bluetooth.service ModemManager.service
 RequiresMountsFor=/var/lib/firmware-extract
 ConditionPathExists=/var/lib/firmware-extract/qcom
 
 [Service]
 Type=oneshot
 ExecStartPre=-/usr/sbin/modprobe hci_uart
-ExecStart=/usr/bin/sh -c 'for rp in /sys/class/remoteproc/remoteproc*; do [ "$(cat "$rp/state")" = running ] || echo start > "$rp/state" || true; done'
+ExecStart=/usr/libexec/pinniped-os/sdm845-remoteproc-start
 
 [Install]
 WantedBy=multi-user.target

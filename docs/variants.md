@@ -8,7 +8,7 @@ Every Pinniped OS image is named for a pinniped. These names are final
 | Monk | `monk` | Terminal only, no desktop | servers, VMs, containers, droidc | x86_64, aarch64 | console |
 | Harbor | `harbor` | GNOME desktop | desktop, laptop, tablet | x86_64, aarch64 | GDM |
 | Ringed | `ringed` | KDE Plasma desktop | desktop, laptop | x86_64, aarch64 | Plasma Login Manager |
-| Hooded | `hooded` | Phosh mobile shell | phone, tablet | x86_64, aarch64 | GDM |
+| Hooded | `hooded` | Phosh mobile shell | phone, tablet | x86_64, aarch64 | greetd + phrog |
 | Harp | `harp` | Plasma Mobile | phone, tablet | x86_64, aarch64 | SDDM |
 | Elephant | `elephant` | Plasma Bigscreen | TV | x86_64, aarch64 | SDDM |
 | Leopard | `leopard` | Steam game mode on gamescope | handheld, TV | x86_64, aarch64 | GDM |
@@ -28,6 +28,10 @@ Each variant is one `[images.<name>]` entry in `images.toml`, one
 - **Ringed** installs Fedora's `kde-desktop` group and Discover with
   Flatpak, with Flathub as a system remote. Its login screen is Plasma
   Login Manager, as on Fedora KDE 45.
+- **Hooded** uses greetd with phrog, a Phosh-styled login screen that
+  supports multiple users without GDM's GNOME Shell greeter. Phosh is
+  the only desktop session. gnome-keyring is the Secret Service, unlocked
+  at login through PAM.
 - **Harp** installs `plasma-mobile`, the modem and sensor stack shared with
   Hooded, and the Kirigami phone apps Fedora packages. The build fails
   without an on-screen keyboard or a Plasma Mobile session. The Plasma
