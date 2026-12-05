@@ -51,20 +51,27 @@ from pathlib import Path
 apps, bazaar = Path(sys.argv[1]), sys.argv[2]
 
 # Default handlers. /usr/share/applications/mimeapps.list is the image's
-# default; /etc/xdg/mimeapps.list stays free for the admin.
-path = apps / "mimeapps.list"
-config = configparser.ConfigParser(interpolation=None)
-config.optionxform = str
-config.read(path)
-if not config.has_section("Default Applications"):
-    config.add_section("Default Applications")
-for mime in ("application/vnd.flatpak.ref", "x-scheme-handler/appstream"):
-    config["Default Applications"][mime] = f"{bazaar};"
-with path.open("w") as file:
-    config.write(file, space_around_delimiters=False)
+# default; /etc/xdg/mimeapps.list stays free for the admin. GNOME's own
+# gnome-mimeapps.list names GNOME Software's launchers and wins over it in
+# GNOME and Phosh sessions (XDG_CURRENT_DESKTOP) once those are installed,
+# so set the same defaults there.
+for name in ("mimeapps.list", "gnome-mimeapps.list"):
+    path = apps / name
+    if name != "mimeapps.list" and not path.is_file():
+        continue
+    config = configparser.ConfigParser(interpolation=None, strict=False)
+    config.optionxform = str
+    config.read(path)
+    if not config.has_section("Default Applications"):
+        config.add_section("Default Applications")
+    for mime in ("application/vnd.flatpak.ref", "x-scheme-handler/appstream"):
+        config["Default Applications"][mime] = f"{bazaar};"
+    with path.open("w") as file:
+        config.write(file, space_around_delimiters=False)
 
 # Favorites: the schema's current default, with GNOME Software swapped for
-# Bazaar and anything that isn't installed dropped. Fedora's dash default
+# Bazaar (or Bazaar added, as Phosh's default has no store) and anything that
+# isn't installed dropped. Fedora's dash default
 # lists GNOME Software. The 80_ prefix lets the other overrides win, such as
 # droidc's Phosh list.
 if os.environ["IMAGE_NAME"] == "harbor":
@@ -79,7 +86,7 @@ for name in current:
     name = bazaar if name == "org.gnome.Software.desktop" else name
     if (apps / name).is_file() and name not in favorites:
         favorites.append(name)
-if bazaar not in favorites and key == "favorite-apps":
+if bazaar not in favorites:
     favorites.append(bazaar)
 print(f"{schema} {key}: {current} -> {favorites}")
 Path("/usr/share/glib-2.0/schemas/80_pinniped-bazaar.gschema.override").write_text(

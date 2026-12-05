@@ -42,8 +42,9 @@ Each variant is one `[images.<name>]` entry in `images.toml`, one
     (`/usr/share/applications/mimeapps.list`). Its desktop file doesn't
     claim `.flatpakrepo`, so those have no default handler; add a remote
     with `flatpak remote-add`.
-  - The GNOME dash (Harbor) and Phosh favorites list Bazaar where they
-    listed GNOME Software, and drop launchers that aren't installed.
+  - Bazaar is a favorite in Harbor's GNOME dash (in GNOME Software's old
+    place) and in Hooded's Phosh favorites (added to Phosh's defaults, and
+    in droidc's own list). Launchers that aren't installed are dropped.
   - OS updates are unchanged: `bootc-fetch-apply-updates.timer` stays
     enabled (the build checks it). Bazaar only manages Flatpaks.
   - The build checks that Bazaar's desktop file exists, that GNOME Software

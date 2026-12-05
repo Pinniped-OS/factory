@@ -25,21 +25,24 @@ if software.exists():
     if not desktop.getboolean("Desktop Entry", "NoDisplay", fallback=False):
         sys.exit("GNOME Software has a visible launcher")
 
-schema, key = (
-    ("org.gnome.shell", "favorite-apps") if image == "harbor"
-    else ("sm.puri.phosh", "favorites")
+schema, key, desktop_name = (
+    ("org.gnome.shell", "favorite-apps", "GNOME") if image == "harbor"
+    else ("sm.puri.phosh", "favorites", "Phosh:GNOME")
 )
 with tempfile.TemporaryDirectory(prefix="gtk-desktop-check-") as tmp:
-    # No user settings, no session bus: only what the image ships.
+    # No user settings, no session bus: only what the image ships, as the
+    # desktop session sees it. Desktop-specific overrides and
+    # <desktop>-mimeapps.list files only apply with XDG_CURRENT_DESKTOP set.
     env = dict(os.environ, XDG_CONFIG_HOME=tmp, XDG_DATA_HOME=tmp,
-               GSETTINGS_BACKEND="memory", LC_ALL="C")
+               XDG_CURRENT_DESKTOP=desktop_name, GSETTINGS_BACKEND="memory",
+               LC_ALL="C")
     favorites = ast.literal_eval(subprocess.check_output(
         ["gsettings", "get", schema, key], env=env, text=True
     ))
     if not isinstance(favorites, list):
         sys.exit(f"{schema} {key} is not a list: {favorites!r}")
-    if image == "harbor" and bazaar not in favorites:
-        sys.exit(f"The GNOME dash favorites must include Bazaar: {favorites}")
+    if bazaar not in favorites:
+        sys.exit(f"{schema} {key} must include Bazaar: {favorites}")
     for favorite in favorites:
         if (not isinstance(favorite, str) or "/" in favorite
                 or not favorite.endswith(".desktop")

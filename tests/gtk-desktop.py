@@ -44,7 +44,7 @@ with tempfile.TemporaryDirectory(prefix="gtk-desktop-test-") as tmp:
         for name in (bazaar, other):
             (applications / name).write_text(entry.format(name))
         (applications / "org.gnome.Software.desktop").unlink(missing_ok=True)
-        set_favorites(f"['{other}', '{bazaar}']", f"['{other}']")
+        set_favorites(f"['{other}', '{bazaar}']", f"['{other}', '{bazaar}']")
         set_handlers()
 
     env = dict(os.environ, GSETTINGS_SCHEMA_DIR=str(schemas),
@@ -87,12 +87,23 @@ with tempfile.TemporaryDirectory(prefix="gtk-desktop-test-") as tmp:
         setup()
         (applications / "mimeapps.list").write_text("[Default Applications]\n")
         fails(image, "Bazaar is not the .flatpakref handler")
+        setup()
+
+        # A desktop-specific list beats mimeapps.list in the session.
+        desktop_list = applications / ("gnome-mimeapps.list")
+        desktop_list.write_text("[Default Applications]\n"
+                                f"application/vnd.flatpak.ref={other};\n")
+        fails(image, "gnome-mimeapps.list overrides the .flatpakref handler")
+        desktop_list.unlink()
 
     setup()
-    set_favorites(f"['{other}']", f"['{other}']")
+    set_favorites(f"['{other}']", f"['{other}', '{bazaar}']")
     fails("harbor", "the GNOME dash lacks Bazaar")
     ok("hooded")
-    set_favorites(f"['org.gnome.Software.desktop', '{bazaar}']", f"['{other}']")
+    set_favorites(f"['{other}', '{bazaar}']", f"['{other}']")
+    fails("hooded", "Phosh's favorites lack Bazaar")
+    ok("harbor")
+    set_favorites(f"['org.gnome.Software.desktop', '{bazaar}']", f"['{other}', '{bazaar}']")
     (applications / "org.gnome.Software.desktop").write_text(
         entry.format("Software") + "NoDisplay=true\n")
     fails("harbor", "GNOME Software is a favorite")
