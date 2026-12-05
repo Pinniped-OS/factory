@@ -88,9 +88,14 @@ if [ -L "${moddir}/vmlinuz" ] || [ ! -e "${moddir}/vmlinuz" ]; then
 fi
 test -f "${moddir}/vmlinuz" && test ! -L "${moddir}/vmlinuz" && test -s "${moddir}/vmlinuz"
 find /boot -mindepth 1 -maxdepth 1 -exec rm -rf {} +
-abs="$(find /usr/lib/modules -type l -lname '/*')"
-if [ -n "${abs}" ]; then
-    for l in ${abs}; do echo "${l} -> $(readlink "${l}")"; done
+# BusyBox find has no -lname, so check each link's target here.
+abs=0
+while IFS= read -r l; do
+    case "$(readlink "${l}")" in
+        /*) echo "${l} -> $(readlink "${l}")"; abs=1 ;;
+    esac
+done < <(find /usr/lib/modules -type l)
+if [ "${abs}" -ne 0 ]; then
     echo "absolute symlinks under /usr/lib/modules break bootc" >&2
     exit 1
 fi
