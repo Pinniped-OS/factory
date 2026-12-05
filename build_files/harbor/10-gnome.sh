@@ -11,7 +11,6 @@ dnf -y group install \
 
 dnf -y install \
     flatpak \
-    gnome-software \
     ptyxis
 
 systemctl enable gdm.service
