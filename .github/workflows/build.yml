@@ -473,6 +473,10 @@ jobs:
       - name: Install, boot and check
         env:
           VM_WORK: ${{ runner.temp }}/vm-boot
+          # Seconds for SSH, then for systemd. Fits the job's 30 minutes
+          # with the install even on TCG, so a hang fails with the logs
+          # rather than timing out without them.
+          BOOT_TIMEOUT: "600"
         run: |
           target="$(python3 .github/scripts/matrix.py | sed -n 's/^build=//p' |
             jq -r '.include[] | select(.id == "monk" and .arch == "x86_64") | "\(.registry)/\(.image):\(.tag)"')"
