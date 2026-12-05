@@ -18,6 +18,7 @@
 #   session       droidc overlays only: the session droidc must find and
 #                 start before the tag publishes (none, screencast or
 #                 wayland; tests/droidc-gate.sh)
+#   session_compat  optional droidc label compatibility shim (phosh)
 
 [defaults]
 # The base family, which picks the release word's form and the alias tag
@@ -102,6 +103,7 @@ platform = "droidc"
 pretty_name = "Hooded"
 description = "Pinniped OS Hooded (Phosh) tuned for droidc and Selkie on Android phones"
 session = "wayland"
+session_compat = "phosh"
 arches = ["aarch64", "x86_64"]
 
 # SDM845 phones (OnePlus 6, 6T, Poco F1) booting bootc natively through

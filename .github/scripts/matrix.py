@@ -74,6 +74,7 @@ def main(path: str = "images.toml") -> None:
             "registry": cfg["registry"],
             # droidc overlays: the session tests/droidc-gate.sh must start.
             "session": cfg.get("session", ""),
+            "session_compat": cfg.get("session_compat", "none"),
             "publish": cfg.get("publish", True),
         }
         if not isinstance(common["publish"], bool):
@@ -88,6 +89,10 @@ def main(path: str = "images.toml") -> None:
             sys.exit(f"{name}: session must be one of {sorted(SESSIONS)} for a droidc overlay")
         if overlay != "droidc" and common["session"]:
             sys.exit(f"{name}: session only applies to droidc overlays")
+        if common["session_compat"] not in {"none", "phosh"}:
+            sys.exit(f"{name}: unknown session_compat {common['session_compat']!r}")
+        if common["session_compat"] == "phosh" and (overlay != "droidc" or repo != "hooded" or common["session"] != "wayland"):
+            sys.exit(f"{name}: phosh session compatibility requires hooded-droidc with a wayland session")
         for arch in arches:
             build.append({**common, "arch": arch, **ARCHES[arch]})
         if common["publish"]:
