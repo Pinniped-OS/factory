@@ -1,9 +1,11 @@
-name: 32-bit ARM spike
+name: Debian armhf (monk:forky)
 
-# Builds the Monk-equivalent armhf bootc image from spikes/arm32/, signs it
-# in a registry on the runner, installs it to a disk with bootc and boots
-# that disk on QEMU's 32-bit arm virt machine under UEFI. Nothing here is
-# published, and images.toml and the main build are untouched.
+# Builds Monk on Debian forky for 32-bit ARM (armhf) from spikes/arm32/,
+# signs it in a registry on the runner, installs it to a disk with bootc and
+# boots that disk on QEMU's 32-bit arm virt machine under UEFI. On main (push,
+# the weekly schedule or a manual run) the tested image is then published as
+# ghcr.io/pinniped-os/monk:forky, signed with the factory key. Tags follow
+# docs/tags.md. Not in images.toml yet: that's the Debian lane (factory#147).
 
 on:
   pull_request:
@@ -11,10 +13,19 @@ on:
     paths:
       - spikes/arm32/**
       - .github/workflows/arm32-spike.yml
+      - .github/scripts/tags.py
+      - build_files/signing.sh
+      - keys/**
+  push:
+    branches: [main]
+    paths:
+      - spikes/arm32/**
+      - .github/workflows/arm32-spike.yml
+      - .github/scripts/tags.py
       - build_files/signing.sh
       - keys/**
   schedule:
-    - cron: "15 7 * * 1" # weekly, to catch Debian or bootc breaking the lane
+    - cron: "15 7 * * 1" # weekly, to pick up Debian updates and catch breakage
   workflow_dispatch:
 
 concurrency:
@@ -26,11 +37,16 @@ permissions:
 
 jobs:
   image:
-    name: Build, sign, install and boot monk:spike-armv7
+    name: Build, sign, install and boot monk:forky (armhf)
     runs-on: ubuntu-24.04
     timeout-minutes: 240
+    permissions:
+      contents: read
+      packages: write
     env:
-      REF: localhost:5000/pinniped-os/monk:spike-armv7
+      REF: localhost:5000/pinniped-os/monk:forky
+      REPO: ghcr.io/pinniped-os/monk
+      PUBLISH: ${{ github.event_name != 'pull_request' && github.ref == 'refs/heads/main' }}
     steps:
       - name: Free disk space
         run: |
@@ -39,6 +55,24 @@ jobs:
           df -h /
 
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      # The release tag, dated tag and base alias, named by tags.py like
+      # every other image's: monk:forky, monk:forky-YYYYMMDD, monk:debian.
+      - name: Name the tags
+        id: tags
+        run: |
+          python3 - <<'PY' >> "$GITHUB_OUTPUT"
+          import datetime, sys
+          sys.path.insert(0, ".github/scripts")
+          import tags
+          date = datetime.datetime.now(datetime.timezone.utc).strftime("%Y%m%d")
+          tag = tags.release_tag("debian", "forky")
+          print(f"date={date}")
+          print(f"tag={tag}")
+          print(f"dated={tags.dated_tag(tag, date)}")
+          print(f"alias={tags.alias_tag('debian', 'forky')}")
+          PY
+          cat "$GITHUB_OUTPUT"
 
       - uses: docker/setup-qemu-action@c7c53464625b32c7a7e944ae62b3e17d2b600130 # v3.7.0
         with:
@@ -65,13 +99,16 @@ jobs:
           provenance: false
           sbom: false
           build-args: |
-            IMAGE_VERSION=spike-armv7.${{ github.run_number }}
+            IMAGE_VERSION=${{ steps.tags.outputs.tag }}.${{ steps.tags.outputs.date }}
           labels: |
-            org.opencontainers.image.title=Pinniped OS Monk (armv7 spike)
+            org.opencontainers.image.title=Pinniped OS Monk
+            org.opencontainers.image.description=Pinniped OS with no desktop: a terminal-only bootc image
             org.opencontainers.image.source=https://github.com/${{ github.repository }}
             org.opencontainers.image.revision=${{ github.sha }}
+            org.opencontainers.image.version=${{ steps.tags.outputs.tag }}.${{ steps.tags.outputs.date }}
             org.opencontainers.image.licenses=MIT
             org.opencontainers.image.vendor=Pinniped OS
+            io.github.pinniped-os.base=debian
           outputs: type=image,name=${{ env.REF }},push=true,registry.insecure=true
           cache-from: type=gha,scope=arm32-spike
           cache-to: type=gha,mode=max,scope=arm32-spike
@@ -108,10 +145,10 @@ jobs:
       - name: Pull the image into root's container storage
         run: |
           sudo skopeo copy --src-tls-verify=false "docker://${REF}" \
-            containers-storage:localhost/monk:spike-armv7
-          sudo podman run --rm --platform linux/arm/v7 localhost/monk:spike-armv7 \
+            containers-storage:localhost/monk:forky
+          sudo podman run --rm --platform linux/arm/v7 localhost/monk:forky \
             sh -c 'uname -m; cat /usr/lib/os-release; bootc --version; ls /usr/lib/modules/*/'
-          sudo podman run --rm --platform linux/arm/v7 localhost/monk:spike-armv7 \
+          sudo podman run --rm --platform linux/arm/v7 localhost/monk:forky \
             cat /etc/containers/policy.json | jq -e '.transports.docker["ghcr.io/pinniped-os"][0].type == "sigstoreSigned"'
 
       - name: Install QEMU for 32-bit ARM
@@ -127,12 +164,97 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p out
-          sudo bash spikes/arm32/vm-install.sh localhost/monk:spike-armv7 out/disk.raw
+          sudo bash spikes/arm32/vm-install.sh localhost/monk:forky out/disk.raw
           sudo chown "$(id -u):$(id -g)" out/disk.raw out/install.log
           sfdisk -l out/disk.raw
 
       - name: Boot the disk on arm virt with UEFI
         run: bash spikes/arm32/boot-test.sh out/disk.raw out/boot.log
+
+      # Only a tested image gets here. Never publish unsigned: the image ships
+      # keys/cosign.pub and refuses unsigned updates.
+      - name: Check signing setup
+        if: env.PUBLISH == 'true'
+        env:
+          SIGNING_SECRET: ${{ secrets.SIGNING_SECRET }}
+        run: |
+          if [[ ! -f keys/cosign.pub || -z "${SIGNING_SECRET}" ]]; then
+            echo "::error::Publishing needs keys/cosign.pub and the SIGNING_SECRET secret"
+            exit 1
+          fi
+
+      - uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3.7.0
+        if: env.PUBLISH == 'true'
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      # The tested manifest goes up by digest, then a one-platform index
+      # carries the tags, like the multi-arch tags build.yml makes.
+      - name: Publish monk:forky
+        if: env.PUBLISH == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_ACTOR: ${{ github.actor }}
+          TAG: ${{ steps.tags.outputs.tag }}
+          DATED: ${{ steps.tags.outputs.dated }}
+          ALIAS: ${{ steps.tags.outputs.alias }}
+        run: |
+          set -euo pipefail
+          echo "${GH_TOKEN}" | skopeo login ghcr.io -u "${GH_ACTOR}" --password-stdin
+          digest="$(skopeo inspect --tls-verify=false --format '{{.Digest}}' "docker://${REF}")"
+          skopeo copy --src-tls-verify=false --preserve-digests --retry-times 3 \
+            "docker://${REF}" "docker://${REPO}@${digest}"
+          docker buildx imagetools create \
+            --annotation "index:org.opencontainers.image.title=Pinniped OS Monk" \
+            --annotation "index:org.opencontainers.image.description=Pinniped OS with no desktop: a terminal-only bootc image" \
+            --annotation "index:org.opencontainers.image.source=https://github.com/${GITHUB_REPOSITORY}" \
+            --annotation "index:org.opencontainers.image.licenses=MIT" \
+            --tag "${REPO}:${TAG}" \
+            --tag "${REPO}:${DATED}" \
+            --tag "${REPO}:${ALIAS}" \
+            "${REPO}@${digest}"
+          docker buildx imagetools inspect "${REPO}:${TAG}"
+
+      - uses: sigstore/cosign-installer@398d4b0eeef1380460a10c8013a76f728fb906ac # v3.9.1
+        if: env.PUBLISH == 'true'
+        with:
+          cosign-release: v2.6.3
+
+      - name: Sign and check the signature
+        if: env.PUBLISH == 'true'
+        env:
+          COSIGN_PRIVATE_KEY: ${{ secrets.SIGNING_SECRET }}
+          COSIGN_PASSWORD: ${{ secrets.COSIGN_PASSWORD }}
+          TAG: ${{ steps.tags.outputs.tag }}
+        run: |
+          set -euo pipefail
+          digest="$(docker buildx imagetools inspect "${REPO}:${TAG}" --format '{{json .Manifest}}' | jq -r .digest)"
+          cosign sign --yes --recursive --key env://COSIGN_PRIVATE_KEY "${REPO}@${digest}"
+          cosign verify --key keys/cosign.pub "${REPO}@${digest}" > /dev/null
+          echo "Signed and verified ${REPO}@${digest}"
+
+      # The check a deployed system makes before it updates: pull the
+      # published tag through the policy signing.sh writes with the
+      # committed key, as bootc's image code (containers/image) does.
+      - name: Pull the published tag the way bootc will
+        if: env.PUBLISH == 'true'
+        env:
+          TAG: ${{ steps.tags.outputs.tag }}
+        run: |
+          set -euo pipefail
+          work="$(mktemp -d)"
+          mkdir -p "${work}/ctx" "${work}/root/etc/containers"
+          cp -r keys "${work}/ctx/keys"
+          echo '{"default":[{"type":"insecureAcceptAnything"}]}' > "${work}/root/etc/containers/policy.json"
+          CTX="${work}/ctx" ROOT="${work}/root" \
+            PUB="${work}/root/etc/pki/containers/pinniped-os.pub" bash build_files/signing.sh
+          skopeo copy --override-arch arm --override-variant v7 \
+            --policy "${work}/root/etc/containers/policy.json" \
+            --registries.d "${work}/root/etc/containers/registries.d" \
+            "docker://${REPO}:${TAG}" "dir:${work}/out"
+          echo "${REPO}:${TAG} accepted under the image's own signature policy"
 
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: always()

@@ -1,11 +1,12 @@
-# Pinniped OS on 32-bit ARM: a spike, not a published image.
+# Pinniped OS on 32-bit ARM: monk:forky, published for armhf by
+# .github/workflows/arm32-spike.yml once it installs and boots in QEMU.
 #
 # Fedora dropped ARMv7 in Fedora 37 and freedesktop-sdk no longer builds an
 # armv7 target, so this lane builds a Monk-equivalent bootc image on Debian
 # armhf instead. See spikes/arm32/README.md and the write-up it links.
 #
 #   docker buildx build --platform linux/arm/v7 -f spikes/arm32/Containerfile \
-#       -t localhost/monk:spike-armv7 .
+#       -t localhost/monk:forky .
 #
 # bootc isn't packaged in Debian, so it's cross-built from a pinned release
 # on the build machine's own arch (fast), with a two-line patch that lets
