@@ -1,0 +1,5 @@
+# SDM845 phones: Pocketblue boots these with init_on_alloc=0 and nothing
+# else device specific. Zeroing every allocation costs these phones
+# noticeable time and battery, and Fedora's kernel turns it on by default.
+kargs = ["init_on_alloc=0"]
+match-architectures = ["aarch64"]

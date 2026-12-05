@@ -33,8 +33,15 @@ systemctl enable \
     tqftpserv.service \
     qbootctl.service \
     hexagonrpcd-sdsp.service \
-    bootmac-bluetooth.service \
-    msm-modem-uim-selection.service
+    bootmac-bluetooth.service
+
+# The SIM slot selection runs before ModemManager. Its [Install] section
+# says RequiredBy=ModemManager.service, so `systemctl enable` would stop
+# ModemManager from starting whenever there is no SIM. ModemManager wants it
+# instead, through system_files/.../ModemManager.service.d.
+systemctl enable msm-modem-uim-selection.service
+rm -f /etc/systemd/system/ModemManager.service.requires/msm-modem-uim-selection.service
+rmdir --ignore-fail-on-non-empty /etc/systemd/system/ModemManager.service.requires 2>/dev/null || true
 
 # The sensor DSP's userspace libraries come from the phone, where
 # droid-juicer puts them (30-firmware.sh). Written after the install so the
