@@ -1,6 +1,10 @@
 """Tests for package-based release notes."""
 
+import json
+import tempfile
 import unittest
+from pathlib import Path
+from unittest.mock import patch
 
 import release_notes as notes
 
@@ -58,6 +62,50 @@ class PackageDiff(unittest.TestCase):
         self.assertIn("`pkg 0:1-1.noarch` → `pkg 0:2-1.noarch`", text)
         self.assertIn(r"Fix \[thing\] ([#12](https://github.com/o/r/pull/12))", text)
         self.assertIn("No merged pull requests.", notes.render_notes([], []))
+
+
+class GenerateNotes(unittest.TestCase):
+    def test_reads_published_tags_and_updates_existing_release(self):
+        entry = {"id": "monk-droidc", "registry": "ghcr.io/test", "image": "monk",
+                 "tag": "45-droidc", "arches": "x86_64 aarch64"}
+        releases = [
+            {"tag_name": "20261204", "draft": False, "prerelease": False,
+             "published_at": "2026-12-04T10:00:00Z"},
+            {"tag_name": "20261205", "draft": False, "prerelease": False},
+        ]
+        commands = []
+
+        def fake_command(*args):
+            commands.append(args)
+            if args[:2] == ("gh", "api") and "search/issues" in args:
+                return json.dumps([{"total_count": 1, "items": [
+                    {"title": "Fix", "number": 7, "html_url": "https://github.com/o/r/pull/7"}
+                ]}])
+            if args[:2] == ("gh", "api"):
+                return json.dumps([releases])
+            if args[:2] == ("skopeo", "list-tags"):
+                return json.dumps({"Tags": ["45-droidc-20261204", "45-droidc-20261205"]})
+            if args[:2] == ("docker", "run"):
+                version = "1" if "45-droidc-20261204" in args[-4] else "2"
+                return f"pkg 0:{version}-1.noarch\n"
+            self.fail(f"unexpected command: {args}")
+
+        def fake_matrix():
+            print('build={}')
+            print("merge=" + json.dumps({"include": [entry]}))
+
+        with tempfile.TemporaryDirectory() as directory:
+            output, metadata = Path(directory) / "notes", Path(directory) / "metadata"
+            argv = ["release_notes.py", "--date", "20261205", "--repository", "o/r",
+                    "--output", str(output), "--metadata", str(metadata)]
+            with patch("sys.argv", argv), patch.object(notes.matrix, "main", fake_matrix), \
+                    patch.object(notes, "command", side_effect=fake_command):
+                notes.main()
+            self.assertTrue(json.loads(metadata.read_text())["exists"])
+            self.assertIn("`pkg 0:1-1.noarch` → `pkg 0:2-1.noarch`", output.read_text())
+            self.assertIn("[#7](https://github.com/o/r/pull/7)", output.read_text())
+            search = next(args for args in commands if "search/issues" in args)
+            self.assertIn("q=repo:o/r is:pr is:merged base:main merged:>=2026-12-04T10:00:00Z", search)
 
 
 if __name__ == "__main__":

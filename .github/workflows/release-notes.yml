@@ -1,0 +1,66 @@
+name: Release notes
+
+on:
+  workflow_run:
+    workflows: ["Build images"]
+    types: [completed]
+    branches: [main]
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: release-notes
+  cancel-in-progress: false
+
+jobs:
+  release:
+    if: >-
+      (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main') ||
+      (github.event_name == 'workflow_run' &&
+       github.event.workflow_run.conclusion == 'success' &&
+       github.event.workflow_run.head_branch == 'main' &&
+       github.event.workflow_run.head_repository.full_name == github.repository &&
+       (github.event.workflow_run.event == 'push' ||
+        github.event.workflow_run.event == 'schedule' ||
+        github.event.workflow_run.event == 'workflow_dispatch'))
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+      packages: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ github.event.workflow_run.head_sha || github.sha }}
+          persist-credentials: false
+      - name: Read image inventories and generate notes
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BUILD_CREATED: ${{ github.event.workflow_run.created_at }}
+        run: |
+          set -euo pipefail
+          if [[ -n "${BUILD_CREATED}" ]]; then
+            date="$(date -u -d "${BUILD_CREATED}" +%Y%m%d)"
+          else
+            date="$(date -u +%Y%m%d)"
+          fi
+          echo "RELEASE_DATE=${date}" >> "$GITHUB_ENV"
+          printf '%s' "${GH_TOKEN}" | docker login ghcr.io -u "${GITHUB_ACTOR}" --password-stdin
+          printf '%s' "${GH_TOKEN}" | skopeo login ghcr.io -u "${GITHUB_ACTOR}" --password-stdin
+          python3 .github/scripts/release_notes.py \
+            --date "${date}" --repository "${GITHUB_REPOSITORY}" \
+            --output "${RUNNER_TEMP}/release-notes.md" \
+            --metadata "${RUNNER_TEMP}/release-notes.json"
+      - name: Create or update release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TARGET_SHA: ${{ github.event.workflow_run.head_sha || github.sha }}
+        run: |
+          set -euo pipefail
+          if [[ "$(jq -r '.exists' "${RUNNER_TEMP}/release-notes.json")" == "true" ]]; then
+            gh release edit "${RELEASE_DATE}" --title "${RELEASE_DATE}" --draft=false --prerelease=false \
+              --notes-file "${RUNNER_TEMP}/release-notes.md"
+          else
+            gh release create "${RELEASE_DATE}" --title "${RELEASE_DATE}" \
+              --target "${TARGET_SHA}" --notes-file "${RUNNER_TEMP}/release-notes.md"
+          fi
