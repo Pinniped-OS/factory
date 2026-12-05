@@ -136,6 +136,18 @@ jobs:
           fi
           echo "Changed catalog rejected"
 
+      # Selkie's picker lists these images itself until it reads the catalog:
+      # both must say the same (tests/selkie.py, at the Selkie in selkie.ref).
+      - name: Catalog matches Selkie's picker
+        run: |
+          set -euo pipefail
+          work="$(mktemp -d)"
+          python3 .github/scripts/catalog.py > "${work}/catalog.json"
+          ref="$(tr -d '[:space:]' < tests/selkie.ref)"
+          curl -fsSL --retry 3 -o "${work}/ImageCatalog.kt" \
+            "https://raw.githubusercontent.com/droidc-dev/selkie/${ref}/app/src/main/kotlin/io/github/keplersj/selkie/ui/ImageCatalog.kt"
+          python3 tests/selkie.py picker "${work}/catalog.json" "${work}/ImageCatalog.kt"
+
   droidc:
     name: Build droidc (${{ matrix.arch }})
     runs-on: ${{ matrix.runner }}
@@ -343,28 +355,34 @@ jobs:
           name: droidc-${{ matrix.arch }}
           path: ${{ runner.temp }}/droidc
 
-      # factory#45: droidc unpacks the tag, a terminal session must find brew,
-      # $BROWSER and the dev tools, and Harbor's and Hooded's sessions must start.
+      # factory#45: start the tag the way Selkie does (docs/droidc-gate.md):
+      # its user and guest files, a terminal with a real brew install, each app
+      # on its own and in the session Selkie picks, with frames read back from
+      # a headless sway standing in for Selkie's compositor.
       - name: Start the tag under droidc
         if: env.GATE == 'true'
         env:
           REF: localhost:5000/${{ matrix.image }}:${{ matrix.tag }}
           SESSION: ${{ matrix.session }}
+          IMAGE: ${{ matrix.id }}
           GATE_UNSIGNED: "1"
           GATE_WORK: ${{ runner.temp }}/gate
         run: |
           chmod +x "${RUNNER_TEMP}/droidc/droidc"
-          if [[ "${SESSION}" == wayland ]]; then
+          if [[ "${SESSION}" != none ]]; then
             sudo apt-get update -q
-            sudo apt-get install -y -q --no-install-recommends weston
+            sudo apt-get install -y -q --no-install-recommends sway grim
           fi
-          tests/droidc-gate.sh "${RUNNER_TEMP}/droidc/droidc" "${REF}" "${SESSION}"
+          tests/droidc-gate.sh "${RUNNER_TEMP}/droidc/droidc" "${REF}" "${SESSION}" "${IMAGE}"
 
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: always() && env.GATE == 'true'
         with:
           name: droidc-gate-${{ matrix.id }}--${{ matrix.arch }}
-          path: ${{ runner.temp }}/gate/*.log
+          path: |
+            ${{ runner.temp }}/gate/*.log
+            ${{ runner.temp }}/gate/*.png
+            ${{ runner.temp }}/gate/*.json
           if-no-files-found: ignore
           retention-days: 7
 
