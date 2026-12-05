@@ -25,6 +25,15 @@ Each variant is one `[images.<name>]` entry in `images.toml`, one
 
 ## Notes per variant
 
+- **Harbor** and **Hooded** bake in Bazaar as their Flatpak app store,
+  including on droidc and device overlays. Fedora's package is preferred;
+  otherwise Bazaar comes from the ublue-os packages Copr, restricted to
+  `bazaar`. GNOME Software is hidden if another package requires it;
+  the build log lists installed packages requiring it. OS updates still
+  use the enabled bootc update timer (droidc has no systemd).
+  Bazaar handles `.flatpakref` files and `appstream:` links. It does not
+  currently support opening `.flatpakrepo` files, so they are not assigned
+  to it; add those remotes with `flatpak remote-add` instead.
 - **Ringed** installs Fedora's `kde-desktop` group and Discover with
   Flatpak, with Flathub as a system remote. Its login screen is Plasma
   Login Manager, as on Fedora KDE 45.

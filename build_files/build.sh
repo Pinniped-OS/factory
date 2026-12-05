@@ -39,6 +39,10 @@ run_dir "${CTX}/build_files/shared"
 copy_files "${IMAGE_NAME}"
 run_dir "${CTX}/build_files/${IMAGE_NAME}"
 
+if [[ "${IMAGE_NAME}" == harbor || "${IMAGE_NAME}" == hooded ]]; then
+    bash "${CTX}/build_files/gtk-bazaar.sh"
+fi
+
 # Platform overlay (for example droidc) on top of the image's own layer.
 IMAGE_PLATFORM="${IMAGE_PLATFORM:-}"
 export IMAGE_PLATFORM

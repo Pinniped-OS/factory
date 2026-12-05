@@ -54,6 +54,7 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y libglib2.0-bin
           bash tests/wallpapers.sh
+          python3 tests/gtk-desktop.py
       - id: matrix
         run: python3 .github/scripts/matrix.py >> "$GITHUB_OUTPUT"
       - id: date
