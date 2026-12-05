@@ -27,7 +27,7 @@ class ScanMatrix(unittest.TestCase):
             {(e["id"], tag, e["arches"]) for e in merge for tag in (e["tag"], e["alias"])},
         )
         self.assertEqual(len(entries), 2 * len(merge))
-        self.assertNotIn("hooded-sdm845", {e["id"] for e in entries})
+        self.assertNotIn("monk-rpi", {e["id"] for e in entries})
 
 
 class Scan(unittest.TestCase):
