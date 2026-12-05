@@ -7,6 +7,8 @@
 #   podman build --build-arg IMAGE_NAME=harbor -t localhost/harbor:45 .
 #   podman build --build-arg IMAGE_NAME=monk --build-arg IMAGE_PLATFORM=droidc \
 #       --target droidc -t localhost/monk:45-droidc .
+#   For Hooded-droidc also pass --build-arg DROIDC_SESSION_COMPAT=phosh.
+#   `just build` reads this setting from images.toml.
 #
 # The bootc target is the bootable image. The droidc target takes the
 # linted bootc image, strips the kernel and firmware droidc never uses,
@@ -17,6 +19,7 @@ ARG RELEASE=45
 # "@sha256:..." to pin the base, or empty to follow the tag. CI passes the
 # digest from images.toml, with BASE_IMAGE set to its ghcr.io mirror.
 ARG BASE_DIGEST=
+ARG DROIDC_SESSION_COMPAT=none
 
 # Build scripts and files, mounted into the build stage so they never
 # end up as a layer in the image.
@@ -35,6 +38,7 @@ ARG IMAGE_VENDOR=pinniped-os
 ARG IMAGE_PRETTY_NAME
 ARG IMAGE_REF=""
 ARG IMAGE_VERSION=""
+ARG DROIDC_SESSION_COMPAT
 
 RUN --mount=type=bind,from=ctx,source=/,target=/ctx \
     --mount=type=cache,dst=/var/cache/libdnf5 \
@@ -46,6 +50,7 @@ RUN --mount=type=bind,from=ctx,source=/,target=/ctx \
     IMAGE_PRETTY_NAME="${IMAGE_PRETTY_NAME}" \
     IMAGE_REF="${IMAGE_REF}" \
     IMAGE_VERSION="${IMAGE_VERSION}" \
+    DROIDC_SESSION_COMPAT="${DROIDC_SESSION_COMPAT}" \
     /ctx/build_files/build.sh
 
 RUN bootc container lint
@@ -59,11 +64,21 @@ RUN --mount=type=bind,from=ctx,source=/,target=/ctx \
 
 # Flatten, so the removed files aren't still in the base layers. This
 # drops the base image's config, so set again what it set.
-FROM scratch AS droidc
+FROM scratch AS droidc-none
 COPY --from=droidc-strip / /
 ENV container=oci
+LABEL containers.bootc=1
 STOPSIGNAL SIGRTMIN+3
 CMD ["/sbin/init"]
+
+FROM droidc-none AS droidc-phosh
+# Compatibility with older Selkie releases: drop these once Selkie ships
+# droidc with droidc-dev/droidc#127 (desktop-entry session support).
+LABEL containers.droidc.session="Phosh:GNOME" \
+      containers.droidc.session.renderer="wayland" \
+      containers.droidc.session.exec='["env","WLR_BACKENDS=wayland","phosh-session"]'
+
+FROM droidc-${DROIDC_SESSION_COMPAT} AS droidc
 
 # Last, so a build with no --target is the bootable image.
 FROM bootc

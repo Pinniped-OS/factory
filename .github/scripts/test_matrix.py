@@ -1,0 +1,41 @@
+"""Tests for the image build matrix."""
+
+import json
+import subprocess
+import tempfile
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[2]
+MATRIX = ROOT / ".github/scripts/matrix.py"
+
+
+class SessionCompat(unittest.TestCase):
+    def run_matrix(self, images):
+        with tempfile.NamedTemporaryFile(mode="w", suffix=".toml") as f:
+            f.write(images)
+            f.flush()
+            return subprocess.run(
+                ["python3", str(MATRIX), f.name], cwd=ROOT, text=True, capture_output=True
+            )
+
+    def test_only_hooded_droidc_selects_phosh(self):
+        result = self.run_matrix((ROOT / "images.toml").read_text())
+        self.assertEqual(result.returncode, 0, result.stderr)
+        build = json.loads(result.stdout.splitlines()[0].removeprefix("build="))["include"]
+        selected = [entry for entry in build if entry["session_compat"] == "phosh"]
+        self.assertEqual({entry["id"] for entry in selected}, {"hooded-droidc"})
+        self.assertEqual({entry["arch"] for entry in selected}, {"aarch64", "x86_64"})
+        self.assertTrue(all(entry["session_compat"] == "none" for entry in build if entry not in selected))
+
+    def test_rejects_shim_on_other_images(self):
+        images = (ROOT / "images.toml").read_text().replace(
+            'session = "screencast"', 'session = "screencast"\nsession_compat = "phosh"'
+        )
+        result = self.run_matrix(images)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("phosh session compatibility requires hooded-droidc", result.stderr)
+
+
+if __name__ == "__main__":
+    unittest.main()
