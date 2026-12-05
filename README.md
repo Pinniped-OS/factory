@@ -37,7 +37,36 @@ machines. On aarch64, Leopard runs the x86 Steam client under FEX. See
 - `hooded:45-sdm845` boots Hooded natively on SDM845 phones (OnePlus 6, 6T,
   Poco F1). It's built and checked in CI but not published until it has
   booted on a phone. See [docs/sdm845.md](docs/sdm845.md).
+- `monk:45-rpi` and `harbor:45-rpi` are aarch64 Raspberry Pi 4 and 5
+  overlays. They are built but not published until both boards have been
+  boot-tested.
 - Every publish also gets a dated tag, such as `harbor:45-20261128`.
+
+### Preparing a Raspberry Pi ESP
+
+The Pi firmware must be on the disk's EFI system partition **before the first
+boot**; the boot-time sync service cannot bootstrap an empty ESP. After
+installing the image to a disk, mount its ESP on the build host and populate
+it from the same image (replace the image and mount path as appropriate):
+
+```bash
+sudo podman run --rm -v /path/to/mounted-esp:/target:rw \
+  localhost/monk:45-rpi /usr/libexec/pinniped-os/rpi-esp-sync \
+  /usr/lib/pinniped-rpi/firmware /target
+```
+
+Unmount the ESP cleanly before booting. The service synchronizes the Fedora
+firmware, DTBs, overlays, U-Boot and Fedora's `config.txt` from the booted
+deployment to `/boot/efi` on each boot. Changed files are replaced individually
+using temporary files and the preceding versions are retained under
+`.pinniped-rpi-previous` on the ESP; this is not an atomic update of the entire
+firmware set. Keep a separate backup of local `config.txt` changes, which the
+sync replaces. To recover from a firmware regression, power off and restore
+the preceding files from that directory using another machine.
+
+The QEMU `raspi4b` boot test and real-hardware tests on both Pi 4 and Pi 5 are
+deferred. In particular, neither this preparation procedure nor the Pi 5
+boot chain has yet been validated on hardware.
 
 ## Switching an existing bootc or Atomic Fedora system
 
