@@ -1,0 +1,11 @@
+# Save the offset regularly too, so a crash or a flat battery doesn't lose
+# what NTP set.
+[Unit]
+Description=Save the offset between the clock and the RTC hourly
+
+[Timer]
+OnBootSec=15min
+OnUnitActiveSec=1h
+
+[Install]
+WantedBy=timers.target
