@@ -100,6 +100,12 @@ grep -q 'Before=.*pinniped-sdm845-remoteproc.service.*display-manager.service' \
     /usr/lib/systemd/system/pinniped-sdm845-firmware-names.service \
     || fail "pinniped-sdm845-firmware-names doesn't run before the remote processors and the greeter"
 
+# The RTC can't be set, so the clock is kept as an offset from it.
+[[ -x /usr/libexec/pinniped-os/sdm845-clock ]] || fail "sdm845-clock is missing or not executable"
+for unit in pinniped-sdm845-clock.service pinniped-sdm845-clock-save.timer; do
+    systemctl is-enabled --quiet "${unit}" || fail "${unit} isn't enabled"
+done
+
 # The IPA has to be bound before the modem boots, once /var has its firmware.
 [[ -x /usr/libexec/pinniped-os/sdm845-remoteproc-start ]] \
     || fail "sdm845-remoteproc-start is missing or not executable"
