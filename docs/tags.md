@@ -90,6 +90,21 @@ The bring-up toolbox (`bringup`) and the Fedora base mirror
 (`fedora-bootc`) aren't `images.toml` images, so nothing prunes them. The
 mirror must keep every digest a commit of `images.toml` has pinned.
 
+## When the daily build fails
+
+[Build failure issues](../.github/workflows/build-failures.yml) reads each
+scheduled build on `main` when it finishes
+([build_failures.py](../.github/scripts/build_failures.py)). Each image tag
+with a failed job (`monk:45-droidc (aarch64)`, `Publish monk:45-droidc`)
+gets one issue labelled `build-failure`, titled `Daily build failing:
+monk:45-droidc`. Failed jobs that build no one image (the matrix, the base
+mirror, droidc, the catalog, the bring-up toolbox) share one issue,
+`Daily build failing: shared jobs`. While the issue is open, each failing
+day adds a comment instead of a new issue. The first scheduled build in
+which every job for that image passes comments and closes it. Pull
+request, merge queue, push and manual runs never open or close these
+issues.
+
 ## Where the base shows up
 
 - `images.toml`: `base` in `[defaults]` (or per entry) with `release`.
