@@ -556,7 +556,7 @@ phosh_checks() {
   local calls
   calls=$(tail -n +"$((SESSION_FROM + 1))" "$WORK/keeper.log" | grep -avE '^journal: ' || true)
   if grep -qaF '"phosh lockscreen")' <<<"$calls"; then
-    problem "Phosh started on its lock screen, and Selkie's user has no password to unlock it (factory #72)"
+    problem "Phosh started on its lock screen, and Selkie's user has no password to unlock it (factory #172)"
   fi
   if grep -qaE 'zwlr_output_power_v1#[0-9]+\.set_mode\(0\)' <<<"$calls"; then
     problem "Phosh turned its screen off when idle, so Selkie's window went away (factory #72)"
