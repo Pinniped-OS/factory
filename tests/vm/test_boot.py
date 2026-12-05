@@ -22,12 +22,12 @@ if [ "$1" = podman ] || [ "$1" = chown ]; then exit 0; fi
 exec "$@"
 """,
                 "qemu-system-x86_64": "#!/bin/bash\nexec sleep 300\n",
-                "ssh": """#!/bin/bash
+                "ssh": r"""#!/bin/bash
 echo "$*" >> "$CALLS"
 case "$*" in
   *is-system-running*) [ "$FAILURE" != systemd ] ;;
-  *bootc\\ status*) printf '{"status":{"booted":{"image":{"image":{"image":"%s"}}}}}' "${BOOTED_IMAGE}" ;;
-  *flatpak\\ remotes*) [ "$FAILURE" != flatpak ] ;;
+  *bootc\ status*) printf '{"status":{"booted":{"image":{"image":{"image":"%s"}}}}}' "${BOOTED_IMAGE}" ;;
+  *flatpak\ remotes*) [ "$FAILURE" != flatpak ] ;;
   *) exit 0 ;;
 esac
 """,

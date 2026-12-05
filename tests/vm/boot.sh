@@ -95,7 +95,10 @@ ssh "${ssh_opts[@]}" root@127.0.0.1 \
 # The command substitution runs on the guest.
 # shellcheck disable=SC2016
 timeout "${boot_timeout}" ssh "${ssh_opts[@]}" root@127.0.0.1 \
-    'test "$(systemctl is-system-running --wait)" = running'
+    'test "$(systemctl is-system-running --wait)" = running' || {
+    echo "systemd did not reach running within ${boot_timeout}s"
+    exit 1
+}
 ssh "${ssh_opts[@]}" root@127.0.0.1 'bootc status --format=json' |
     tee "${logs}/status.log" |
     jq -e --arg image "${target}" '.status.booted.image.image.image == $image'
