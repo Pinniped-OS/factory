@@ -4,7 +4,7 @@
 # QEMU user emulation, which lacks syscalls bootc needs (setns in a
 # multithreaded process, the new mount API, the fs-verity ioctl).
 #
-#   sudo spikes/arm32/vm-install.sh localhost/monk:spike-armv7 out/disk.raw
+#   sudo spikes/arm32/vm-install.sh localhost/monk:forky out/disk.raw
 #
 # The installer VM boots the image's own kernel and initramfs, with the
 # image's file system as its root (an ext4 disk labelled "installer") and an
@@ -14,7 +14,7 @@ set -euo pipefail
 
 IMAGE="${1:?image in root container storage}"
 DISK="${2:?target disk image}"
-TARGET_IMGREF="${TARGET_IMGREF:-ghcr.io/pinniped-os/monk:spike-armv7}"
+TARGET_IMGREF="${TARGET_IMGREF:-ghcr.io/pinniped-os/monk:forky}"
 INSTALL_TIMEOUT="${INSTALL_TIMEOUT:-5400}"
 DISK_SIZE="${DISK_SIZE:-8G}"
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"

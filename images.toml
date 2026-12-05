@@ -4,10 +4,11 @@
 # (.github/scripts/matrix.py) to make its build matrix, so adding an image
 # or an architecture is a change to this file and nothing else.
 #
-# Tag rule: <image>:<release>[-<platform>]
-#   harbor:45          generic UEFI image, multi-arch (x86_64 + aarch64)
-#   monk:45-droidc     platform overlay (see the droidc entries below)
-#   harbor:45-<device> device overlay (not built yet)
+# Tag rule (docs/tags.md, .github/scripts/tags.py):
+#   <image>:<release>[-<platform>]   harbor:45, monk:45-droidc, hooded:45-sdm845
+#   <image>:<base>[-<platform>]      harbor:fedora, monk:fedora-droidc (alias)
+#   <release> is the base's own release word: Fedora 45, Debian forky.
+#   No suffix is the generic UEFI image, multi-arch (x86_64 + aarch64).
 #
 # Keys under [images.<id>], on top of [defaults]:
 #   pretty_name, description  shown in the image catalog (catalog.json) and labels
@@ -17,8 +18,13 @@
 #   session       droidc overlays only: the session droidc must find and
 #                 start before the tag publishes (none, screencast or
 #                 wayland; tests/droidc-gate.sh)
+#   session_compat  optional droidc label compatibility shim (phosh)
 
 [defaults]
+# The base family, which picks the release word's form and the alias tag
+# (fedora, debian or centos; tags.py). An entry may set its own.
+base = "fedora"
+
 # Fedora bootc base. Tags follow the Fedora release. base_digest pins the
 # multi-arch index that release resolves to, so upstream changes reach the
 # build only through a Renovate PR that runs the full CI. Keep these three
@@ -97,6 +103,7 @@ platform = "droidc"
 pretty_name = "Hooded"
 description = "Pinniped OS Hooded (Phosh) tuned for droidc and Selkie on Android phones"
 session = "wayland"
+session_compat = "phosh"
 arches = ["aarch64", "x86_64"]
 
 # SDM845 phones (OnePlus 6, 6T, Poco F1) booting bootc natively through

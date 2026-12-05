@@ -1,9 +1,11 @@
 #!/usr/bin/bash
 # BROWSER for programs in the guest (sign-in links from CLIs among them):
 # hand each link to Android through droidc, which opens it in the Android
-# browser. Falls back to printing the link when droidc can't.
+# browser. Print the link first so it is available even without Android.
 for uri in "$@"; do
-    if ! /usr/bin/droidc open "${uri}" 2>/dev/null; then
-        printf 'Open this link: %s\n' "${uri}" >&2
+    printf 'Opening on Android (or open it yourself): %s\n' "${uri}" >&2
+    if ! timeout 10 /usr/bin/droidc open "${uri}"; then
+        printf 'Could not reach Android; open the link above.\n' >&2
     fi
 done
+exit 0

@@ -1,10 +1,12 @@
-# Spike: bootc on 32-bit ARM
+# Monk on 32-bit ARM (Debian forky, armhf)
 
-A proof of concept that the Pinniped OS model (a bootc image built from a
-Containerfile, signed with cosign, installed and updated by bootc) works on
-32-bit ARM, with the HP TouchPad as the device that motivates it. It's a
-spike: nothing here is published, and `images.toml`, the main build and the
-catalog don't know about it.
+The Pinniped OS model (a bootc image built from a Containerfile, signed with
+cosign, installed and updated by bootc) on 32-bit ARM, with the HP TouchPad
+as the device that motivates it. It started as a spike and is now published
+as `ghcr.io/pinniped-os/monk:forky` (also `monk:forky-YYYYMMDD` and
+`monk:debian`, see [docs/tags.md](../../docs/tags.md)), signed with the
+factory key. `images.toml`, the main build and the catalog don't know about
+it yet: folding it into the factory's matrix is factory#147.
 
 ## Why not Fedora
 
@@ -16,7 +18,7 @@ and bootcrew already builds bootc images on Debian. So this lane uses
 
 ## What it builds
 
-`Containerfile` makes one image, `monk:spike-armv7` in CI:
+`Containerfile` makes one image, `monk:forky` for `linux/arm/v7`:
 
 1. bootc is cross-built from a pinned release (`BOOTC_VERSION`) for
    `armv7-unknown-linux-gnueabihf` on the build machine's own arch, with
@@ -35,7 +37,8 @@ Left out on purpose: Homebrew (no 32-bit ARM support), Flatpak and Flathub
 ## The CI gate
 
 [`.github/workflows/arm32-spike.yml`](../../.github/workflows/arm32-spike.yml)
-runs on pull requests that touch this directory, weekly, and by hand:
+runs on pull requests and pushes to main that touch this directory, weekly,
+and by hand:
 
 1. Builds the image for `linux/arm/v7` into a registry on the runner.
 2. Signs it with a throwaway cosign key and checks that skopeo accepts it
@@ -50,12 +53,18 @@ runs on pull requests that touch this directory, weekly, and by hand:
 4. Boots that disk with `boot-test.sh` on QEMU's 32-bit `virt` machine
    (Cortex-A15, 1 GB, EDK2 UEFI), and passes when it reaches a console
    login on bootc's composefs root.
+5. On main only, once 1 to 4 pass: pushes that same image to
+   `ghcr.io/pinniped-os/monk` by digest, tags it `forky`, `forky-YYYYMMDD`
+   and `debian`, signs it with the factory key (`SIGNING_SECRET`), checks it
+   with `cosign verify --key keys/cosign.pub`, and pulls it back through the
+   image's own signature policy the way bootc will. It never publishes
+   unsigned.
 
 ## Building locally
 
 ```bash
 docker buildx build --platform linux/arm/v7 -f spikes/arm32/Containerfile \
-    -t localhost/monk:spike-armv7 --load .
+    -t localhost/monk:forky --load .
 ```
 
 The bases compared, the TouchPad's status and the follow-up work are in

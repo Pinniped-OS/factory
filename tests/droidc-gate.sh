@@ -63,9 +63,26 @@ grep -E '^(PRETTY_NAME|VARIANT_ID|IMAGE_VERSION)=' "$RF/usr/lib/os-release"
 
 section "session droidc finds"
 S=$(J session show)
+labels=$(J status | jq -c '.data.current.labels')
+echo "$labels" | jq -e '."containers.bootc" == "1"' >/dev/null \
+  || fail "flattened image is missing containers.bootc=1: $labels"
 echo "$S" | jq -c .data
 renderer=$(echo "$S" | jq -r '.data.renderer // "none"')
 [[ "$renderer" == "$SESSION" ]] || fail "default session renderer is '$renderer', want '$SESSION' ($(J session list | jq -c '.data'))"
+if [[ "$SESSION" == wayland ]]; then
+  echo "$labels" | jq -e '."containers.droidc.session" == "Phosh:GNOME" and
+    ."containers.droidc.session.renderer" == "wayland" and
+    ."containers.droidc.session.exec" == "[\"env\",\"WLR_BACKENDS=wayland\",\"phosh-session\"]"' >/dev/null \
+    || fail "Hooded session labels are missing or incorrect: $labels"
+  echo "$S" | jq -e '.data.configured == true and .data.source == "label" and .data.name == "Phosh:GNOME" and
+    .data.exec == ["env","WLR_BACKENDS=wayland","phosh-session"]' >/dev/null \
+    || fail "Hooded label session is not configured correctly: $S"
+else
+  echo "$labels" | jq -e 'has("containers.droidc.session.renderer") | not' >/dev/null \
+    || fail "unexpected session renderer label: $labels"
+  echo "$labels" | jq -e 'has("containers.droidc.session.exec") | not' >/dev/null \
+    || fail "unexpected session exec label: $labels"
+fi
 
 # The guest user, made the way Selkie makes it (Selkie's
 # GuestFiles.passwdWithUser): "selkie" with the app uid (here the runner's)
@@ -149,9 +166,20 @@ ro=$(find "$prefix" ! -type l ! -perm -u+w -print -quit 2>/dev/null)
 # which the gate doesn't set up yet: #66 adds both.)
 [ -d "$HOME" ] && [ -w "$HOME" ] || fail "HOME ($HOME) isn't a directory the user can write"
 [ "${BROWSER:-}" = /usr/libexec/pinniped-os/droidc-browser ] || fail "BROWSER is '${BROWSER:-}'"
-# No Android here, so droidc open fails and droidc-browser prints the link.
-out=$(timeout 30 "$BROWSER" https://example.org/droidc-gate 2>&1) || fail "BROWSER exited $?: $out"
-case "$out" in *https://example.org/droidc-gate*) ;; *) fail "BROWSER lost the link: $out" ;; esac
+# No Android here: the link must appear before droidc open fails or times out.
+browser_log=$(mktemp)
+timeout 15 "$BROWSER" https://example.org/droidc-gate >/dev/null 2>"$browser_log" &
+browser_pid=$!
+sleep 1
+if ! grep -Fxq 'Opening on Android (or open it yourself): https://example.org/droidc-gate' "$browser_log"; then
+  kill "$browser_pid" 2>/dev/null || true
+  wait "$browser_pid" 2>/dev/null || true
+  fail "BROWSER did not promptly print the link: $(cat "$browser_log")"
+fi
+wait "$browser_pid" || fail "BROWSER failed or hung: $(cat "$browser_log")"
+grep -Fxq 'Could not reach Android; open the link above.' "$browser_log" || fail "BROWSER lost the fallback: $(cat "$browser_log")"
+cat "$browser_log"
+rm -f "$browser_log"
 for t in git gh rg jq make gcc node python3 ssh adb xdg-open; do
   command -v "$t" >/dev/null || fail "$t is missing"
 done
@@ -192,6 +220,7 @@ wayland)
 set -u
 # The session's extra client: wait for the shell to come up and stay up.
 cat >/home/gate/.gate-wait <<'WAIT'
+[ "${XDG_CURRENT_DESKTOP:-}" = "Phosh:GNOME" ] || { echo "wrong desktop identity: ${XDG_CURRENT_DESKTOP:-unset}"; exit 1; }
 for i in $(seq 120); do
   if pgrep -x phosh >/dev/null; then
     sleep 10

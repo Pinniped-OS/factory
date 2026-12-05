@@ -96,14 +96,29 @@ set_key() {
     fi
 }
 set_key NAME "Pinniped OS"
-set_key PRETTY_NAME "Pinniped OS Monk (armv7 spike)"
-set_key VARIANT "Monk for 32-bit ARM"
-set_key VARIANT_ID "monk-armv7"
+set_key PRETTY_NAME "Pinniped OS Monk forky"
+set_key VARIANT "Monk"
+set_key VARIANT_ID "monk"
 set_key IMAGE_ID "monk"
-set_key IMAGE_VERSION "${IMAGE_VERSION:-spike}"
+set_key IMAGE_VERSION "${IMAGE_VERSION:-forky}"
 set_key HOME_URL "https://github.com/Pinniped-OS"
 set_key BUG_REPORT_URL "https://github.com/Pinniped-OS/factory/issues"
 set_key DEFAULT_HOSTNAME "pinniped"
+
+# The base and release, where the Fedora images record theirs (docs/tags.md).
+mkdir -p /usr/share/pinniped-os
+cat > /usr/share/pinniped-os/image-info.json <<JSON
+{
+  "image-name": "monk",
+  "image-vendor": "pinniped-os",
+  "image-ref": "ghcr.io/pinniped-os/monk",
+  "image-tag": "forky",
+  "image-platform": "",
+  "image-version": "${IMAGE_VERSION:-forky}",
+  "image-base": "debian",
+  "base-release": "forky"
+}
+JSON
 
 # bootc filesystem layout: state under /var, a read-only composefs /usr.
 sed -i 's|^HOME=.*|HOME=/var/home|' /etc/default/useradd || echo 'HOME=/var/home' >> /etc/default/useradd
