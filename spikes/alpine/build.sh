@@ -72,12 +72,28 @@ test "$(readlink -f /sbin/init)" = /usr/lib/systemd/systemd
 
 kver="$(ls /usr/lib/modules | sort -V | tail -n 1)"
 moddir="/usr/lib/modules/${kver}"
-# Alpine's kernel packages already install vmlinuz into the modules
-# directory (with /boot/vmlinuz-lts pointing at it); copy only if not.
-if [ ! -e "${moddir}/vmlinuz" ]; then
-    cp /boot/vmlinuz-lts "${moddir}/vmlinuz"
+# bootc reads the kernel from /usr/lib/modules/$kver/vmlinuz inside the
+# image root, so it has to be a regular file there. Alpine links the
+# kernel between /boot and the modules directory with an absolute path,
+# which bootc refuses ("a path led outside of the filesystem"), so
+# replace any link with the real file and leave /boot empty.
+ls -la /boot "${moddir}"
+if [ -L "${moddir}/vmlinuz" ] || [ ! -e "${moddir}/vmlinuz" ]; then
+    real="$(readlink -f "${moddir}/vmlinuz" 2>/dev/null || true)"
+    if [ ! -f "${real}" ]; then
+        real="$(readlink -f /boot/vmlinuz-lts)"
+    fi
+    cp "${real}" "${moddir}/vmlinuz.new"
+    mv -f "${moddir}/vmlinuz.new" "${moddir}/vmlinuz"
 fi
-test -s "${moddir}/vmlinuz"
+test -f "${moddir}/vmlinuz" && test ! -L "${moddir}/vmlinuz" && test -s "${moddir}/vmlinuz"
+find /boot -mindepth 1 -maxdepth 1 -exec rm -rf {} +
+abs="$(find /usr/lib/modules -type l -lname '/*')"
+if [ -n "${abs}" ]; then
+    for l in ${abs}; do echo "${l} -> $(readlink "${l}")"; done
+    echo "absolute symlinks under /usr/lib/modules break bootc" >&2
+    exit 1
+fi
 
 # Initramfs with bootc's composefs root setup, as on Fedora and Debian.
 # Alpine's dracut package leaves out the systemd modules, so add them from
