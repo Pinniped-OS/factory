@@ -50,7 +50,7 @@ left="$(rpm -qa --qf '[%{=NAME} %{FILENAMES}\n]' | awk '$2 ~ "^/usr/lib/(modules
 rpm -q kernel-core >/dev/null 2>&1 && fail "kernel-core is still installed"
 
 if [[ "${IMAGE_NAME}" == hooded ]]; then
-    python3 /ctx/build_files/check-wallpapers.py
+    python3 "${CTX:-/ctx}/build_files/check-wallpapers.py"
 fi
 
 echo "After:"

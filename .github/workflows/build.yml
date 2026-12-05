@@ -42,6 +42,11 @@ jobs:
       date: ${{ steps.date.outputs.date }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - name: Test wallpaper defaults
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libglib2.0-bin
+          bash tests/wallpapers.sh
       - id: matrix
         run: python3 .github/scripts/matrix.py >> "$GITHUB_OUTPUT"
       - id: date
