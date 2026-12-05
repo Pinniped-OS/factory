@@ -18,6 +18,8 @@ dnf -y install \
     phoc \
     greetd \
     phrog \
+    gnome-keyring \
+    gnome-keyring-pam \
     gnome-backgrounds \
     feedbackd \
     ModemManager \
@@ -92,6 +94,12 @@ if [[ "${sessions}" != "/usr/share/wayland-sessions/phosh.desktop" ]]; then
     echo "Phosh must be the only session, found: ${sessions:-none}" >&2
     exit 1
 fi
+
+# phrog, greetd and Phosh's lock screen unlock the login keyring through
+# pam_gnome_keyring; without gnome-keyring there is no Secret Service, so
+# apps can't keep passwords or tokens.
+test -e /usr/lib64/security/pam_gnome_keyring.so \
+    || { echo "pam_gnome_keyring.so is missing" >&2; exit 1; }
 
 systemctl enable phrog.service
 systemctl enable ModemManager.service || true
