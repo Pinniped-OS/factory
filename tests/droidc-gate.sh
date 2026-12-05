@@ -126,9 +126,26 @@ echo "$ENTRY"
 
 section "sessions, and which one Selkie starts on each device"
 S=$(J session show)
+labels=$(J status | jq -c '.data.current.labels')
+echo "$labels" | jq -e '."containers.bootc" == "1"' >/dev/null \
+  || problem "flattened image is missing containers.bootc=1: $labels"
 echo "$S" | jq -c .data
 renderer=$(echo "$S" | jq -r '.data.renderer // "none"')
 [[ "$renderer" == "$SESSION" ]] || problem "default session renderer is '$renderer', want '$SESSION'"
+if [[ "$SESSION" == wayland ]]; then
+  echo "$labels" | jq -e '."containers.droidc.session" == "Phosh:GNOME" and
+    ."containers.droidc.session.renderer" == "wayland" and
+    ."containers.droidc.session.exec" == "[\"env\",\"WLR_BACKENDS=wayland\",\"phosh-session\"]"' >/dev/null \
+    || problem "Hooded session labels are missing or incorrect: $labels"
+  echo "$S" | jq -e '.data.configured == true and .data.source == "label" and .data.name == "Phosh:GNOME" and
+    .data.exec == ["env","WLR_BACKENDS=wayland","phosh-session"]' >/dev/null \
+    || problem "Hooded label session is not configured correctly: $(jq -c .data <<<"$S")"
+else
+  echo "$labels" | jq -e 'has("containers.droidc.session.renderer") | not' >/dev/null \
+    || problem "unexpected session renderer label: $labels"
+  echo "$labels" | jq -e 'has("containers.droidc.session.exec") | not' >/dev/null \
+    || problem "unexpected session exec label: $labels"
+fi
 J session list | jq '.data' >"$WORK/sessions.json"
 OUT=$(python3 "$HERE/selkie.py" sessions "$WORK/sessions.json" "$WORK/catalog.json" "$IMAGE") || true
 grep -v '^FAIL: ' <<<"$OUT" || true
@@ -561,6 +578,14 @@ phosh_checks() {
   if grep -qaE 'zwlr_output_power_v1#[0-9]+\.set_mode\(0\)' <<<"$calls"; then
     problem "Phosh turned its screen off when idle, so Selkie's window went away (factory #72)"
   fi
+  # The image's session label names the desktop (#156); phosh and the apps it
+  # starts read it from XDG_CURRENT_DESKTOP.
+  local pid desktop
+  for pid in $(pgrep -u "$U" -x phosh 2>/dev/null); do
+    desktop=$(tr '\0' '\n' <"/proc/$pid/environ" 2>/dev/null | sed -n 's/^XDG_CURRENT_DESKTOP=//p')
+    [[ "$desktop" == Phosh:GNOME ]] \
+      || problem "Phosh's session has XDG_CURRENT_DESKTOP=${desktop:-unset}, want Phosh:GNOME"
+  done
 }
 
 section "the session Selkie starts on a $FIRST_DEVICE: ${SID:-none} (supervise --session)"

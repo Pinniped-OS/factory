@@ -18,6 +18,7 @@ build image release="45" platform="":
     podman build \
         --build-arg IMAGE_NAME={{image}} \
         --build-arg IMAGE_PLATFORM={{platform}} \
+        --build-arg DROIDC_SESSION_COMPAT="$(python3 -c 'import sys, tomllib; images = tomllib.load(open("images.toml", "rb"))["images"]; print(next((v.get("session_compat", "none") for k, v in images.items() if v.get("repo", k) == sys.argv[1] and v.get("platform", "") == sys.argv[2]), "none"))' '{{image}}' '{{platform}}')" \
         --build-arg RELEASE={{release}} \
         --build-arg BASE_DIGEST={{ if release == pinned_release { base_digest } else { "" } }} \
         {{ if release == pinned_release { "--build-arg BASE_IMAGE=" + base_mirror } else { "" } }} \
