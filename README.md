@@ -43,7 +43,9 @@ use GDM.
 - `monk:45-rpi` and `harbor:45-rpi` are aarch64 Raspberry Pi 4 and 5
   overlays. They are built but not published until both boards have been
   boot-tested.
-- Every publish also gets a dated tag, such as `harbor:45-20261128`.
+- Every publish also gets a dated tag, such as `harbor:45-20261128`. Dated
+  tags last 90 days, and the newest 7 of each tag are always kept
+  ([docs/tags.md](docs/tags.md#how-long-tags-last)).
 
 ### Preparing a Raspberry Pi ESP
 
