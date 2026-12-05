@@ -77,6 +77,16 @@ grep -q 'remote-add --user' /etc/profile.d/pinniped-droidc.sh \
 if [[ "${IMAGE_NAME}" == hooded ]]; then
     [[ "${DROIDC_SESSION_COMPAT:-none}" == phosh ]] \
         || fail "Hooded needs the Phosh session label compatibility shim"
+    dropin=/etc/systemd/user/mobi.phosh.Shell.service.d/10-droidc-unlocked.conf
+    [[ -f /usr/lib/systemd/user/mobi.phosh.Shell.service ]] \
+        || fail "the Phosh shell service is missing"
+    [[ -f "${dropin}" ]] || fail "the Phosh unlocked-start drop-in is missing"
+    for line in '[Service]' 'ExecStart=' 'ExecStart=/usr/libexec/phosh --unlocked'; do
+        grep -Fxq "${line}" "${dropin}" \
+            || fail "the Phosh shell service must start unlocked (the guest has no unlock password)"
+    done
+    /usr/libexec/phosh --help | grep -q -- '--unlocked' \
+        || fail "Phosh no longer supports --unlocked"
 fi
 
 echo "droidc checks passed"
