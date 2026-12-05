@@ -44,6 +44,7 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - run: python3 -m unittest discover -s .github/scripts -p test_matrix.py -v
       - run: python3 -m unittest discover -s .github/scripts -p test_workflow_pins.py -v
+      - run: python3 -m unittest discover -s tests/vm -p test_boot.py -v
       - run: python3 .github/scripts/check_workflow_pins.py
       - name: Test Raspberry Pi ESP sync
         run: bash tests/rpi-esp-sync.sh
@@ -384,7 +385,18 @@ jobs:
           sbom: false
           build-args: ${{ env.BUILD_ARGS }}
           labels: ${{ env.BUILD_LABELS }}
-          outputs: ${{ env.PUSH == 'true' && format('type=image,name={0}/{1},push-by-digest=true,name-canonical=true,push=true', matrix.registry, matrix.image) || 'type=cacheonly' }}
+          outputs: |
+            ${{ env.PUSH == 'true' && format('type=image,name={0}/{1},push-by-digest=true,name-canonical=true,push=true', matrix.registry, matrix.image) || (matrix.id == 'monk' && matrix.tag == '45' && matrix.arch == 'x86_64' && format('type=oci,dest={0}/monk-45.oci', runner.temp) || 'type=cacheonly') }}
+            ${{ env.PUSH == 'true' && matrix.id == 'monk' && matrix.tag == '45' && matrix.arch == 'x86_64' && format('type=oci,dest={0}/monk-45.oci', runner.temp) || '' }}
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: matrix.id == 'monk' && matrix.tag == '45' && matrix.arch == 'x86_64'
+        with:
+          name: monk-45-x86_64
+          path: ${{ runner.temp }}/monk-45.oci
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 1
 
       - name: Save digest
         if: env.PUSH == 'true'
@@ -401,6 +413,38 @@ jobs:
           path: ${{ runner.temp }}/digests/*
           if-no-files-found: error
           retention-days: 1
+
+  vm-boot:
+    name: Boot monk:45 (x86_64)
+    needs: [build]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: monk-45-x86_64
+          path: ${{ runner.temp }}/vm-image
+      - name: Install VM dependencies and import the built image
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y --no-install-recommends qemu-system-x86 ovmf
+          sudo skopeo copy "oci-archive:${RUNNER_TEMP}/vm-image/monk-45.oci" containers-storage:localhost/monk:45
+          rm -rf "${RUNNER_TEMP}/vm-image"
+          if [ -e /dev/kvm ]; then sudo chmod a+rw /dev/kvm; fi
+      - name: Install and boot
+        env:
+          VM_WORK: ${{ runner.temp }}/vm-boot
+        run: tests/vm/boot.sh localhost/monk:45 ghcr.io/pinniped-os/monk:45
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: failure()
+        with:
+          name: monk-45-vm-logs
+          path: ${{ runner.temp }}/vm-boot/*.log
+          if-no-files-found: warn
+          retention-days: 7
 
   # The bring-up toolbox (toolbox/bringup): built and tested on every run,
   # published from main like the images. Its own workflow, called here so
