@@ -1,0 +1,149 @@
+name: Alpine spike
+
+# Builds the Monk-equivalent bootc image on Alpine (musl) from spikes/alpine/,
+# signs it in a registry on the runner, installs it to a disk with bootc and
+# boots that disk on QEMU's x86_64 q35 machine under UEFI. Nothing here is
+# published, and images.toml and the main build are untouched.
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - spikes/alpine/**
+      - .github/workflows/alpine-spike.yml
+      - build_files/signing.sh
+      - keys/**
+  schedule:
+    - cron: "45 7 * * 1" # weekly, to catch Alpine, Nura or bootc breaking the lane
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+jobs:
+  image:
+    name: Build, sign, install and boot monk:spike-alpine
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    env:
+      REF: localhost:5000/pinniped-os/monk:spike-alpine
+      LOCAL: localhost/monk:spike-alpine
+    steps:
+      - name: Free disk space
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc \
+            /usr/local/share/boost /opt/hostedtoolcache || true
+          df -h /
+
+      - uses: actions/checkout@v4
+
+      - name: Start a local registry
+        run: docker run -d --name registry -p 5000:5000 registry:2
+
+      - uses: docker/setup-buildx-action@v3
+        with:
+          driver-opts: network=host
+          buildkitd-config-inline: |
+            [registry."localhost:5000"]
+              http = true
+              insecure = true
+
+      # bootc container lint runs as the last build step.
+      - name: Build the Alpine image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: spikes/alpine/Containerfile
+          platforms: linux/amd64
+          provenance: false
+          sbom: false
+          build-args: |
+            IMAGE_VERSION=spike-alpine.${{ github.run_number }}
+          labels: |
+            org.opencontainers.image.title=Pinniped OS Monk (Alpine spike)
+            org.opencontainers.image.source=https://github.com/${{ github.repository }}
+            org.opencontainers.image.revision=${{ github.sha }}
+            org.opencontainers.image.licenses=MIT
+            org.opencontainers.image.vendor=Pinniped OS
+          outputs: type=image,name=${{ env.REF }},push=true,registry.insecure=true
+          cache-from: type=gha,scope=alpine-spike
+          cache-to: type=gha,mode=max,scope=alpine-spike
+
+      - uses: sigstore/cosign-installer@v3
+        with:
+          cosign-release: v2.6.3
+
+      # The same check as build.yml's signing job: a cosign signature made the
+      # way publish signs, accepted by a policy build_files/signing.sh writes,
+      # read by skopeo (bootc's image code).
+      - name: Sign the image and check the signature
+        env:
+          COSIGN_PASSWORD: ""
+        run: |
+          set -euo pipefail
+          work="$(mktemp -d)"
+          mkdir -p "${work}/ctx/keys" "${work}/root/etc/containers"
+          echo '{"default":[{"type":"insecureAcceptAnything"}]}' > "${work}/root/etc/containers/policy.json"
+          (cd "${work}/ctx/keys" && cosign generate-key-pair)
+          digest="$(skopeo inspect --tls-verify=false --format '{{.Digest}}' "docker://${REF}")"
+          cosign sign --yes --tlog-upload=false --allow-insecure-registry \
+            --key "${work}/ctx/keys/cosign.key" "${REF%:*}@${digest}"
+          CTX="${work}/ctx" ROOT="${work}/root" SCOPE=localhost:5000/pinniped-os \
+            PUB="${work}/root/etc/pki/containers/pinniped-os.pub" bash build_files/signing.sh
+          skopeo copy --src-tls-verify=false \
+            --policy "${work}/root/etc/containers/policy.json" \
+            --registries.d "${work}/root/etc/containers/registries.d" \
+            "docker://${REF}" "dir:${work}/out"
+          echo "Signed Alpine image accepted"
+
+      - name: Pull the image into root's container storage
+        run: |
+          sudo skopeo copy --src-tls-verify=false "docker://${REF}" "containers-storage:${LOCAL}"
+          sudo podman run --rm "${LOCAL}" \
+            sh -c 'cat /usr/lib/os-release; ldd --version 2>&1 | head -n 1; bootc --version; ls /usr/lib/modules/*/'
+          sudo podman run --rm "${LOCAL}" \
+            cat /etc/containers/policy.json | jq -e '.transports.docker["ghcr.io/pinniped-os"][0].type == "sigstoreSigned"'
+
+      # Native x86_64, so bootc installs from inside its own image the way
+      # its docs describe, onto a loopback disk.
+      - name: Install to a disk with bootc
+        run: |
+          set -euo pipefail
+          mkdir -p out
+          truncate -s 10G out/disk.raw
+          sudo podman run --rm --privileged --pid=host \
+            --security-opt label=type:unconfined_t \
+            -v /dev:/dev -v /var/lib/containers:/var/lib/containers \
+            -v "${PWD}/out:/output" \
+            "${LOCAL}" \
+            bootc install to-disk --composefs-backend --bootloader systemd \
+              --source-imgref "containers-storage:${LOCAL}" \
+              --target-imgref ghcr.io/pinniped-os/monk:spike-alpine \
+              --filesystem ext4 --via-loopback --generic-image --wipe \
+              /output/disk.raw 2>&1 | tee out/install.log
+          sudo chown "$(id -u):$(id -g)" out/disk.raw
+          sfdisk -l out/disk.raw
+
+      - name: Install QEMU and OVMF
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends qemu-system-x86 ovmf
+          sudo chmod 666 /dev/kvm || true
+          ls -l /usr/share/OVMF/
+
+      - name: Boot the disk on q35 with UEFI
+        run: bash spikes/alpine/boot-test.sh out/disk.raw out/boot.log
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: alpine-logs
+          path: |
+            out/install.log
+            out/boot.log
+          if-no-files-found: ignore
+          retention-days: 14

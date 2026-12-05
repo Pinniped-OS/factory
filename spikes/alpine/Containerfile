@@ -1,0 +1,70 @@
+# Pinniped OS on Alpine (musl): a spike, not a published image.
+#
+# A Monk-equivalent bootc image on alpine:edge, with systemd from Nura's
+# (postmarketOS's) systemd repository, to see whether a musl base can carry
+# the bootc lifecycle and later consume pmaports device packages. See
+# spikes/alpine/README.md and the write-up it links.
+#
+#   podman build -f spikes/alpine/Containerfile -t localhost/monk:spike-alpine .
+#
+# bootc isn't packaged in Alpine or Nura, so it's built from a pinned release
+# on Alpine itself, without SELinux, using bootc's composefs-native backend
+# (no libcomposefs needed).
+
+FROM scratch AS ctx
+COPY spikes/alpine /alpine
+COPY keys /keys
+COPY build_files/signing.sh /signing.sh
+
+# --- bootc, built on musl ----------------------------------------------------
+FROM docker.io/library/alpine:edge AS bootc-build
+
+ARG BOOTC_VERSION=v1.17.5
+
+RUN apk add --no-cache \
+        bash build-base cargo coreutils git glib-dev linux-headers make \
+        openssl-dev ostree-dev pkgconf rust zstd-dev
+
+# On musl the statfs f_type field and libc's *_MAGIC constants have different
+# Rust integer types, so bootc's direct comparisons don't compile. Casting both
+# sides to u64 is the same comparison on glibc and musl (64-bit targets).
+RUN git clone --depth 1 --branch "${BOOTC_VERSION}" https://github.com/bootc-dev/bootc /src && \
+    cd /src && \
+    sed -E -i \
+        -e 's/(libc::[A-Z0-9_]+_MAGIC)\b/(\1 as u64)/g' \
+        -e 's/\.f_type (==|!=)/.f_type as u64 \1/g' \
+        crates/lib/src/generator.rs crates/lib/src/install.rs && \
+    git diff --stat && \
+    cargo build --release --locked --no-default-features --features install-to-disk \
+        -p bootc -p system-reinstall-bootc -p bootc-initramfs-setup && \
+    make SHELL=/bin/bash install install-ostree-hooks SKIP_BUILD=1 DISABLE_DOCS=1 DESTDIR=/out && \
+    rm -rf target && \
+    ldd /out/usr/bin/bootc
+
+# Alpine's dracut leaves out its systemd modules (Alpine itself runs OpenRC).
+# Stage them from the same upstream dracut-ng release; build.sh adds only the
+# modules Alpine's package doesn't already ship.
+ARG DRACUT_VERSION=113
+RUN git clone --depth 1 --branch "${DRACUT_VERSION}" https://github.com/dracut-ng/dracut /dracut && \
+    mkdir -p /out/usr/lib/dracut/upstream-modules.d && \
+    cp -a /dracut/modules.d/. /out/usr/lib/dracut/upstream-modules.d/ && \
+    echo "${DRACUT_VERSION}" > /out/usr/lib/dracut/upstream-modules.d/VERSION && \
+    rm -rf /dracut
+
+# --- the image ---------------------------------------------------------------
+FROM docker.io/library/alpine:edge AS bootc
+
+ARG IMAGE_VERSION=spike
+
+RUN --mount=type=bind,from=ctx,source=/,target=/ctx \
+    --mount=type=bind,from=bootc-build,source=/out,target=/bootc \
+    --mount=type=tmpfs,dst=/tmp \
+    --mount=type=tmpfs,dst=/boot \
+    apk add --no-cache bash && \
+    IMAGE_VERSION="${IMAGE_VERSION}" /ctx/alpine/build.sh
+
+LABEL containers.bootc=1 ostree.bootable=1
+
+# /boot was a tmpfs during the build, so the image has no /boot at all.
+# bootc's composefs install empties /boot and fails if it is missing.
+RUN mkdir -p /boot && bootc container lint
