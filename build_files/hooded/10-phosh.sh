@@ -78,11 +78,16 @@ echo "On-screen keyboard: ${osk}"
 # GDM would then start GNOME whenever a user's AccountsService record names
 # it, as one carried over from another image does. Phosh must be the only
 # session.
-find /usr/share/wayland-sessions /usr/share/xsessions -name '*.desktop' \
-    ! -name 'phosh.desktop' -print -delete 2>/dev/null || true
+# xsessions may not exist; find over a missing directory fails, and set -e
+# would end the build, so only list the directories that are there.
+session_dirs=()
+for d in /usr/share/wayland-sessions /usr/share/xsessions; do
+    [[ -d "${d}" ]] && session_dirs+=("${d}")
+done
+find "${session_dirs[@]}" -name '*.desktop' ! -name 'phosh.desktop' -print -delete
 echo "Wayland sessions:"
 ls /usr/share/wayland-sessions/
-sessions=$(find /usr/share/wayland-sessions /usr/share/xsessions -name '*.desktop' 2>/dev/null)
+sessions=$(find "${session_dirs[@]}" -name '*.desktop')
 if [[ "${sessions}" != "/usr/share/wayland-sessions/phosh.desktop" ]]; then
     echo "Phosh must be the only session, found: ${sessions:-none}" >&2
     exit 1
