@@ -1,0 +1,76 @@
+name: Prune old images
+
+# Deletes dated tags past the retention window and manifests nothing kept
+# needs from every package images.toml publishes, keeping each release tag
+# and alias, the newest dated tags of each stream, and everything those
+# point at: per-arch children and cosign signatures. The policy is in
+# docs/tags.md, the code in .github/scripts/prune_images.py.
+#
+# Manual runs are dry runs unless told otherwise. Scheduled runs are dry runs
+# until the PRUNE_LIVE repository variable is "true", so the first runs only
+# log what they would delete.
+
+on:
+  schedule:
+    - cron: "45 12 * * *" # daily, well after the 06:30 build
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: Only log what would be deleted
+        type: boolean
+        default: true
+      max_age_days:
+        description: Delete dated tags and untagged manifests older than this (at least 7)
+        type: number
+        default: 90
+      keep:
+        description: Dated tags kept per stream whatever their age (at least 1)
+        type: number
+        default: 7
+      max_delete:
+        description: Refuse a package with more deletions than this
+        type: number
+        default: 1000
+
+permissions: {}
+
+concurrency:
+  group: prune-images
+  cancel-in-progress: false
+
+jobs:
+  prune:
+    name: Prune ghcr.io
+    if: github.repository == 'Pinniped-OS/factory' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - name: Prune
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EVENT: ${{ github.event_name }}
+          INPUT_DRY_RUN: ${{ inputs.dry_run }}
+          INPUT_MAX_AGE_DAYS: ${{ inputs.max_age_days }}
+          INPUT_KEEP: ${{ inputs.keep }}
+          INPUT_MAX_DELETE: ${{ inputs.max_delete }}
+          PRUNE_LIVE: ${{ vars.PRUNE_LIVE }}
+          PRUNE_MAX_AGE_DAYS: ${{ vars.PRUNE_MAX_AGE_DAYS }}
+          PRUNE_KEEP: ${{ vars.PRUNE_KEEP }}
+          PRUNE_MAX_DELETE: ${{ vars.PRUNE_MAX_DELETE }}
+        run: |
+          set -euo pipefail
+          args=()
+          if [[ "${EVENT}" == workflow_dispatch ]]; then
+            if [[ "${INPUT_DRY_RUN:-}" == false ]]; then args+=(--delete); fi
+            args+=(--max-age-days "${INPUT_MAX_AGE_DAYS}" --keep "${INPUT_KEEP}" --max-delete "${INPUT_MAX_DELETE}")
+          else
+            if [[ "${PRUNE_LIVE:-}" == true ]]; then args+=(--delete); fi
+            args+=(--max-age-days "${PRUNE_MAX_AGE_DAYS:-90}" --keep "${PRUNE_KEEP:-7}" --max-delete "${PRUNE_MAX_DELETE:-1000}")
+          fi
+          python3 .github/scripts/prune_images.py "${args[@]}"
