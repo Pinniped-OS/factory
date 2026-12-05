@@ -28,6 +28,15 @@ dnf -y install \
     alsa-ucm-mobility-sdm845 \
     alsa-utils
 
+# Fedora's sensor proxy has no SSC support. Replace it even if the image
+# already installed it, and select the Mobility SIG build explicitly.
+sensor_repo='copr:copr.fedorainfracloud.org:group_mobility:common'
+if rpm -q iio-sensor-proxy >/dev/null; then
+    dnf -y swap --from-repo="${sensor_repo}" iio-sensor-proxy iio-sensor-proxy
+else
+    dnf -y install --from-repo="${sensor_repo}" iio-sensor-proxy
+fi
+
 systemctl enable \
     rmtfs.service \
     tqftpserv.service \

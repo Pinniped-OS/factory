@@ -39,6 +39,12 @@ for pkg in alsa-ucm-mobility-sdm845 hexagonrpc libssc bootmac q6voiced droid-jui
     rpm -q "${pkg}" >/dev/null || fail "${pkg} is not installed"
 done
 
+sensor_repo='copr:copr.fedorainfracloud.org:group_mobility:common'
+[[ "$(dnf -q repoquery --installed --queryformat '%{from_repo}' iio-sensor-proxy)" == "${sensor_repo}" ]] \
+    || fail "iio-sensor-proxy isn't installed from the Mobility SIG Copr"
+readelf -d /usr/libexec/iio-sensor-proxy | grep -E '\(NEEDED\).*Shared library: \[libssc\.so(\.[0-9]+)*\]' >/dev/null \
+    || fail "iio-sensor-proxy isn't linked to libssc"
+
 [[ "$(readlink /usr/lib/firmware/updates)" == /var/lib/firmware-extract ]] \
     || fail "/usr/lib/firmware/updates doesn't point at droid-juicer's output"
 if find /usr/lib/firmware -ipath '*qcom/sdm845/oneplus*' -print -quit | grep -q .; then
