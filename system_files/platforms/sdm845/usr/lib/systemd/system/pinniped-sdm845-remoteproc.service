@@ -1,0 +1,18 @@
+# On first boot the DSPs and the Wi-Fi/Bluetooth core start before
+# droid-juicer has copied their firmware, and stay down. Start them again
+# once it has.
+[Unit]
+Description=Restart the SDM845 remote processors after firmware extraction
+After=droid-juicer.service
+Wants=droid-juicer.service
+Before=bluetooth.service bootmac-bluetooth.service
+RequiresMountsFor=/var/lib/firmware-extract
+ConditionPathExists=/var/lib/firmware-extract/qcom
+
+[Service]
+Type=oneshot
+ExecStartPre=-/usr/sbin/modprobe hci_uart
+ExecStart=/usr/bin/sh -c 'for rp in /sys/class/remoteproc/remoteproc*; do [ "$(cat "$rp/state")" = running ] || echo start > "$rp/state" || true; done'
+
+[Install]
+WantedBy=multi-user.target

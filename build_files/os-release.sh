@@ -45,6 +45,8 @@ cat > /usr/share/pinniped-os/image-info.json <<JSON
   "image-tag": "${tag}",
   "image-platform": "${platform}",
   "image-version": "${version}",
+  "image-base": "${IMAGE_BASE:-fedora}",
+  "base-release": "${RELEASE}",
   "fedora-version": "${RELEASE}"
 }
 JSON

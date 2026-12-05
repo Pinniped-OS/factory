@@ -1,0 +1,109 @@
+#!/usr/bin/bash
+# pinniped-bringup: small helpers for device bring-up in the toolbox.
+#
+#   pinniped-bringup doctor       check the toolbox's tools and USB access
+#   pinniped-bringup host-setup   print the host commands for fastboot over USB
+#   pinniped-bringup kmake ARGS   make for an arm64 kernel, cross, with ccache
+#   pinniped-bringup version      which toolbox build this is
+#
+# Nothing here flashes, unlocks or writes to a phone.
+set -euo pipefail
+
+share=/usr/share/pinniped-os/bringup
+rules=51-pinniped-bringup.rules
+
+usage() {
+    sed -n '2,10p' "$0" | sed 's/^# \{0,1\}//'
+}
+
+kmake() {
+    # LLVM=1 by default, as linux-perpetua builds; PINNIPED_TOOLCHAIN=gcc
+    # uses the GCC cross compiler instead. Both go through ccache.
+    local jobs
+    jobs="$(nproc)"
+    case "${PINNIPED_TOOLCHAIN:-llvm}" in
+        llvm)
+            exec make ARCH=arm64 LLVM=1 CC="ccache clang" HOSTCC="ccache clang" \
+                -j"${jobs}" "$@"
+            ;;
+        gcc)
+            exec make ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- \
+                CC="ccache aarch64-linux-gnu-gcc" HOSTCC="ccache gcc" -j"${jobs}" "$@"
+            ;;
+        *)
+            echo "PINNIPED_TOOLCHAIN must be llvm or gcc" >&2
+            exit 2
+            ;;
+    esac
+}
+
+host_setup() {
+    local dest="${HOME}/.local/share/pinniped-bringup"
+    mkdir -p "${dest}"
+    cp "${share}/udev/${rules}" "${dest}/${rules}"
+    cat <<EOF
+fastboot and adb in this container reach the phone through the host's /dev,
+so the host needs udev rules that let you open the USB device. Run these on
+the HOST (a terminal outside the container), once:
+
+  sudo cp ${dest}/${rules} /etc/udev/rules.d/${rules}
+  sudo udevadm control --reload
+  sudo udevadm trigger --subsystem-match=usb
+
+Then unplug and replug the phone. Run only one adb server: stop the host's
+(adb kill-server on the host) if it has one.
+
+This copies nothing to the phone and changes nothing on it.
+EOF
+}
+
+doctor() {
+    local rc=0
+    /usr/libexec/pinniped-os/bringup-check || rc=1
+    echo
+    if [[ -e /run/.containerenv || -e /.dockerenv ]]; then
+        echo "ok       running in a container"
+    else
+        echo "note     not in a container; this image is meant for distrobox or toolbox"
+    fi
+    if [[ -d /dev/bus/usb ]]; then
+        echo "ok       host USB devices visible (/dev/bus/usb)"
+    else
+        echo "MISSING  /dev/bus/usb: the container can't see USB devices"
+        rc=1
+    fi
+    if command -v fastboot > /dev/null 2>&1; then
+        local devices
+        devices="$(timeout 5 fastboot devices 2>&1 || true)"
+        if [[ -n "${devices}" ]]; then
+            echo "ok       fastboot sees: ${devices}"
+        else
+            echo "note     no phone in fastboot right now (that's fine)"
+        fi
+    fi
+    if [[ -n "$(find /dev/bus/usb -type c 2>/dev/null | head -1)" ]]; then
+        local phones
+        phones="$(lsusb 2>/dev/null | grep -Ei '22b8|18d1|2a70|1f3a' || true)"
+        if [[ -n "${phones}" ]]; then
+            echo "note     phone on USB: ${phones}"
+        fi
+    fi
+    if [[ ! -e /etc/udev/rules.d/${rules} ]]; then
+        echo "note     can't see host udev rules from here; if fastboot says 'no permissions', run: pinniped-bringup host-setup"
+    fi
+    if command -v claude > /dev/null 2>&1; then
+        echo "ok       Claude Code: $(command -v claude)"
+    else
+        echo "note     Claude Code not installed yet: npm install -g --prefix ~/.local @anthropic-ai/claude-code"
+    fi
+    return "${rc}"
+}
+
+case "${1:-}" in
+    doctor) doctor ;;
+    host-setup) host_setup ;;
+    kmake) shift; kmake "$@" ;;
+    version) cat "${share}/version" 2>/dev/null || echo "local build" ;;
+    -h|--help|help|"") usage ;;
+    *) usage >&2; exit 2 ;;
+esac

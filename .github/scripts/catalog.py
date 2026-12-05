@@ -19,6 +19,8 @@ import tomllib
 from datetime import datetime, timezone
 from pathlib import Path
 
+import tags
+
 SCHEMA = 1
 SOURCE = "https://github.com/Pinniped-OS/factory"
 KEY_URL = "https://raw.githubusercontent.com/Pinniped-OS/factory/main/keys/cosign.pub"
@@ -32,10 +34,17 @@ def build(data: dict, digests: dict, revision: str | None) -> dict:
     images = []
     for name, image in entries.items():
         cfg = {**defaults, **image}
+        # Built and tested in CI but never pushed (images.toml), so not offered.
+        if not cfg.get("publish", True):
+            continue
         repo = cfg.get("repo", name)
         platform = cfg.get("platform", "")
         release = str(cfg["release"])
-        tag = f"{release}-{platform}" if platform else release
+        try:
+            tag = tags.release_tag(cfg["base"], release, platform)
+            alias = tags.alias_tag(cfg["base"], release, platform)
+        except tags.TagError as e:
+            sys.exit(f"{name}: {e}")
         base = entries.get(repo, {})
         form_factors = cfg.get("form_factors", base.get("form_factors"))
         if form_factors is None:
@@ -53,6 +62,11 @@ def build(data: dict, digests: dict, revision: str | None) -> dict:
             "tag": tag,
             "ref": ref,
             "digest": digests.get(f"{repo}:{tag}"),
+            # The base and its release word (docs/tags.md), and the floating
+            # tags that point at the same index.
+            "base": cfg["base"],
+            "release": release,
+            "aliases": [alias],
             "pretty_name": cfg["pretty_name"],
             "description": cfg["description"],
             "platform": platform or None,

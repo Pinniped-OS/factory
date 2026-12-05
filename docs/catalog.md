@@ -35,6 +35,9 @@ published and signed, so a failed build leaves the last good catalog in place.
       "tag": "45-droidc",
       "ref": "ghcr.io/pinniped-os/harbor:45-droidc",
       "digest": "sha256:…",
+      "base": "fedora",
+      "release": "45",
+      "aliases": ["fedora-droidc"],
       "pretty_name": "Harbor",
       "description": "…",
       "platform": "droidc",
@@ -53,6 +56,10 @@ published and signed, so a failed build leaves the last good catalog in place.
   means any device. Overlays take their repo's list.
 - `digest` is the multi-arch index digest as published, so a client can pull
   by digest and know it got what the catalog named.
+- `base` and `release` say what the image is built on, and `aliases` lists
+  the floating tags that point at the same index ([tags.md](tags.md)). A
+  picker that wants the current release of a base can pull
+  `<repo>:<alias>`. The top-level `release` is the default base's release.
 - `platform` is `null` for bootc tags and `"droidc"` for tags made to run
   under droidc. Only droidc tags carry `session`: `none`, `screencast` or
   `wayland`, the session the droidc gate started before the tag published.

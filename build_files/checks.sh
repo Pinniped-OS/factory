@@ -1,6 +1,5 @@
 #!/usr/bin/env bash
-# Last step of every build: fail if the image is missing something every
-# Pinniped OS image must have, or ships something none may.
+# Last step of every build: check shared requirements and image-specific ones.
 set -euo pipefail
 
 fail() { echo "check failed: $*" >&2; exit 1; }
@@ -26,5 +25,30 @@ done
 for loc in de_DE.utf8 es_ES.utf8 ja_JP.utf8 pt_BR.utf8 zh_CN.utf8; do
     locale -a | grep -qx "${loc}" || fail "locale ${loc} is missing"
 done
+
+if [[ "${IMAGE_NAME}" == hooded ]]; then
+    config=/etc/xdg-desktop-portal/phosh-portals.conf
+    portals=/usr/share/xdg-desktop-portal/portals
+    [[ -r "${config}" ]] || fail "missing ${config}"
+
+    backends="$(awk '
+        /^[[:space:]]*\[/ { preferred = ($0 ~ /^[[:space:]]*\[preferred\][[:space:]]*$/) }
+        preferred && /^[[:space:]]*[^#;[:space:]=][^=]*=/ {
+            sub(/^[^=]*=/, "")
+            count = split($0, names, ";")
+            for (i = 1; i <= count; i++) {
+                gsub(/^[[:space:]]+|[[:space:]]+$/, "", names[i])
+                if (names[i] != "") print names[i]
+            }
+        }
+    ' "${config}")" || fail "could not read portal preferences from ${config}"
+    [[ -n "${backends}" ]] || fail "no preferred portal backends in ${config}"
+    while IFS= read -r backend; do
+        # Fedora does not package phrosh or phosh; the default falls back to gtk.
+        case "${backend}" in phrosh|phosh) continue ;; esac
+        [[ -f "${portals}/${backend}.portal" ]] \
+            || fail "${config} names ${backend}, but ${portals}/${backend}.portal is missing"
+    done <<< "${backends}"
+fi
 
 echo "Image checks passed"

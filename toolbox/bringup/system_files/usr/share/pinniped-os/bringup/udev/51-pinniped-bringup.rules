@@ -1,0 +1,16 @@
+# Pinniped OS bring-up: let the logged-in user reach phones in fastboot and
+# adb over USB, so fastboot and adb work inside a distrobox or toolbox
+# without sudo. Containers share the host's /dev, so these rules go on the
+# HOST, not in the container: `pinniped-bringup host-setup` prints how.
+#
+# TAG+="uaccess" gives the user at the seat an ACL on the device node; it
+# has to run before 73-seat-late.rules, hence the 51- prefix.
+
+# Motorola: razr+ 2023 (zeekr) in fastboot, adb and recovery
+SUBSYSTEM=="usb", ATTR{idVendor}=="22b8", MODE="0660", TAG+="uaccess"
+# Google's IDs: generic fastboot, used by lk2nd, U-Boot and most phones
+SUBSYSTEM=="usb", ATTR{idVendor}=="18d1", MODE="0660", TAG+="uaccess"
+# OnePlus: OnePlus 6 and 6T
+SUBSYSTEM=="usb", ATTR{idVendor}=="2a70", MODE="0660", TAG+="uaccess"
+# Pine64 PinePhone and PineTab in their bootloaders
+SUBSYSTEM=="usb", ATTR{idVendor}=="1f3a", MODE="0660", TAG+="uaccess"

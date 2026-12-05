@@ -1,0 +1,93 @@
+#!/usr/bin/bash
+# Checks that every tool a bring-up session needs is in the toolbox.
+# The image build runs it and fails if anything is missing; so does CI.
+# `pinniped-bringup doctor` runs it too, with checks of the host side.
+set -uo pipefail
+
+failed=0
+check() {
+    local what="$1"
+    shift
+    local cmd
+    for cmd in "$@"; do
+        if ! command -v "${cmd}" > /dev/null 2>&1; then
+            echo "MISSING  ${what}: ${cmd}"
+            failed=1
+            return
+        fi
+    done
+    echo "ok       ${what}"
+}
+file_check() {
+    local what="$1" path="$2"
+    if [[ -e "${path}" ]]; then
+        echo "ok       ${what}"
+    else
+        echo "MISSING  ${what}: ${path}"
+        failed=1
+    fi
+}
+
+check "arm64 cross GCC" aarch64-linux-gnu-gcc aarch64-linux-gnu-ld aarch64-linux-gnu-objcopy
+check "LLVM toolchain" clang ld.lld llvm-ar llvm-nm llvm-objcopy llvm-strip
+check "Rust for kernel Rust" rustc bindgen
+check "kernel host tools" make bc bison flex perl pahole cpio depmod rsync lz4 zstd xz
+check "ccache, sparse, codespell" ccache sparse codespell
+check "Fedora packaging" rpmbuild rpmdev-setuptree fedpkg koji rpm2cpio
+check "device tree compiler" dtc fdtdump
+check "device tree schemas" dt-validate dt-mk-schema dt-doc-validate
+check "b4" b4 git
+# git send-email is a Perl script; it is usable when it is there and its
+# modules load. (Running it needs a repository, so compile it instead.)
+send_email="$(git --exec-path 2>/dev/null)/git-send-email"
+if [[ -x "${send_email}" ]] && perl -c "${send_email}" > /dev/null 2>&1; then
+    echo "ok       git send-email"
+else
+    echo "MISSING  git send-email: ${send_email}"
+    [[ -e "${send_email}" ]] && perl -c "${send_email}" 2>&1 | sed 's/^/           /' | head -n 5
+    failed=1
+fi
+check "Android boot images" mkbootimg unpack_bootimg repack_bootimg avbtool mkdtboimg
+check "adb and fastboot" adb fastboot
+check "sparse and super images" img2simg simg2img lpunpack lpmake lpdump
+check "32-bit ARM GCC (lk2nd)" arm-none-eabi-gcc arm-none-eabi-objcopy
+check "pmbootstrap" pmbootstrap
+check "QEMU arm64" qemu-system-aarch64 qemu-img qemu-aarch64-static
+check "bootc tooling" bootc ostree podman buildah skopeo cosign
+check "disk tools" mkfs.ext4 mkfs.vfat mkfs.erofs mksquashfs sgdisk parted mcopy
+check "USB and serial" lsusb picocom
+check "everyday tools" git gh jq just rg fd shellcheck tmux vim node npm pipx
+check "Pinniped helpers" pinniped-bringup
+
+edk2=""
+for f in /usr/share/edk2/aarch64/QEMU_EFI.fd /usr/share/edk2/aarch64/QEMU_EFI.silent.fd; do
+    [[ -e "${f}" ]] && edk2="${f}" && break
+done
+if [[ -n "${edk2}" ]]; then
+    echo "ok       arm64 UEFI firmware (${edk2})"
+else
+    echo "MISSING  arm64 UEFI firmware: no QEMU_EFI.fd under /usr/share/edk2/aarch64"
+    ls /usr/share/edk2/aarch64 2>/dev/null | sed 's/^/           /'
+    failed=1
+fi
+file_check "Homebrew seed" /usr/share/homebrew/.linuxbrew/bin/brew
+file_check "fastboot udev rules for the host" /usr/share/pinniped-os/bringup/udev/51-pinniped-bringup.rules
+
+# Claude Code is installed by the user in their home, never shipped in the
+# image (factory rule). A copy under $HOME is the user's own and fine.
+claude_path="$(command -v claude 2>/dev/null || true)"
+if [[ -n "${claude_path}" && "${claude_path}" != "${HOME}"/* ]]; then
+    echo "WRONG    claude is in the image at ${claude_path}; it must not be preinstalled"
+    failed=1
+elif [[ -d /usr/lib/node_modules/@anthropic-ai/claude-code || -d /usr/local/lib/node_modules/@anthropic-ai/claude-code ]]; then
+    echo "WRONG    @anthropic-ai/claude-code is in the image's node_modules; it must not be preinstalled"
+    failed=1
+else
+    echo "ok       Claude Code not in the image"
+fi
+
+if (( failed )); then
+    echo "Some bring-up tools are missing." >&2
+    exit 1
+fi
+echo "Every bring-up tool is here."

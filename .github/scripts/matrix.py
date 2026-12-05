@@ -9,13 +9,21 @@ Each [images.<id>] entry is one tag. `repo` names the registry repository
 and the build_files/ directory (default: the id). `platform` adds a platform
 overlay: build_files/platforms/<platform>/ runs after the image's own layer,
 and the tag gets a suffix, so [images.monk-droidc] with repo = "monk" and
-platform = "droidc" publishes monk:45-droidc.
+platform = "droidc" publishes monk:45-droidc. tags.py names every tag
+(docs/tags.md): the release tag, the dated tag and the base alias
+(monk:fedora-droidc).
+
+`publish = false` keeps an entry in CI (built, linted and checked on every
+pull request) without pushing it to the registry or the catalog, for images
+that haven't booted on their hardware yet.
 """
 
 import json
 import sys
 import tomllib
 from pathlib import Path
+
+import tags
 
 # Architecture name (Fedora's) -> container platform and native runner.
 ARCHES = {
@@ -43,11 +51,20 @@ def main(path: str = "images.toml") -> None:
         # "overlay" in the matrix: "platform" is already the container platform.
         overlay = cfg.get("platform", "")
         release = str(cfg["release"])
+        base = cfg["base"]
+        try:
+            tag = tags.release_tag(base, release, overlay)
+            alias = tags.alias_tag(base, release, overlay)
+        except tags.TagError as e:
+            sys.exit(f"{name}: {e}")
         common = {
             "id": name,
             "image": repo,
             "overlay": overlay,
-            "tag": f"{release}-{overlay}" if overlay else release,
+            "tag": tag,
+            # Floating tag for the current release of this base (tags.py).
+            "alias": alias,
+            "base": base,
             "pretty_name": cfg.get("pretty_name", repo.capitalize()),
             "description": cfg.get("description", ""),
             "base_image": cfg["base_mirror"] if cfg.get("base_digest") and cfg.get("base_mirror") else cfg["base_image"],
@@ -57,11 +74,14 @@ def main(path: str = "images.toml") -> None:
             "registry": cfg["registry"],
             # droidc overlays: the session tests/droidc-gate.sh must start.
             "session": cfg.get("session", ""),
+            "publish": cfg.get("publish", True),
         }
-        ref = (repo, common["tag"])
-        if ref in seen:
-            sys.exit(f"{name}: {repo}:{common['tag']} is already built by another entry")
-        seen.add(ref)
+        if not isinstance(common["publish"], bool):
+            sys.exit(f"{name}: publish must be true or false")
+        for t in (tag, alias):
+            if (repo, t) in seen:
+                sys.exit(f"{name}: {repo}:{t} is already built by another entry")
+            seen.add((repo, t))
         if overlay and not Path(f"build_files/platforms/{overlay}").is_dir():
             sys.exit(f"{name}: no build_files/platforms/{overlay}/ directory")
         if overlay == "droidc" and common["session"] not in SESSIONS:
@@ -70,7 +90,8 @@ def main(path: str = "images.toml") -> None:
             sys.exit(f"{name}: session only applies to droidc overlays")
         for arch in arches:
             build.append({**common, "arch": arch, **ARCHES[arch]})
-        merge.append({**common, "arches": " ".join(arches)})
+        if common["publish"]:
+            merge.append({**common, "arches": " ".join(arches)})
 
     print("build=" + json.dumps({"include": build}))
     print("merge=" + json.dumps({"include": merge}))

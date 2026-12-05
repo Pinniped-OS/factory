@@ -356,9 +356,21 @@ else
 fi
 
 [ "${BROWSER:-}" = /usr/libexec/pinniped-os/droidc-browser ] || P "BROWSER is '${BROWSER:-}'"
-# No Android here, so droidc open fails and droidc-browser prints the link.
-out=$(timeout 30 "${BROWSER:-false}" https://example.org/droidc-gate 2>&1) || P "BROWSER exited $?: $out"
-case "$out" in *https://example.org/droidc-gate*) ;; *) P "BROWSER lost the link: $out" ;; esac
+# No Android here: the link must appear before droidc open fails or times out.
+browser_log=$(mktemp)
+timeout 15 "${BROWSER:-false}" https://example.org/droidc-gate >/dev/null 2>"$browser_log" &
+browser_pid=$!
+sleep 1
+if grep -Fxq 'Opening on Android (or open it yourself): https://example.org/droidc-gate' "$browser_log"; then
+  wait "$browser_pid" || P "BROWSER failed or hung: $(cat "$browser_log")"
+  grep -Fxq 'Could not reach Android; open the link above.' "$browser_log" || P "BROWSER lost the fallback: $(cat "$browser_log")"
+else
+  kill "$browser_pid" 2>/dev/null || true
+  wait "$browser_pid" 2>/dev/null || true
+  P "BROWSER did not promptly print the link: $(cat "$browser_log")"
+fi
+cat "$browser_log"
+rm -f "$browser_log"
 for t in git gh rg jq make gcc node python3 ssh adb xdg-open flatpak; do
   command -v "$t" >/dev/null || P "$t is missing"
 done
