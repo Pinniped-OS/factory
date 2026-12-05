@@ -19,6 +19,16 @@ set -euo pipefail
 sessions=/usr/share/wayland-sessions
 
 if rpm -q phosh >/dev/null 2>&1; then
+    if [[ "${IMAGE_NAME}" == hooded ]]; then
+        # Fedora 45 Phosh supports --unlocked; idle locking settings don't
+        # affect startup. Keep the packaged session and override only its shell.
+        mkdir -p /etc/systemd/user/mobi.phosh.Shell.service.d
+        cat >/etc/systemd/user/mobi.phosh.Shell.service.d/10-droidc-unlocked.conf <<'UNIT'
+[Service]
+ExecStart=
+ExecStart=/usr/libexec/phosh --unlocked
+UNIT
+    fi
     entry=$(grep -lis '^DesktopNames=.*phosh' "${sessions}"/*.desktop | head -n 1 || true)
     if [[ -z "${entry}" ]]; then
         echo "No Phosh entry in ${sessions} to give droidc keys to. Sessions here:" >&2
