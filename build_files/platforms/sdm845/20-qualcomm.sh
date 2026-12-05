@@ -28,19 +28,33 @@ dnf -y install \
     alsa-ucm-mobility-sdm845 \
     alsa-utils
 
+# Fedora's sensor proxy has no SSC support. Replace it even if the image
+# already installed it, and select the Mobility SIG build explicitly.
+sensor_repo='copr:copr.fedorainfracloud.org:group_mobility:common'
+if rpm -q iio-sensor-proxy >/dev/null; then
+    dnf -y swap --from-repo="${sensor_repo}" iio-sensor-proxy iio-sensor-proxy
+else
+    dnf -y install --from-repo="${sensor_repo}" iio-sensor-proxy
+fi
+
 systemctl enable \
     rmtfs.service \
     tqftpserv.service \
     qbootctl.service \
     hexagonrpcd-sdsp.service \
-    bootmac-bluetooth.service \
-    msm-modem-uim-selection.service
+    bootmac-bluetooth.service
 
-# The sensor DSP's userspace libraries come from the phone, where
-# droid-juicer puts them (30-firmware.sh). Written after the install so the
-# package's own copy doesn't replace it.
-mkdir -p /usr/share/hexagonrpcd
-echo 'hexagonrpcd_fw_dir=/var/lib/droid-juicer/sensors' > /usr/share/hexagonrpcd/hexagonrpcd-sdsp.conf
+# The SIM slot selection runs before ModemManager. Its [Install] section
+# says RequiredBy=ModemManager.service, so `systemctl enable` would stop
+# ModemManager from starting whenever there is no SIM. ModemManager wants it
+# instead, through system_files/.../ModemManager.service.d.
+systemctl enable msm-modem-uim-selection.service
+rm -f /etc/systemd/system/ModemManager.service.requires/msm-modem-uim-selection.service
+rmdir --ignore-fail-on-non-empty /etc/systemd/system/ModemManager.service.requires 2>/dev/null || true
+
+# The sensor DSP's files come from the phone, where droid-juicer puts them
+# (30-firmware.sh). hexagonrpcd-sdsp serves them with -R, set in
+# system_files/.../hexagonrpcd-sdsp.service.d.
 
 # Voice calls on the OnePlus 6: the ALSA card and PCM device q6voiced routes
 # calls through. The 6T and Poco F1 need their own values, still unchecked.

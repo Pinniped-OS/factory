@@ -1,0 +1,21 @@
+#!/usr/bin/sh
+# Prepare droid-juicer's sensor tree for hexagonrpcd (see
+# hexagonrpcd-sdsp.service.d/10-pinniped-sensors.conf).
+set -eu
+
+dir=/var/lib/droid-juicer/sensors
+[ -d "${dir}" ] || exit 0
+
+# droid-juicer copies the registry 0600 root; hexagonrpcd runs as fastrpc.
+chgrp -R fastrpc "${dir}"
+chmod -R g+rX "${dir}"
+
+# hexagonrpcd serves <root>/sensors/sns_reg.conf; droid-juicer names the
+# file sns_reg_config.
+if [ -e "${dir}/sensors/sns_reg_config" ]; then
+    ln -sfn sns_reg_config "${dir}/sensors/sns_reg.conf"
+fi
+
+# hexagonrpcd serves the DSP's /sys/devices/soc0 from <root>/socinfo/. The
+# SLPI picks its per-board sensor config from these files.
+ln -sfn /sys/devices/soc0 "${dir}/socinfo"

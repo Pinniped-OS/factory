@@ -102,3 +102,58 @@ Both repositories use the same `main` ruleset:
   gather a batch, and allow checks 2 hours, since a full image build can
   take 90 minutes.
 - Repository admins may bypass.
+
+## Actions policy
+
+GitHub blocks `pull_request_target` on public repositories unless an
+Actions event policy allows it
+([enforced since December 2, 2026](https://github.blog/changelog/2026-11-02-pull_request_target-blocked-by-default-december-2/)).
+Without one, every pull request event ends Merge order in a startup
+failure, and a pull request's status only moves when a build finishes, a
+batch lands or the schedule fires.
+
+Each repository needs its own policy, under Settings, Actions, Policies:
+
+- Enforcement: active.
+- Workflow path: `.github/workflows/merge-order.yml` only, so the block
+  stays in place for every other workflow.
+- Restrict events, allowing every event Merge order uses, since the list is
+  the whole allowlist for that workflow: `pull_request_target`,
+  `workflow_run`, `push`, `merge_group`, `schedule`, `workflow_dispatch`
+  and `workflow_call`.
+
+Allowing the event is safe here because Merge order never checks out or
+runs a pull request's code: it runs the script from factory's `main`. Keep
+it that way.
+
+The same policy through the API, as the body of
+`POST /repos/{owner}/{repo}/actions/policies`:
+
+```json
+{
+  "name": "Allow pull_request_target for Merge order",
+  "enforcement": "active",
+  "conditions": {
+    "workflow_path": {
+      "include": [".github/workflows/merge-order.yml"],
+      "exclude": []
+    }
+  },
+  "rules": [
+    {
+      "type": "restrict_action_events",
+      "parameters": {
+        "allowed_events": [
+          "pull_request_target",
+          "workflow_run",
+          "push",
+          "merge_group",
+          "schedule",
+          "workflow_dispatch",
+          "workflow_call"
+        ]
+      }
+    }
+  ]
+}
+```

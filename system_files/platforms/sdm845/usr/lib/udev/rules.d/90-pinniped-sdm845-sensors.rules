@@ -1,0 +1,15 @@
+# SDM845 sensors: start hexagonrpcd when the sensor DSP's fastrpc node
+# appears, not once at boot. The unit's ConditionPathExists=/dev/fastrpc-sdsp
+# is checked a few seconds before the SLPI is up, so at boot it is skipped
+# and iio-sensor-proxy then finds no sensors. The node also reappears after
+# pinniped-sdm845-remoteproc.service restarts the SLPI on first boot.
+ACTION=="add", SUBSYSTEM=="misc", KERNEL=="fastrpc-sdsp", TAG+="systemd", ENV{SYSTEMD_WANTS}+="hexagonrpcd-sdsp.service"
+
+# The Mobility SIG's iio-sensor-proxy rules only ask libssc for the light
+# sensor and compass. Ask for the accelerometer and proximity sensor too.
+SUBSYSTEM=="misc", KERNEL=="fastrpc-sdsp", ENV{IIO_SENSOR_PROXY_TYPE}+="ssc-accel ssc-proximity"
+
+# OnePlus 6 accelerometer mount matrix, checked on the phone 2026-12-05:
+# upright reads "normal", face up reads "face-up". (postmarketOS's matrix
+# also flips Z, which reads face-down here.) The 6T and Poco F1 are untested.
+SUBSYSTEM=="misc", KERNEL=="fastrpc-sdsp", PROGRAM=="/usr/bin/grep -qaF oneplus,enchilada /proc/device-tree/compatible", ENV{ACCEL_MOUNT_MATRIX}="-1, 0, 0; 0, -1, 0; 0, 0, 1"
