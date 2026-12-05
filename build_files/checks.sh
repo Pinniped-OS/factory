@@ -29,6 +29,8 @@ done
 if [[ "${IMAGE_NAME}" == harbor || "${IMAGE_NAME}" == hooded ]]; then
     systemctl is-enabled --quiet bootc-fetch-apply-updates.timer \
         || fail "bootc-fetch-apply-updates.timer is not enabled"
+    rpm -q bazaar >/dev/null || fail "bazaar is not installed"
+    [[ ! -e /etc/yum.repos.d/pinniped-bazaar.repo ]] || fail "the Bazaar Copr repo file was left in the image"
     python3 "${CTX:-/ctx}/build_files/check-gtk-desktop.py" "${IMAGE_NAME}"
 fi
 

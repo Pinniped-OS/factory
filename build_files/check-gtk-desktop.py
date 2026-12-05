@@ -1,4 +1,8 @@
 #!/usr/bin/env python3
+"""Check Bazaar as the software center on Harbor and Hooded (factory#194).
+
+Usage: check-gtk-desktop.py harbor|hooded [applications-dir]
+"""
 import ast
 import configparser
 import os
@@ -19,25 +23,30 @@ if software.exists():
     desktop = configparser.ConfigParser(interpolation=None)
     desktop.read(software)
     if not desktop.getboolean("Desktop Entry", "NoDisplay", fallback=False):
-        sys.exit("GNOME Software is visible")
+        sys.exit("GNOME Software has a visible launcher")
 
-schema, key, desktop_name = (
-    ("org.gnome.shell", "favorite-apps", "GNOME")
-    if image == "harbor" else ("sm.puri.phosh", "favorites", "Phosh")
+schema, key = (
+    ("org.gnome.shell", "favorite-apps") if image == "harbor"
+    else ("sm.puri.phosh", "favorites")
 )
 with tempfile.TemporaryDirectory(prefix="gtk-desktop-check-") as tmp:
+    # No user settings, no session bus: only what the image ships.
     env = dict(os.environ, XDG_CONFIG_HOME=tmp, XDG_DATA_HOME=tmp,
-               XDG_CURRENT_DESKTOP=desktop_name, LC_ALL="C")
+               GSETTINGS_BACKEND="memory", LC_ALL="C")
     favorites = ast.literal_eval(subprocess.check_output(
         ["gsettings", "get", schema, key], env=env, text=True
     ))
-    if not isinstance(favorites, list) or bazaar not in favorites:
-        sys.exit("Favorites must include Bazaar")
+    if not isinstance(favorites, list):
+        sys.exit(f"{schema} {key} is not a list: {favorites!r}")
+    if image == "harbor" and bazaar not in favorites:
+        sys.exit(f"The GNOME dash favorites must include Bazaar: {favorites}")
     for favorite in favorites:
         if (not isinstance(favorite, str) or "/" in favorite
                 or not favorite.endswith(".desktop")
                 or not (applications / favorite).is_file()):
-            sys.exit(f"Invalid or missing favorite: {favorite!r}")
+            sys.exit(f"Favorite is not an installed desktop file: {favorite!r}")
+    if "org.gnome.Software.desktop" in favorites:
+        sys.exit("GNOME Software is still a favorite")
 
     for mime in ("application/vnd.flatpak.ref", "x-scheme-handler/appstream"):
         result = subprocess.check_output(["gio", "mime", mime], env=env, text=True)

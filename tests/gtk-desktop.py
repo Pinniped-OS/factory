@@ -1,4 +1,8 @@
 #!/usr/bin/env python3
+"""Test build_files/check-gtk-desktop.py against a fake image layout.
+
+Needs glib-compile-schemas, gsettings and gio (libglib2.0-bin).
+"""
 import os
 from pathlib import Path
 import subprocess
@@ -7,70 +11,90 @@ import tempfile
 
 checker = Path(__file__).resolve().parents[1] / "build_files/check-gtk-desktop.py"
 bazaar = "io.github.kolunmi.Bazaar.desktop"
+other = "other.desktop"
+entry = "[Desktop Entry]\nType=Application\nName={}\nExec=/bin/true %U\n"
+handled = ("application/vnd.flatpak.ref", "x-scheme-handler/appstream")
+
+
 with tempfile.TemporaryDirectory(prefix="gtk-desktop-test-") as tmp:
     root = Path(tmp)
     applications = root / "data/applications"
     applications.mkdir(parents=True)
     schemas = root / "schemas"
     schemas.mkdir()
-    (schemas / "test.gschema.xml").write_text(f"""<schemalist>
-      <schema id="org.gnome.shell" path="/org/gnome/shell/">
-        <key name="favorite-apps" type="as"><default>['{bazaar}']</default></key>
-      </schema>
-      <schema id="sm.puri.phosh" path="/sm/puri/phosh/">
-        <key name="favorites" type="as"><default>['{bazaar}']</default></key>
-      </schema>
-    </schemalist>""")
-    subprocess.run(["glib-compile-schemas", "--strict", str(schemas)], check=True)
-    desktop = applications / bazaar
-    desktop.write_text("[Desktop Entry]\nType=Application\nName=Bazaar\n"
-                       "Exec=/bin/true %U\nMimeType=application/vnd.flatpak.ref;"
-                       "x-scheme-handler/appstream;\n")
-    mimeapps = applications / "mimeapps.list"
-    mimeapps.write_text("[Default Applications]\n"
-                        f"application/vnd.flatpak.ref={bazaar};\n"
-                        f"x-scheme-handler/appstream={bazaar};\n")
-    (applications / "mimeinfo.cache").write_text(
-        "[MIME Cache]\n"
-        f"application/vnd.flatpak.ref={bazaar};\n"
-        f"x-scheme-handler/appstream={bazaar};\n"
-    )
+    schema_file = schemas / "test.gschema.xml"
+
+    def set_favorites(shell, phosh):
+        schema_file.write_text(f"""<schemalist>
+          <schema id="org.gnome.shell" path="/org/gnome/shell/">
+            <key name="favorite-apps" type="as"><default>{shell}</default></key>
+          </schema>
+          <schema id="sm.puri.phosh" path="/sm/puri/phosh/">
+            <key name="favorites" type="as"><default>{phosh}</default></key>
+          </schema>
+        </schemalist>""")
+        subprocess.run(["glib-compile-schemas", "--strict", str(schemas)], check=True)
+
+    def set_handlers(**overrides):
+        lines = "".join(f"{m}={overrides.get(m, bazaar)};\n" for m in handled)
+        (applications / "mimeapps.list").write_text(
+            f"[Default Applications]\n{lines}")
+
+    def setup():
+        for name in (bazaar, other):
+            (applications / name).write_text(entry.format(name))
+        (applications / "org.gnome.Software.desktop").unlink(missing_ok=True)
+        set_favorites(f"['{other}', '{bazaar}']", f"['{other}']")
+        set_handlers()
+
     env = dict(os.environ, GSETTINGS_SCHEMA_DIR=str(schemas),
-               GSETTINGS_BACKEND="memory", XDG_DATA_DIRS=str(root / "data"),
-               XDG_CONFIG_DIRS=str(root / "config"))
+               XDG_DATA_DIRS=str(root / "data"), XDG_CONFIG_DIRS=str(root / "config"))
 
     def check(image):
         return subprocess.run(["python3", str(checker), image, str(applications)],
                               env=env, text=True, capture_output=True)
 
-    for image in ("harbor", "hooded"):
+    def ok(image):
         result = check(image)
-        assert result.returncode == 0, result.stderr
-        desktop.unlink()
-        assert check(image).returncode != 0
-        desktop.write_text("[Desktop Entry]\nType=Application\nName=Bazaar\n"
-                           "Exec=/bin/true %U\nMimeType=application/vnd.flatpak.ref;"
-                           "x-scheme-handler/appstream;\n")
+        assert result.returncode == 0, f"{image}: {result.stderr}"
+
+    def fails(image, why):
+        result = check(image)
+        assert result.returncode != 0, f"{image}: expected a failure: {why}"
+        assert result.stderr.strip(), f"{image}: failed without a message: {why}"
+
+    for image in ("harbor", "hooded"):
+        setup()
+        ok(image)
+
+        (applications / bazaar).unlink()
+        fails(image, "Bazaar's desktop file is missing")
+        setup()
+
         software = applications / "org.gnome.Software.desktop"
-        software.write_text("[Desktop Entry]\nName=Software\n")
-        assert check(image).returncode != 0
-        software.write_text("[Desktop Entry]\nName=Software\nNoDisplay=true\n")
-        assert check(image).returncode == 0
-        software.unlink()
-        original = mimeapps.read_text()
-        (applications / "other.desktop").write_text(
-            "[Desktop Entry]\nType=Application\nName=Other\nExec=/bin/true %U\n"
-        )
-        mimeapps.write_text(original.replace(
-            f"x-scheme-handler/appstream={bazaar};", "x-scheme-handler/appstream=other.desktop;"
-        ))
-        assert check(image).returncode != 0
-        mimeapps.write_text(original)
-    schema_file = schemas / "test.gschema.xml"
-    schema_file.write_text(schema_file.read_text().replace(
-        f"['{bazaar}']", f"['{bazaar}', 'missing.desktop']"
-    ))
-    subprocess.run(["glib-compile-schemas", "--strict", str(schemas)], check=True)
-    assert check("harbor").returncode != 0
-    assert check("hooded").returncode != 0
+        software.write_text(entry.format("Software"))
+        fails(image, "GNOME Software has a visible launcher")
+        software.write_text(entry.format("Software") + "NoDisplay=true\n")
+        ok(image)
+        setup()
+
+        (applications / other).unlink()
+        fails(image, "a favorite is not installed")
+        setup()
+
+        set_handlers(**{"x-scheme-handler/appstream": other})
+        fails(image, "Bazaar is not the appstream: handler")
+        setup()
+        (applications / "mimeapps.list").write_text("[Default Applications]\n")
+        fails(image, "Bazaar is not the .flatpakref handler")
+
+    setup()
+    set_favorites(f"['{other}']", f"['{other}']")
+    fails("harbor", "the GNOME dash lacks Bazaar")
+    ok("hooded")
+    set_favorites(f"['org.gnome.Software.desktop', '{bazaar}']", f"['{other}']")
+    (applications / "org.gnome.Software.desktop").write_text(
+        entry.format("Software") + "NoDisplay=true\n")
+    fails("harbor", "GNOME Software is a favorite")
+
     print("GTK desktop checks passed")
