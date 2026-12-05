@@ -78,7 +78,7 @@ requests and on merge queue batches:
 
 | Repository | Check | What it covers |
 | --- | --- | --- |
-| factory | CI passed | Every image builds on every architecture, the signature test, and the merge order tests |
+| factory | CI passed | Every image builds on every architecture, Monk boots in an x86_64 VM, the signature test, and the merge order tests |
 | factory | Merge order | The pull request's turn |
 | packages | Specs checked | rpmlint and a source RPM for each changed package, and the spec check self-test |
 | packages | Merge order | The pull request's turn |
@@ -86,8 +86,9 @@ requests and on merge queue batches:
 Merge queue batches only build and test. Images are published from the
 push to `main` after a batch lands, as before.
 
-The boot gate (#29), which boots every image in a VM, will join
-**CI passed** once it exists, so the ruleset won't need to change.
+The VM boot gate (#29) is part of **CI passed**, so the ruleset doesn't
+change as it grows: for now the vm-boot job boots Monk on x86_64
+(tests/vm/boot.sh), and #183 adds the other images.
 
 ## Ruleset settings
 
