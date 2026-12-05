@@ -13,8 +13,30 @@ echo "kernel ${kver}"
 
 [[ -e "${mods}/vmlinuz" ]] || fail "no vmlinuz for ${kver}"
 [[ -e "${mods}/initramfs.img" ]] || fail "no initramfs for ${kver}"
-rpm -q --qf '%{VENDOR} %{PACKAGER}\n' kernel-core | grep -qi -e copr -e pocketblue \
-    || fail "kernel-core isn't the SDM845 kernel from Pocketblue's Copr"
+kernel_from="$(rpm -q --qf '%{VENDOR} %{PACKAGER}\n' kernel-core)"
+case "${SDM845_KERNEL:-copr}" in
+    copr)
+        grep -qi -e copr -e pocketblue <<<"${kernel_from}" \
+            || fail "kernel-core isn't the SDM845 kernel from Pocketblue's Copr: ${kernel_from}"
+        ;;
+    fedora)
+        grep -qi -e copr -e pocketblue <<<"${kernel_from}" \
+            && fail "SDM845_KERNEL=fedora, but kernel-core came from the Copr: ${kernel_from}"
+        grep -q '^Fedora Project' <<<"${kernel_from}" \
+            || fail "SDM845_KERNEL=fedora, but kernel-core isn't Fedora's: ${kernel_from}"
+        [[ "$(grep -c '^excludepkgs=kernel\*$' /usr/share/dnf5/repos.d/pocketblue.repo)" == 3 ]] \
+            || fail "SDM845_KERNEL=fedora, but the Pocketblue repos can still supply a kernel"
+        ;;
+    *) fail "SDM845_KERNEL must be copr or fedora, not '${SDM845_KERNEL}'" ;;
+esac
+grep -qx "SDM845_KERNEL=${SDM845_KERNEL:-copr}" /usr/share/pinniped-os/sdm845-kernel \
+    || fail "/usr/share/pinniped-os/sdm845-kernel doesn't record SDM845_KERNEL"
+if [[ -n "${SDM845_DEVICETREE:-}" ]]; then
+    cmp -s "${mods}/devicetree" "${mods}/dtb/qcom/${SDM845_DEVICETREE}.dtb" \
+        || fail "the deployment's devicetree isn't ${SDM845_DEVICETREE}.dtb"
+else
+    [[ ! -e "${mods}/devicetree" ]] || fail "devicetree is set but SDM845_DEVICETREE is empty"
+fi
 
 for board in sdm845-oneplus-enchilada sdm845-oneplus-fajita sdm845-xiaomi-beryllium-ebbg sdm845-xiaomi-beryllium-tianma; do
     [[ -s "${mods}/dtb/qcom/${board}.dtb" ]] || fail "no ${board}.dtb in ${mods}/dtb/qcom"
