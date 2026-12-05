@@ -27,6 +27,7 @@ for loc in de_DE.utf8 es_ES.utf8 ja_JP.utf8 pt_BR.utf8 zh_CN.utf8; do
 done
 
 if [[ "${IMAGE_NAME}" == hooded ]]; then
+    python3 "${CTX:-/ctx}/build_files/check-wallpapers.py"
     config=/etc/xdg-desktop-portal/phosh-portals.conf
     portals=/usr/share/xdg-desktop-portal/portals
     [[ -r "${config}" ]] || fail "missing ${config}"
