@@ -17,6 +17,9 @@ shell, published as OCI images you can install or `bootc switch` to.
 All are multi-arch, one tag covering x86_64 and aarch64 generic UEFI
 machines. On aarch64, Leopard runs the x86 Steam client under FEX. See
 [docs/variants.md](docs/variants.md) for what each one carries.
+Hooded uses greetd with the Phosh-styled phrog login screen, supporting
+multiple users with Phosh as the only desktop session. Harbor and Leopard
+use GDM.
 
 ## Tags
 

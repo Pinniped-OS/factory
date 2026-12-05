@@ -2,8 +2,8 @@
 # Hooded: the Phosh mobile shell for phones and small touch screens.
 #
 # Phosh replaces GNOME Shell; the apps are the adaptive GNOME ones.
-# GDM is the login screen, so the image works on any device and does not
-# assume a fixed user. Phosh is the only session installed, so GDM picks it.
+# GDM's GNOME Shell greeter brings a desktop session and a second login.
+# phrog uses Phosh's lock-screen UI with greetd and supports multiple users.
 set -euo pipefail
 
 dnf -y group install \
@@ -16,7 +16,8 @@ dnf -y group install \
 dnf -y install \
     phosh \
     phoc \
-    gdm \
+    greetd \
+    phrog \
     gnome-backgrounds \
     feedbackd \
     ModemManager \
@@ -76,6 +77,19 @@ echo "On-screen keyboard: ${osk}"
 echo "Wayland sessions:"
 ls /usr/share/wayland-sessions/
 
-systemctl enable gdm.service
+# GDM's own login screen needs GNOME Shell, which brings gnome.desktop (and
+# on some releases gnome-classic and the Xorg sessions) with it. On a phone
+# GDM would then start GNOME whenever a user's AccountsService record names
+# it, as one carried over from another image does. Phosh must be the only
+# session.
+find /usr/share/wayland-sessions /usr/share/xsessions -name '*.desktop' \
+    ! -name 'phosh.desktop' -print -delete 2>/dev/null || true
+sessions=$(find /usr/share/wayland-sessions /usr/share/xsessions -name '*.desktop' 2>/dev/null)
+if [[ "${sessions}" != "/usr/share/wayland-sessions/phosh.desktop" ]]; then
+    echo "Phosh must be the only session, found: ${sessions:-none}" >&2
+    exit 1
+fi
+
+systemctl enable phrog.service
 systemctl enable ModemManager.service || true
 systemctl set-default graphical.target
