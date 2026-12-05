@@ -52,11 +52,9 @@ systemctl enable msm-modem-uim-selection.service
 rm -f /etc/systemd/system/ModemManager.service.requires/msm-modem-uim-selection.service
 rmdir --ignore-fail-on-non-empty /etc/systemd/system/ModemManager.service.requires 2>/dev/null || true
 
-# The sensor DSP's userspace libraries come from the phone, where
-# droid-juicer puts them (30-firmware.sh). Written after the install so the
-# package's own copy doesn't replace it.
-mkdir -p /usr/share/hexagonrpcd
-echo 'hexagonrpcd_fw_dir=/var/lib/droid-juicer/sensors' > /usr/share/hexagonrpcd/hexagonrpcd-sdsp.conf
+# The sensor DSP's files come from the phone, where droid-juicer puts them
+# (30-firmware.sh). hexagonrpcd-sdsp serves them with -R, set in
+# system_files/.../hexagonrpcd-sdsp.service.d.
 
 # Voice calls on the OnePlus 6: the ALSA card and PCM device q6voiced routes
 # calls through. The 6T and Poco F1 need their own values, still unchecked.
