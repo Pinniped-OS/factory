@@ -44,7 +44,7 @@ trap 'kill "${qemu}" 2>/dev/null || true' EXIT
 fail() {
     echo "::error::$1"
     echo "--- key lines ---"
-    sed 's/\r//' "${LOG}" | grep -a -E 'Linux version|Kernel command line|composefs|bootc|systemd\[1\]: systemd|Welcome to|login:' | cut -c1-400 || true
+    sed 's/\r//' "${LOG}" | grep -a -E 'Linux version|Kernel command line|composefs|bootc|systemd\[1\]: systemd|Welcome to|login:|getty' | cut -c1-400 || true
     echo "--- last lines ---"
     sed 's/\r//' "${LOG}" | tail -n 120
     exit 1
@@ -61,6 +61,14 @@ while ((SECONDS < deadline)); do
     fi
     if grep -a -q 'login:' "${LOG}"; then
         break
+    fi
+    # Once systemd is up, a getty that hasn't printed a prompt within two
+    # minutes won't; stop waiting so the log shows why.
+    if [ -z "${multi_user_at:-}" ] && grep -a -q 'Reached target .*Multi-User System' "${LOG}"; then
+        multi_user_at=${SECONDS}
+    fi
+    if [ -n "${multi_user_at:-}" ] && ((SECONDS - multi_user_at > 120)); then
+        fail "Reached multi-user.target but no login prompt after 120s"
     fi
     sleep 5
 done

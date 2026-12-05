@@ -157,7 +157,14 @@ Kind=!*
 DHCP=yes
 CONF
 systemctl enable systemd-networkd systemd-resolved
-systemctl enable serial-getty@ttyS0.service || true
+systemctl enable serial-getty@ttyS0.service
+# The serial login has to work for the boot test. Show what systemd will
+# run there and check that agetty starts and links on musl.
+systemctl cat serial-getty@ttyS0.service | grep -E '^(ExecStart|Type|Restart)'
+getty_bin="$(systemctl cat serial-getty@ttyS0.service | sed -n 's/^ExecStart=-\{0,1\}\([^ ]*\).*/\1/p' | tail -n 1)"
+ls -la "${getty_bin}" "$(readlink -f "${getty_bin}")"
+"${getty_bin}" --version
+ldd "$(readlink -f "${getty_bin}")" || true
 
 # Signature policy for ghcr.io/pinniped-os, the same as every other image.
 CTX=/ctx bash /ctx/signing.sh
