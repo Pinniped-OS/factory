@@ -60,9 +60,13 @@ firmware, DTBs, overlays, U-Boot and Fedora's `config.txt` from the booted
 deployment to `/boot/efi` on each boot. Changed files are replaced individually
 using temporary files and the preceding versions are retained under
 `.pinniped-rpi-previous` on the ESP; this is not an atomic update of the entire
-firmware set. Keep a separate backup of local `config.txt` changes, which the
-sync replaces. To recover from a firmware regression, power off and restore
-the preceding files from that directory using another machine.
+firmware set. Each backup is the last version of that file that was replaced,
+so the directory can contain files from different releases and does not record
+newly added files. It is not a complete rollback snapshot. Keep a separate
+backup of the entire ESP, including local `config.txt` changes, which the sync
+replaces. To recover from a firmware regression, power off and restore that
+backup using another machine. The service runs only after Linux boots: selecting
+an older bootc deployment cannot by itself recover firmware that prevents boot.
 
 The QEMU `raspi4b` boot test and real-hardware tests on both Pi 4 and Pi 5 are
 deferred. In particular, neither this preparation procedure nor the Pi 5
