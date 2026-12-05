@@ -10,6 +10,8 @@
 #   (droidc docs/systemd-on-proot.md). Without it GNOME aborts at start.
 # - skopeo: copies and inspects images without running them, which works
 #   under droidc where podman and distrobox can't (see pinniped-droidc.sh).
+# - dconf and gsettings-desktop-schemas: lock and idle defaults on every
+#   droidc image, including those without GNOME Shell.
 #
 # Under droidc /usr is read-only, so these have to be in the image.
 set -euo pipefail
@@ -17,5 +19,7 @@ set -euo pipefail
 dnf -y install \
     android-tools \
     dbus-daemon \
+    dconf \
+    gsettings-desktop-schemas \
     skopeo \
     xdg-utils

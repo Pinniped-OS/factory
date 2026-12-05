@@ -22,6 +22,7 @@ dnf -y install \
     NetworkManager-wwan \
     iio-sensor-proxy \
     flatpak \
+    xdg-desktop-portal-wlr \
     gnome-software
 
 # Mobile extras. Fedora's package set moves between releases, so these are

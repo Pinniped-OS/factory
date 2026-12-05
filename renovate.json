@@ -15,6 +15,11 @@
   ],
   "packageRules": [
     {
+      "description": "Group GitHub Actions updates",
+      "matchManagers": ["github-actions"],
+      "groupName": "GitHub Actions"
+    },
+    {
       "description": "One PR per base bump, opened at once: quay.io drops a superseded digest within about a day, and CI must mirror it to ghcr.io before then",
       "matchDepNames": ["quay.io/fedora/fedora-bootc"],
       "groupName": "Fedora bootc base",
