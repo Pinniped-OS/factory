@@ -124,7 +124,6 @@ jobs:
               --source-imgref "containers-storage:${LOCAL}" \
               --target-imgref ghcr.io/pinniped-os/monk:spike-alpine \
               --filesystem ext4 --via-loopback --generic-image --wipe \
-              --karg systemd.journald.forward_to_console=1 \
               /output/disk.raw 2>&1 | tee out/install.log
           sudo chown "$(id -u):$(id -g)" out/disk.raw
           sfdisk -l out/disk.raw
