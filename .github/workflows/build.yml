@@ -44,6 +44,8 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - run: python3 -m unittest discover -s .github/scripts -p test_matrix.py -v
       - run: python3 -m unittest discover -s .github/scripts -p test_release_notes.py -v
+      - name: Test Raspberry Pi ESP sync
+        run: bash tests/rpi-esp-sync.sh
       - name: Test wallpaper defaults
         run: |
           sudo apt-get update
