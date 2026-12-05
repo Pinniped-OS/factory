@@ -17,6 +17,9 @@ shell, published as OCI images you can install or `bootc switch` to.
 All are multi-arch, one tag covering x86_64 and aarch64 generic UEFI
 machines. On aarch64, Leopard runs the x86 Steam client under FEX. See
 [docs/variants.md](docs/variants.md) for what each one carries.
+Hooded uses greetd with the Phosh-styled phrog login screen, supporting
+multiple users with Phosh as the only desktop session. Harbor and Leopard
+use GDM.
 
 ## Tags
 
@@ -35,8 +38,8 @@ machines. On aarch64, Leopard runs the x86 Steam client under FEX. See
   `monk:45-droidc`, `harbor:45-droidc` and `hooded:45-droidc` (aliases
   `monk:fedora-droidc` and so on). See [docs/droidc.md](docs/droidc.md).
 - `hooded:45-sdm845` boots Hooded natively on SDM845 phones (OnePlus 6, 6T,
-  Poco F1). It's built and checked in CI but not published until it has
-  booted on a phone. See [docs/sdm845.md](docs/sdm845.md).
+  Poco F1). It has booted on a OnePlus 6; the 6T and Poco F1 are untested.
+  See [docs/sdm845.md](docs/sdm845.md).
 - `monk:45-rpi` and `harbor:45-rpi` are aarch64 Raspberry Pi 4 and 5
   overlays. They are built but not published until both boards have been
   boot-tested.

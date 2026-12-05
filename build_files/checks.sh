@@ -34,6 +34,61 @@ fi
 
 if [[ "${IMAGE_NAME}" == hooded ]]; then
     python3 "${CTX:-/ctx}/build_files/check-wallpapers.py"
+    [[ "$(readlink -f /etc/systemd/system/display-manager.service)" == /usr/lib/systemd/system/phrog.service ]] \
+        || fail "display-manager.service does not resolve to phrog.service"
+    for service in gdm.service greetd.service; do
+        if systemctl is-enabled --quiet "${service}"; then
+            fail "${service} must not be enabled"
+        fi
+    done
+    for pkg in gdm gnome-shell; do
+        if rpm -q "${pkg}" >/dev/null 2>&1; then
+            echo "Installed packages requiring ${pkg}:" >&2
+            rpm -q --whatrequires "${pkg}" >&2 || true
+            fail "${pkg} must not be installed"
+        fi
+    done
+    python3 - <<'PY' || fail "phrog service, greetd config, or desktop entry is invalid"
+import configparser
+from pathlib import Path
+import shlex
+import sys
+import tomllib
+
+try:
+    unit = configparser.ConfigParser(interpolation=None, strict=False)
+    with open("/usr/lib/systemd/system/phrog.service") as f:
+        unit.read_file(f)
+    command = shlex.split(unit["Service"]["ExecStart"])
+    if Path(command[0]).name != "greetd":
+        raise ValueError("phrog.service must start greetd")
+    configs = [
+        arg.removeprefix("--config=")
+        for arg in command[1:]
+        if arg.startswith("--config=")
+    ]
+    for i, arg in enumerate(command[1:], 1):
+        if arg == "--config" and i + 1 < len(command):
+            configs.append(command[i + 1])
+    if len(configs) != 1:
+        raise ValueError("phrog.service must specify one greetd config")
+    with open(configs[0], "rb") as f:
+        config = tomllib.load(f)
+    greeter = shlex.split(config["default_session"]["command"])
+    if not greeter or Path(greeter[0]).name != "phrog-greetd-session":
+        raise ValueError("greetd must start phrog-greetd-session")
+    desktop = configparser.ConfigParser(interpolation=None)
+    with open("/usr/share/applications/mobi.phosh.Phrog.desktop") as f:
+        desktop.read_file(f)
+    if not desktop.getboolean("Desktop Entry", "NoDisplay", fallback=False):
+        raise ValueError("phrog must be hidden from the app grid")
+except (OSError, KeyError, ValueError, IndexError, configparser.Error) as e:
+    print(f"check failed: {e}", file=sys.stderr)
+    raise SystemExit(1)
+PY
+    sessions=$(find /usr/share/wayland-sessions /usr/share/xsessions -name '*.desktop' 2>/dev/null || true)
+    [[ "${sessions}" == /usr/share/wayland-sessions/phosh.desktop ]] \
+        || fail "Phosh must be the only session, found: ${sessions:-none}"
     config=/etc/xdg-desktop-portal/phosh-portals.conf
     portals=/usr/share/xdg-desktop-portal/portals
     [[ -r "${config}" ]] || fail "missing ${config}"
