@@ -17,6 +17,13 @@ if rpm -q phosh >/dev/null 2>&1; then
         || fail "no Phosh session entry"
     grep -qs '^X-Droidc-Exec=.*WLR_BACKENDS=wayland' /usr/share/wayland-sessions/*.desktop \
         || fail "Phosh session doesn't nest phoc in Selkie's compositor"
+    [[ -f /etc/phosh/phoc.ini ]] || fail "the nested phoc configuration is missing"
+    awk '
+        /^[[:space:]]*\[/ {
+            wl1 = ($0 ~ /^[[:space:]]*\[output:WL-1\][[:space:]]*$/)
+        }
+        wl1 && /^[[:space:]]*mode[[:space:]]*=/ { exit 1 }
+    ' /etc/phosh/phoc.ini || fail "the nested phoc configuration fixes the WL-1 mode"
 elif rpm -q gnome-shell >/dev/null 2>&1; then
     grep -qs '^X-Droidc-Renderer=screencast' /usr/share/wayland-sessions/gnome.desktop \
         || fail "GNOME session has no droidc keys"
