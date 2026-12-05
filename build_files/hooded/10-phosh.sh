@@ -74,17 +74,14 @@ if [[ -z "${osk}" ]]; then
 fi
 echo "On-screen keyboard: ${osk}"
 
-echo "Wayland sessions:"
-ls /usr/share/wayland-sessions/
-
-# GDM's own login screen needs GNOME Shell, which brings gnome.desktop (and
-# on some releases gnome-classic and the Xorg sessions) with it. On a phone
-# GDM would then start GNOME whenever a user's AccountsService record names
-# it, as one carried over from another image does. Phosh must be the only
-# session.
+# GNOME dependencies may ship session files. Phosh must be the only session
+# so a user record with a stale Session= (such as gnome from another image)
+# cannot select another desktop.
 find /usr/share/wayland-sessions /usr/share/xsessions -name '*.desktop' \
     ! -name 'phosh.desktop' -print -delete 2>/dev/null || true
-sessions=$(find /usr/share/wayland-sessions /usr/share/xsessions -name '*.desktop' 2>/dev/null)
+echo "Wayland sessions:"
+ls /usr/share/wayland-sessions/
+sessions=$(find /usr/share/wayland-sessions /usr/share/xsessions -name '*.desktop' 2>/dev/null || true)
 if [[ "${sessions}" != "/usr/share/wayland-sessions/phosh.desktop" ]]; then
     echo "Phosh must be the only session, found: ${sessions:-none}" >&2
     exit 1
