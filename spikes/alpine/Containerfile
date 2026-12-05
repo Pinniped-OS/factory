@@ -65,4 +65,6 @@ RUN --mount=type=bind,from=ctx,source=/,target=/ctx \
 
 LABEL containers.bootc=1 ostree.bootable=1
 
-RUN bootc container lint
+# /boot was a tmpfs during the build, so the image has no /boot at all.
+# bootc's composefs install empties /boot and fails if it is missing.
+RUN mkdir -p /boot && bootc container lint
