@@ -66,6 +66,38 @@ if [ ! -L /bin ] || [ ! -L /lib ]; then
     merge-usr
 fi
 if [ ! -L /bin ] || [ ! -L /lib ]; then echo "/usr is not merged" >&2; exit 1; fi
+# Nura's systemd is built for a merged bin, like Fedora's: its units run
+# /usr/bin/agetty and friends, while Alpine packages still put admin tools
+# in /usr/sbin, so serial-getty failed to exec and never showed a login.
+# Merge /usr/sbin into /usr/bin. A name in both is kept once, preferring
+# the real program over a BusyBox applet link.
+if [ ! -L /usr/sbin ]; then
+    bb="$(readlink -f /usr/bin/busybox)"
+    is_bb() { [ -L "$1" ] && [ "$(readlink -f "$1")" = "${bb}" ]; }
+    conflicts=()
+    for f in /usr/sbin/* /usr/sbin/.[!.]*; do
+        [ -e "${f}" ] || [ -L "${f}" ] || continue
+        n="${f##*/}"
+        b="/usr/bin/${n}"
+        if [ ! -e "${b}" ] && [ ! -L "${b}" ]; then
+            mv "${f}" "${b}"
+        elif is_bb "${f}" || [ "$(readlink -f "${f}")" = "$(readlink -f "${b}")" ] || cmp -s "${f}" "${b}"; then
+            rm -f "${f}"
+        elif is_bb "${b}"; then
+            rm -f "${b}"
+            mv "${f}" "${b}"
+        else
+            conflicts+=("${n}")
+        fi
+    done
+    if [ "${#conflicts[@]}" -ne 0 ]; then
+        echo "in both /usr/bin and /usr/sbin: ${conflicts[*]}" >&2
+        exit 1
+    fi
+    rmdir /usr/sbin
+    ln -s bin /usr/sbin
+fi
+test "$(readlink -f /sbin)" = /usr/bin
 # Busybox owns /sbin/init on Alpine; systemd must be PID 1.
 ln -sf ../lib/systemd/systemd /usr/sbin/init
 test "$(readlink -f /sbin/init)" = /usr/lib/systemd/systemd
