@@ -170,6 +170,35 @@ cosign verify --key keys/cosign.pub ghcr.io/pinniped-os/harbor:45
 Signing is keyed rather than keyless because podman and bootc can't yet
 check keyless signatures from GitHub Actions on the device.
 
+### SBOM and build provenance
+
+Each published image also carries, on every architecture's digest:
+
+- an SBOM: a CycloneDX JSON list of its packages (RPMs, plus Go, Python and
+  npm components Syft finds), attached as a cosign attestation signed with
+  the same key as the image. It lists packages, not every file.
+- a build provenance attestation from GitHub Actions, naming the workflow
+  run and commit that built it. The multi-arch tag's index has one too.
+
+Both attach to digests, so a retag of the same digest keeps them. The SBOM
+belongs to one architecture, so look up that architecture's digest first,
+then check the signature and print the SBOM:
+
+```bash
+digest="$(skopeo inspect --raw docker://ghcr.io/pinniped-os/harbor:45 \
+  | jq -r '.manifests[] | select(.platform.architecture == "amd64") | .digest')"
+cosign verify-attestation --key keys/cosign.pub --type cyclonedx \
+  "ghcr.io/pinniped-os/harbor@${digest}" | jq -r .payload | base64 -d | jq .predicate
+```
+
+To check where an image was built, for the tag's index or one
+architecture's digest:
+
+```bash
+gh attestation verify oci://ghcr.io/pinniped-os/harbor:45 --owner pinniped-os
+gh attestation verify "oci://ghcr.io/pinniped-os/harbor@${digest}" --owner pinniped-os
+```
+
 ## License
 
 [MIT](LICENSE)
