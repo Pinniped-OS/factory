@@ -1,0 +1,6 @@
+# SDM845 sensors: start hexagonrpcd when the sensor DSP's fastrpc node
+# appears, not once at boot. The unit's ConditionPathExists=/dev/fastrpc-sdsp
+# is checked a few seconds before the SLPI is up, so at boot it is skipped
+# and iio-sensor-proxy then finds no sensors. The node also reappears after
+# pinniped-sdm845-remoteproc.service restarts the SLPI on first boot.
+ACTION=="add", SUBSYSTEM=="misc", KERNEL=="fastrpc-sdsp", TAG+="systemd", ENV{SYSTEMD_WANTS}+="hexagonrpcd-sdsp.service"

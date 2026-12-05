@@ -39,6 +39,31 @@ for pkg in alsa-ucm-mobility-sdm845 hexagonrpc libssc bootmac q6voiced droid-jui
     rpm -q "${pkg}" >/dev/null || fail "${pkg} is not installed"
 done
 
+# Pocketblue's only device karg; bootc reads kargs.d at install and upgrade.
+grep -q '"init_on_alloc=0"' /usr/lib/bootc/kargs.d/10-sdm845.toml \
+    || fail "init_on_alloc=0 isn't in the SDM845 kargs.d"
+
+# No SIM must not keep ModemManager from starting.
+for d in /etc/systemd/system /usr/lib/systemd/system; do
+    [[ ! -e "${d}/ModemManager.service.requires/msm-modem-uim-selection.service" ]] \
+        || fail "ModemManager requires msm-modem-uim-selection (${d}), so it won't start without a SIM"
+done
+grep -qx 'Wants=msm-modem-uim-selection.service' /usr/lib/systemd/system/ModemManager.service.d/10-pinniped-uim-selection.conf \
+    || fail "ModemManager doesn't pull in msm-modem-uim-selection"
+
+# The IPA has to be bound before the modem boots, once /var has its firmware.
+[[ -x /usr/libexec/pinniped-os/sdm845-remoteproc-start ]] \
+    || fail "sdm845-remoteproc-start is missing or not executable"
+grep -q 'Before=.*ModemManager.service' /usr/lib/systemd/system/pinniped-sdm845-remoteproc.service \
+    || fail "pinniped-sdm845-remoteproc doesn't run before ModemManager"
+
+# The sensors need hexagonrpcd started when /dev/fastrpc-sdsp appears, not
+# at boot, and iio-sensor-proxy started after it.
+grep -q 'SYSTEMD_WANTS}+="hexagonrpcd-sdsp.service"' /usr/lib/udev/rules.d/90-pinniped-sdm845-sensors.rules \
+    || fail "no udev rule starts hexagonrpcd-sdsp for /dev/fastrpc-sdsp"
+grep -qx 'After=hexagonrpcd-sdsp.service' /usr/lib/systemd/system/iio-sensor-proxy.service.d/10-pinniped-sensors.conf \
+    || fail "iio-sensor-proxy isn't ordered after hexagonrpcd-sdsp"
+
 [[ "$(readlink /usr/lib/firmware/updates)" == /var/lib/firmware-extract ]] \
     || fail "/usr/lib/firmware/updates doesn't point at droid-juicer's output"
 if find /usr/lib/firmware -ipath '*qcom/sdm845/oneplus*' -print -quit | grep -q .; then

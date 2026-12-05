@@ -1,0 +1,38 @@
+#!/usr/bin/sh
+# Run by pinniped-sdm845-remoteproc.service once /var is mounted.
+#
+# 1. Bind the IPA (the modem's data path) if its probe failed earlier for
+#    want of ipa_fws.mbn. Only while the modem is down: the IPA has to be
+#    ready before the modem boots, and binding it under a running modem
+#    oopses the kernel.
+# 2. Start every remote processor that isn't running (ADSP, CDSP, SLPI,
+#    modem).
+
+modem_running=no
+for rp in /sys/class/remoteproc/remoteproc*; do
+    [ -e "$rp" ] || continue
+    if [ "$(cat "$rp/name")" = 4080000.remoteproc ] && [ "$(cat "$rp/state")" = running ]; then
+        modem_running=yes
+    fi
+done
+
+/usr/sbin/modprobe ipa 2>/dev/null || true
+for dev in /sys/bus/platform/devices/*.ipa; do
+    [ -e "$dev" ] || continue
+    [ -e "$dev/driver" ] && continue
+    if [ "$modem_running" = yes ]; then
+        echo "IPA $(basename "$dev") is unbound but the modem is already running; leaving it" >&2
+        continue
+    fi
+    echo "Binding IPA $(basename "$dev")"
+    echo "$(basename "$dev")" > /sys/bus/platform/drivers/ipa/bind \
+        || echo "IPA $(basename "$dev") failed to bind" >&2
+done
+
+for rp in /sys/class/remoteproc/remoteproc*; do
+    [ -e "$rp" ] || continue
+    [ "$(cat "$rp/state")" = running ] && continue
+    echo "Starting $(cat "$rp/name")"
+    echo start > "$rp/state" || echo "$(cat "$rp/name") failed to start" >&2
+done
+exit 0
