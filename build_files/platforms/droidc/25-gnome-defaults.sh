@@ -36,7 +36,14 @@ dconf update
 echo "Desktop defaults for droidc (profile ${profile}):"
 cat "${profile}"
 
-if rpm -q phosh >/dev/null 2>&1 || ! rpm -q gnome-shell >/dev/null 2>&1; then
+if rpm -q phosh >/dev/null 2>&1; then
+    install -m 0644 "${CTX}/build_files/platforms/droidc/90-pinniped-phosh.gschema.override" \
+        /usr/share/glib-2.0/schemas/
+    glib-compile-schemas --strict /usr/share/glib-2.0/schemas
+    exit 0
+fi
+
+if ! rpm -q gnome-shell >/dev/null 2>&1; then
     echo "No GNOME Shell session: no Shell-specific defaults to set"
     exit 0
 fi
