@@ -218,3 +218,27 @@ CONF
 printf 'L+ /etc/resolv.conf - - - - ../run/systemd/resolve/stub-resolv.conf\n' \
     > /usr/lib/tmpfiles.d/pinniped-resolv.conf
 printf '[composefs]\nenabled = yes\n[sysroot]\nreadonly = true\n' > /usr/lib/ostree/prepare-root.conf
+
+# bootc reads the image root through a sandbox that refuses absolute
+# symlinks (its lints fail with "a path led outside of the filesystem").
+# Alpine uses them, for BusyBox applets among others, so rewrite every
+# absolute link under /usr and /etc as the same path made relative.
+set +x
+n=0
+while IFS= read -r l; do
+    t="$(readlink "${l}")"
+    case "${t}" in
+        /*)
+            ln -sfn "$(realpath -s -m --relative-to="$(dirname "${l}")" "${t}")" "${l}"
+            n=$((n + 1))
+            ;;
+    esac
+done < <(find /usr /etc -xdev -type l)
+echo "rewrote ${n} absolute symlinks as relative"
+left="$(find /usr /etc -xdev -type l -exec sh -c 'case "$(readlink "$1")" in /*) echo "$1";; esac' _ {} \;)"
+if [ -n "${left}" ]; then
+    echo "${left}"
+    echo "absolute symlinks remain" >&2
+    exit 1
+fi
+set -x
