@@ -1,7 +1,18 @@
-# Pocketblue's Copr repositories, for the SDM845 kernel and the Qualcomm
+# Copr repositories for the SDM845 kernel and the Qualcomm
 # phone userspace Fedora doesn't ship (factory#12, packages#3, packages#10).
 # A lower priority number wins, so the sdm845 kernel replaces Fedora's.
 # A missing repository fails the build rather than quietly falling back.
+
+[copr:copr.fedorainfracloud.org:group_mobility:common]
+name=Fedora Mobility SIG Copr: common
+baseurl=https://download.copr.fedorainfracloud.org/results/@mobility/common/fedora-$releasever-$basearch/
+type=rpm-md
+gpgcheck=1
+gpgkey=https://download.copr.fedorainfracloud.org/results/@mobility/common/pubkey.gpg
+repo_gpgcheck=0
+enabled=1
+skip_if_unavailable=False
+includepkgs=iio-sensor-proxy
 
 [copr:copr.fedorainfracloud.org:pocketblue:common]
 name=Pocketblue Copr: common

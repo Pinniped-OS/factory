@@ -39,6 +39,12 @@ for pkg in alsa-ucm-mobility-sdm845 hexagonrpc libssc bootmac q6voiced droid-jui
     rpm -q "${pkg}" >/dev/null || fail "${pkg} is not installed"
 done
 
+sensor_repo='copr:copr.fedorainfracloud.org:group_mobility:common'
+[[ "$(dnf -q repoquery --installed --queryformat '%{from_repo}' iio-sensor-proxy)" == "${sensor_repo}" ]] \
+    || fail "iio-sensor-proxy isn't installed from the Mobility SIG Copr"
+readelf -d /usr/libexec/iio-sensor-proxy | grep -E '\(NEEDED\).*Shared library: \[libssc\.so(\.[0-9]+)*\]' >/dev/null \
+    || fail "iio-sensor-proxy isn't linked to libssc"
+
 # Pocketblue's only device karg; bootc reads kargs.d at install and upgrade.
 grep -q '"init_on_alloc=0"' /usr/lib/bootc/kargs.d/10-sdm845.toml \
     || fail "init_on_alloc=0 isn't in the SDM845 kargs.d"
