@@ -70,7 +70,7 @@ def package_text(package):
     return f"{name} {version}.{arch}"
 
 
-def render_notes(images, pull_requests):
+def render_notes(images, pull_requests, cutoff=None):
     lines = ["# Package changes", "", "Package inventories are for x86_64.", ""]
     for name, old, new in images:
         lines += [f"## {name}", ""]
@@ -99,6 +99,8 @@ def render_notes(images, pull_requests):
     for pr in pull_requests:
         title = re.sub(r"([\\`*_{}\[\]<>])", r"\\\1", pr["title"]).replace("\n", " ")
         lines.append(f"- {title} ([#{pr['number']}]({pr['html_url']}))")
+    if cutoff:
+        lines += ["", f"<!-- release-notes-cutoff: {cutoff} -->"]
     return "\n".join(lines) + "\n"
 
 
@@ -137,9 +139,17 @@ def main():
     releases = gh_pages(f"repos/{args.repository}/releases?per_page=100")
     previous = previous_release(releases, args.date)
     existing = any(release["tag_name"] == args.date for release in releases)
+    cutoff = dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
     query = f"repo:{args.repository} is:pr is:merged base:main"
     if previous:
-        query += f" merged:>={previous['published_at']}"
+        match = re.search(
+            r"<!-- release-notes-cutoff: (\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z) -->",
+            previous.get("body") or "",
+        )
+        start = match[1] if match else previous["published_at"]
+        query += f" merged:{start}..{cutoff}"
+    else:
+        query += f" merged:<={cutoff}"
     pages = json.loads(command(
         "gh", "api", "--method", "GET", "--paginate", "--slurp", "search/issues",
         "-f", f"q={query}", "-f", "per_page=100",
@@ -160,7 +170,7 @@ def main():
         old = package_list(f"{repo}:{prior}") if prior else None
         new = package_list(f"{repo}:{tag}")
         images.append((entry["id"], old, new))
-    Path(args.output).write_text(render_notes(images, prs))
+    Path(args.output).write_text(render_notes(images, prs, cutoff))
     Path(args.metadata).write_text(json.dumps({"exists": existing}))
 
 

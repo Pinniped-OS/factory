@@ -70,7 +70,8 @@ class GenerateNotes(unittest.TestCase):
                  "tag": "45-droidc", "arches": "x86_64 aarch64"}
         releases = [
             {"tag_name": "20261204", "draft": False, "prerelease": False,
-             "published_at": "2026-12-04T10:00:00Z"},
+             "published_at": "2026-12-04T10:00:00Z",
+             "body": "<!-- release-notes-cutoff: 2026-12-04T09:00:00Z -->"},
             {"tag_name": "20261205", "draft": False, "prerelease": False},
         ]
         commands = []
@@ -105,7 +106,11 @@ class GenerateNotes(unittest.TestCase):
             self.assertIn("`pkg 0:1-1.noarch` → `pkg 0:2-1.noarch`", output.read_text())
             self.assertIn("[#7](https://github.com/o/r/pull/7)", output.read_text())
             search = next(args for args in commands if "search/issues" in args)
-            self.assertIn("q=repo:o/r is:pr is:merged base:main merged:>=2026-12-04T10:00:00Z", search)
+            self.assertTrue(any(
+                arg.startswith("q=repo:o/r is:pr is:merged base:main merged:2026-12-04T09:00:00Z..")
+                for arg in search
+            ))
+            self.assertIn("<!-- release-notes-cutoff: ", output.read_text())
 
 
 if __name__ == "__main__":
