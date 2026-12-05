@@ -17,6 +17,7 @@ dnf -y install \
     phosh \
     phoc \
     gdm \
+    gnome-backgrounds \
     feedbackd \
     ModemManager \
     NetworkManager-wwan \
