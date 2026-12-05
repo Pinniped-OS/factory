@@ -49,6 +49,32 @@ Each variant is one `[images.<name>]` entry in `images.toml`, one
   the next image, not with `dnf`. The login screen is GDM, running the mobile
   shell as its greeter; how it behaves on a phone is not yet tested on a
   device. The Droidc and SDM845 overlays for Ribbon aren't built yet.
+- **Harbor**, **Hooded** and **Ribbon** use Bazaar, not GNOME Software, as their
+  software center, and so do their droidc and device overlays. It is part
+  of the image, so it works on first boot and under droidc (no systemd).
+  `build_files/gtk-bazaar.sh` installs Fedora's `bazaar` if there is one;
+  Fedora 45 has none, so it comes from the
+  [ublue-os packages Copr](https://copr.fedorainfracloud.org/coprs/ublue-os/packages/)
+  through `build_files/bazaar.repo`: GPG-checked, limited to `bazaar`, and
+  removed again after the install. Ringed, Harp, Elephant, Leopard and
+  Monk are unchanged.
+  - Harbor (and so Ribbon, which runs Harbor's install) leaves `gnome-software` out of its `gnome-desktop` group
+    install, where Fedora lists it as mandatory. If another package still
+    pulls it in, the build log names the packages that require it and the
+    launcher gets `NoDisplay=true`.
+  - Bazaar is the default for `.flatpakref` files and `appstream:` links
+    (`/usr/share/applications/mimeapps.list`). Its desktop file doesn't
+    claim `.flatpakrepo`, so those have no default handler; add a remote
+    with `flatpak remote-add`.
+  - Bazaar is a favorite in the GNOME dash on Harbor and Ribbon (in GNOME
+    Software's old place) and in Hooded's Phosh favorites (added to Phosh's defaults, and
+    in droidc's own list). Launchers that aren't installed are dropped.
+  - OS updates are unchanged: `bootc-fetch-apply-updates.timer` stays
+    enabled (the build checks it). Bazaar only manages Flatpaks.
+  - The build checks that Bazaar's desktop file exists, that GNOME Software
+    has no visible launcher, that favorites are installed desktop files and
+    that Bazaar handles the types above (`build_files/check-gtk-desktop.py`,
+    tested by `tests/gtk-desktop.py`).
 - **Ringed** installs Fedora's `kde-desktop` group and Discover with
   Flatpak, with Flathub as a system remote. Its login screen is Plasma
   Login Manager, as on Fedora KDE 45.
