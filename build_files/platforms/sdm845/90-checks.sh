@@ -33,8 +33,21 @@ done
 systemctl is-enabled --quiet "q6voiced@$(systemd-escape oneplus,enchilada).service" \
     || fail "q6voiced isn't enabled for the OnePlus 6"
 [[ -r /etc/q6voiced/oneplus,enchilada.conf ]] || fail "no q6voiced config for the OnePlus 6"
-grep -qx 'hexagonrpcd_fw_dir=/var/lib/droid-juicer/sensors' /usr/share/hexagonrpcd/hexagonrpcd-sdsp.conf \
-    || fail "hexagonrpcd doesn't look for the sensor libraries where droid-juicer puts them"
+hx_dropin=/usr/lib/systemd/system/hexagonrpcd-sdsp.service.d/10-pinniped-sensors.conf
+grep -qx 'ExecStart=/usr/bin/hexagonrpcd .* -R /var/lib/droid-juicer/sensors' "${hx_dropin}" \
+    || fail "hexagonrpcd doesn't serve the sensor files where droid-juicer puts them"
+grep -qx 'ExecStartPre=+-/usr/libexec/pinniped-os/sdm845-sensors-prepare' "${hx_dropin}" \
+    || fail "hexagonrpcd doesn't prepare the sensor files first"
+[[ -x /usr/libexec/pinniped-os/sdm845-sensors-prepare ]] || fail "sdm845-sensors-prepare isn't executable"
+grep -q 'ENV{IIO_SENSOR_PROXY_TYPE}+="ssc-accel ssc-proximity"' /usr/lib/udev/rules.d/90-pinniped-sdm845-sensors.rules \
+    || fail "iio-sensor-proxy isn't asked for the accelerometer and proximity sensor"
+grep -q 'ENV{ACCEL_MOUNT_MATRIX}=' /usr/lib/udev/rules.d/90-pinniped-sdm845-sensors.rules \
+    || fail "no accelerometer mount matrix for the OnePlus 6"
+wp_conf=/usr/share/wireplumber/wireplumber.conf.d/51-pinniped-sdm845.conf
+grep -q 'api.alsa.period-size = 4096' "${wp_conf}" && grep -q 'audio.format *= "S16LE"' "${wp_conf}" \
+    || fail "WirePlumber isn't set up for the ADSP (16-bit, 4096-frame periods)"
+grep -qx 'CriticalPowerAction=PowerOff' /etc/UPower/UPower.conf.d/50-pinniped-sdm845.conf \
+    || fail "UPower won't power off at critical battery"
 for pkg in alsa-ucm-mobility-sdm845 hexagonrpc libssc bootmac q6voiced droid-juicer qcom-firmware; do
     rpm -q "${pkg}" >/dev/null || fail "${pkg} is not installed"
 done
