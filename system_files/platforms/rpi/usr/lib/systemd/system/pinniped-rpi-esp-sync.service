@@ -1,0 +1,11 @@
+[Unit]
+Description=Synchronize Raspberry Pi firmware to the EFI system partition
+RequiresMountsFor=/boot/efi
+After=local-fs.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/libexec/pinniped-os/rpi-esp-sync
+
+[Install]
+WantedBy=multi-user.target

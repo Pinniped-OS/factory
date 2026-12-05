@@ -106,13 +106,30 @@ session = "wayland"
 session_compat = "phosh"
 arches = ["aarch64", "x86_64"]
 
+# Raspberry Pi 4 and 5: unpublished until both have booted on real hardware.
+[images.monk-rpi]
+repo = "monk"
+platform = "rpi"
+pretty_name = "Monk"
+description = "Pinniped OS Monk for Raspberry Pi 4 and 5"
+arches = ["aarch64"]
+publish = false
+
+[images.harbor-rpi]
+repo = "harbor"
+platform = "rpi"
+pretty_name = "Harbor"
+description = "Pinniped OS Harbor for Raspberry Pi 4 and 5"
+arches = ["aarch64"]
+publish = false
+
 # SDM845 phones (OnePlus 6, 6T, Poco F1) booting bootc natively through
-# U-Boot and EFI (docs/sdm845.md, factory#12). publish = false until it has
-# booted on a phone: CI builds and checks it but pushes nothing.
+# U-Boot and EFI (docs/sdm845.md, factory#12). Booted on a OnePlus 6 on
+# 2026-12-05; the 6T and Poco F1 are untested.
 [images.hooded-sdm845]
 repo = "hooded"
 platform = "sdm845"
 pretty_name = "Hooded"
 description = "Pinniped OS Hooded (Phosh) for SDM845 phones: OnePlus 6, 6T and Poco F1"
 arches = ["aarch64"]
-publish = false
+publish = true

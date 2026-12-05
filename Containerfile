@@ -57,7 +57,9 @@ RUN bootc container lint
 
 # -droidc tags: strip what droidc drops at unpack anyway.
 FROM bootc AS droidc-strip
+ARG IMAGE_NAME
 RUN --mount=type=bind,from=ctx,source=/,target=/ctx \
+    IMAGE_NAME="${IMAGE_NAME}" \
     /ctx/build_files/platforms/droidc/strip/boot.sh
 
 # Flatten, so the removed files aren't still in the base layers. This

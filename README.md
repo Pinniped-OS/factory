@@ -17,6 +17,9 @@ shell, published as OCI images you can install or `bootc switch` to.
 All are multi-arch, one tag covering x86_64 and aarch64 generic UEFI
 machines. On aarch64, Leopard runs the x86 Steam client under FEX. See
 [docs/variants.md](docs/variants.md) for what each one carries.
+Hooded uses greetd with the Phosh-styled phrog login screen, supporting
+multiple users with Phosh as the only desktop session. Harbor and Leopard
+use GDM.
 
 ## Tags
 
@@ -35,9 +38,44 @@ machines. On aarch64, Leopard runs the x86 Steam client under FEX. See
   `monk:45-droidc`, `harbor:45-droidc` and `hooded:45-droidc` (aliases
   `monk:fedora-droidc` and so on). See [docs/droidc.md](docs/droidc.md).
 - `hooded:45-sdm845` boots Hooded natively on SDM845 phones (OnePlus 6, 6T,
-  Poco F1). It's built and checked in CI but not published until it has
-  booted on a phone. See [docs/sdm845.md](docs/sdm845.md).
-- Every publish also gets a dated tag, such as `harbor:45-20261128`.
+  Poco F1). It has booted on a OnePlus 6; the 6T and Poco F1 are untested.
+  See [docs/sdm845.md](docs/sdm845.md).
+- `monk:45-rpi` and `harbor:45-rpi` are aarch64 Raspberry Pi 4 and 5
+  overlays. They are built but not published until both boards have been
+  boot-tested.
+- Every publish also gets a dated tag, such as `harbor:45-20261128`. Dated
+  tags last 90 days, and the newest 7 of each tag are always kept
+  ([docs/tags.md](docs/tags.md#how-long-tags-last)).
+
+### Preparing a Raspberry Pi ESP
+
+The Pi firmware must be on the disk's EFI system partition **before the first
+boot**; the boot-time sync service cannot bootstrap an empty ESP. After
+installing the image to a disk, mount its ESP on the build host and populate
+it from the same image (replace the image and mount path as appropriate):
+
+```bash
+sudo podman run --rm -v /path/to/mounted-esp:/target:rw \
+  localhost/monk:45-rpi /usr/libexec/pinniped-os/rpi-esp-sync \
+  /usr/lib/pinniped-rpi/firmware /target
+```
+
+Unmount the ESP cleanly before booting. The service synchronizes the Fedora
+firmware, DTBs, overlays, U-Boot and Fedora's `config.txt` from the booted
+deployment to `/boot/efi` on each boot. Changed files are replaced individually
+using temporary files and the preceding versions are retained under
+`.pinniped-rpi-previous` on the ESP; this is not an atomic update of the entire
+firmware set. Each backup is the last version of that file that was replaced,
+so the directory can contain files from different releases and does not record
+newly added files. It is not a complete rollback snapshot. Keep a separate
+backup of the entire ESP, including local `config.txt` changes, which the sync
+replaces. To recover from a firmware regression, power off and restore that
+backup using another machine. The service runs only after Linux boots: selecting
+an older bootc deployment cannot by itself recover firmware that prevents boot.
+
+The QEMU `raspi4b` boot test and real-hardware tests on both Pi 4 and Pi 5 are
+deferred. In particular, neither this preparation procedure nor the Pi 5
+boot chain has yet been validated on hardware.
 
 ## Switching an existing bootc or Atomic Fedora system
 
@@ -133,6 +171,35 @@ cosign verify --key keys/cosign.pub ghcr.io/pinniped-os/harbor:45
 
 Signing is keyed rather than keyless because podman and bootc can't yet
 check keyless signatures from GitHub Actions on the device.
+
+### SBOM and build provenance
+
+Each published image also carries, on every architecture's digest:
+
+- an SBOM: a CycloneDX JSON list of its packages (RPMs, plus Go, Python and
+  npm components Syft finds), attached as a cosign attestation signed with
+  the same key as the image. It lists packages, not every file.
+- a build provenance attestation from GitHub Actions, naming the workflow
+  run and commit that built it. The multi-arch tag's index has one too.
+
+Both attach to digests, so a retag of the same digest keeps them. The SBOM
+belongs to one architecture, so look up that architecture's digest first,
+then check the signature and print the SBOM:
+
+```bash
+digest="$(skopeo inspect --raw docker://ghcr.io/pinniped-os/harbor:45 \
+  | jq -r '.manifests[] | select(.platform.architecture == "amd64") | .digest')"
+cosign verify-attestation --key keys/cosign.pub --type cyclonedx \
+  "ghcr.io/pinniped-os/harbor@${digest}" | jq -r .payload | base64 -d | jq .predicate
+```
+
+To check where an image was built, for the tag's index or one
+architecture's digest:
+
+```bash
+gh attestation verify oci://ghcr.io/pinniped-os/harbor:45 --owner pinniped-os
+gh attestation verify "oci://ghcr.io/pinniped-os/harbor@${digest}" --owner pinniped-os
+```
 
 ## License
 

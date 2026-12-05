@@ -17,6 +17,13 @@ if rpm -q phosh >/dev/null 2>&1; then
         || fail "no Phosh session entry"
     grep -qs '^X-Droidc-Exec=.*WLR_BACKENDS=wayland' /usr/share/wayland-sessions/*.desktop \
         || fail "Phosh session doesn't nest phoc in Selkie's compositor"
+    [[ -f /etc/phosh/phoc.ini ]] || fail "the nested phoc configuration is missing"
+    awk '
+        /^[[:space:]]*\[/ {
+            wl1 = ($0 ~ /^[[:space:]]*\[output:WL-1\][[:space:]]*$/)
+        }
+        wl1 && /^[[:space:]]*mode[[:space:]]*=/ { exit 1 }
+    ' /etc/phosh/phoc.ini || fail "the nested phoc configuration fixes the WL-1 mode"
 elif rpm -q gnome-shell >/dev/null 2>&1; then
     grep -qs '^X-Droidc-Renderer=screencast' /usr/share/wayland-sessions/gnome.desktop \
         || fail "GNOME session has no droidc keys"
@@ -44,6 +51,25 @@ trap 'rm -rf "${config}"' EXIT
     gsettings get org.gnome.desktop.session idle-delay)" == 'uint32 0' ]] \
     || fail "idle-delay must default to zero (Android owns screen-off)"
 
+if rpm -q phosh >/dev/null 2>&1; then
+    favorites=$(env GSETTINGS_BACKEND=dconf DCONF_PROFILE=user XDG_CONFIG_HOME="${config}" \
+        gsettings get sm.puri.phosh favorites) || fail "cannot read Phosh favorites"
+    python3 - "${favorites}" <<'PY' || fail "Phosh favorites must resolve to installed desktop files"
+import ast
+import pathlib
+import sys
+
+favorites = ast.literal_eval(sys.argv[1])
+if not isinstance(favorites, list) or not favorites:
+    sys.exit("Phosh favorites must be a non-empty list")
+for favorite in favorites:
+    if not isinstance(favorite, str) or "/" in favorite or not favorite.endswith(".desktop"):
+        sys.exit(f"Invalid Phosh favorite: {favorite!r}")
+    if not (pathlib.Path("/usr/share/applications") / favorite).is_file():
+        sys.exit(f"Missing Phosh favorite: {favorite}")
+PY
+fi
+
 # No systemd here, so the first login adds Flathub as a user remote.
 grep -q 'remote-add --user' /etc/profile.d/pinniped-droidc.sh \
     || fail "the droidc login script doesn't add Flathub"
@@ -51,6 +77,16 @@ grep -q 'remote-add --user' /etc/profile.d/pinniped-droidc.sh \
 if [[ "${IMAGE_NAME}" == hooded ]]; then
     [[ "${DROIDC_SESSION_COMPAT:-none}" == phosh ]] \
         || fail "Hooded needs the Phosh session label compatibility shim"
+    dropin=/etc/systemd/user/mobi.phosh.Shell.service.d/10-droidc-unlocked.conf
+    [[ -f /usr/lib/systemd/user/mobi.phosh.Shell.service ]] \
+        || fail "the Phosh shell service is missing"
+    [[ -f "${dropin}" ]] || fail "the Phosh unlocked-start drop-in is missing"
+    for line in '[Service]' 'ExecStart=' 'ExecStart=/usr/libexec/phosh --unlocked'; do
+        grep -Fxq "${line}" "${dropin}" \
+            || fail "the Phosh shell service must start unlocked (the guest has no unlock password)"
+    done
+    /usr/libexec/phosh --help | grep -q -- '--unlocked' \
+        || fail "Phosh no longer supports --unlocked"
 fi
 
 echo "droidc checks passed"
