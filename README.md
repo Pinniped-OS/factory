@@ -8,6 +8,7 @@ shell, published as OCI images you can install or `bootc switch` to.
 | --- | --- | --- |
 | Monk | Terminal only, no desktop | `ghcr.io/pinniped-os/monk:45` |
 | Harbor | GNOME desktop | `ghcr.io/pinniped-os/harbor:45` |
+| Ribbon | GNOME Mobile, GNOME Shell for phones and tablets | `ghcr.io/pinniped-os/ribbon:45` |
 | Ringed | KDE Plasma desktop | `ghcr.io/pinniped-os/ringed:45` |
 | Hooded | Phosh mobile shell for phones and tablets | `ghcr.io/pinniped-os/hooded:45` |
 | Harp | Plasma Mobile for phones and tablets | `ghcr.io/pinniped-os/harp:45` |
@@ -18,8 +19,8 @@ All are multi-arch, one tag covering x86_64 and aarch64 generic UEFI
 machines. On aarch64, Leopard runs the x86 Steam client under FEX. See
 [docs/variants.md](docs/variants.md) for what each one carries.
 Hooded uses greetd with the Phosh-styled phrog login screen, supporting
-multiple users with Phosh as the only desktop session. Harbor and Leopard
-use GDM.
+multiple users with Phosh as the only desktop session. Harbor, Ribbon and
+Leopard use GDM.
 
 ## Tags
 

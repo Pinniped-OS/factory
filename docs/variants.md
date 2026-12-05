@@ -7,6 +7,7 @@ Every Pinniped OS image is named for a pinniped. These names are final
 | --- | --- | --- | --- | --- | --- |
 | Monk | `monk` | Terminal only, no desktop | servers, VMs, containers, droidc | x86_64, aarch64 | console |
 | Harbor | `harbor` | GNOME desktop | desktop, laptop, tablet | x86_64, aarch64 | GDM |
+| Ribbon | `ribbon` | GNOME Mobile (GNOME Shell for phones) | phone, tablet | x86_64, aarch64 | GDM |
 | Ringed | `ringed` | KDE Plasma desktop | desktop, laptop | x86_64, aarch64 | Plasma Login Manager |
 | Hooded | `hooded` | Phosh mobile shell | phone, tablet | x86_64, aarch64 | greetd + phrog |
 | Harp | `harp` | Plasma Mobile | phone, tablet | x86_64, aarch64 | SDDM |
@@ -25,6 +26,29 @@ Each variant is one `[images.<name>]` entry in `images.toml`, one
 
 ## Notes per variant
 
+- **Ribbon** is Harbor with GNOME Shell's mobile (phone and tablet) shell. That
+  shell isn't merged upstream. The Fedora Mobility SIG packages it in the Copr
+  [`@mobility/gnome-mobile`](https://copr.fedorainfracloud.org/coprs/g/mobility/gnome-mobile/),
+  the same one Pocketblue's gnome-mobile desktop uses. `build_files/ribbon/`
+  runs Harbor's install script, so Ribbon gets Harbor's GNOME package set
+  and GDM, then makes sure the Copr's `gnome-shell`, `gnome-shell-common`,
+  `mutter`, `mutter-common` and `gnome-settings-daemon` replace Fedora's. Those five are the
+  only packages the repository file
+  (`system_files/ribbon/usr/share/dnf5/repos.d/gnome-mobile.repo`, kept in the
+  image, signature checked) may provide, and its priority makes it win over
+  Fedora's builds. GNOME Classic is removed, so GNOME is the only session. The
+  on-screen keyboard is GNOME Shell's own, and the Copr's shell ships the phone
+  policy (modal dialogs maximised, power button blanks the screen).
+  **Risk:** the Copr tracks an out-of-tree fork, so a Fedora GNOME update can
+  land before the Copr catches up, and the Copr can change or stop building.
+  `build_files/ribbon/90-checks.sh` fails the build, so nothing publishes, if
+  those five aren't the Copr's (vendor, signing key), aren't one build, or
+  aren't the same GNOME major version as the Fedora `gnome-session`, `gdm`
+  and `gnome-control-center`, or if `dnf check` finds a problem. Bootc images
+  update as a whole image, so an installed Ribbon moves to a newer shell with
+  the next image, not with `dnf`. The login screen is GDM, running the mobile
+  shell as its greeter; how it behaves on a phone is not yet tested on a
+  device. The Droidc and SDM845 overlays for Ribbon aren't built yet.
 - **Ringed** installs Fedora's `kde-desktop` group and Discover with
   Flatpak, with Flathub as a system remote. Its login screen is Plasma
   Login Manager, as on Fedora KDE 45.
