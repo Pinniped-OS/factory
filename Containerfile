@@ -80,5 +80,17 @@ LABEL containers.droidc.session="Phosh:GNOME" \
 
 FROM droidc-${DROIDC_SESSION_COMPAT} AS droidc
 
+# The bootc image's package list, for CI to keep as an artifact and diff
+# (--target package-list --output type=local). packages.txt is in
+# release_notes.py's format; signers.txt adds each package's signing key.
+FROM bootc AS package-list-build
+RUN mkdir /package-list && \
+    rpm -qa --qf '%{NAME} %{EPOCHNUM}:%{VERSION}-%{RELEASE}.%{ARCH}\n' | sort > /package-list/packages.txt && \
+    rpm -qa --qf '%{NAME}.%{ARCH} %|RSAHEADER?{%{RSAHEADER:pgpsig}}:{%|DSAHEADER?{%{DSAHEADER:pgpsig}}:{none}|}|\n' \
+        | sort > /package-list/signers.txt
+
+FROM scratch AS package-list
+COPY --from=package-list-build /package-list/ /
+
 # Last, so a build with no --target is the bootable image.
 FROM bootc
