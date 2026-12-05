@@ -1,0 +1,41 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+source_dir="${1:-/usr/lib/pinniped-rpi/firmware}"
+esp="${2:-/boot/efi}"
+if [[ $# -ne 0 && $# -ne 2 ]]; then
+    echo "Usage: $0 [FIRMWARE_DIR MOUNTED_ESP]" >&2
+    exit 2
+fi
+if [[ $# -eq 0 ]] && ! mountpoint -q "${esp}"; then
+    echo "ESP is not mounted at ${esp}" >&2
+    exit 1
+fi
+[[ -d "${source_dir}" && -d "${esp}" ]] || { echo "Missing firmware directory or ESP" >&2; exit 1; }
+
+temp=
+trap '[[ -z "${temp}" ]] || rm -f -- "${temp}"' EXIT
+while IFS= read -r -d '' source; do
+    relative="${source#"${source_dir}"/}"
+    target="${esp}/${relative}"
+    if [[ -f "${target}" ]] && cmp -s "${source}" "${target}"; then
+        continue
+    fi
+    mkdir -p "$(dirname "${target}")"
+    if [[ -f "${target}" ]]; then
+        backup="${esp}/.pinniped-rpi-previous/${relative}"
+        mkdir -p "$(dirname "${backup}")"
+        temp="$(mktemp "${backup}.tmp.XXXXXX")"
+        cp -- "${target}" "${temp}"
+        sync -f "${temp}"
+        mv -f -- "${temp}" "${backup}"
+        temp=
+        sync -f "$(dirname "${backup}")"
+    fi
+    temp="$(mktemp "${target}.tmp.XXXXXX")"
+    cp -- "${source}" "${temp}"
+    sync -f "${temp}"
+    mv -f -- "${temp}" "${target}"
+    temp=
+    sync -f "$(dirname "${target}")"
+done < <(find "${source_dir}" -type f -print0)
