@@ -1,0 +1,76 @@
+name: Workflow and shell lint
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  merge_group:
+
+permissions: {}
+
+jobs:
+  actionlint:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    continue-on-error: ${{ vars.ENFORCE != 'true' }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - name: Install actionlint
+        run: go install github.com/rhysd/actionlint/cmd/actionlint@v1.7.12
+      - name: Check workflows
+        env:
+          ENFORCE: ${{ vars.ENFORCE }}
+        run: |
+          status=0
+          "$(go env GOPATH)/bin/actionlint" -color || status=$?
+          if [ "$status" -ne 0 ]; then
+            if [ "$ENFORCE" = true ]; then exit "$status"; fi
+            echo "::warning::actionlint reported findings or failed (report-only)"
+          fi
+
+  zizmor:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    continue-on-error: ${{ vars.ENFORCE != 'true' }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: taiki-e/install-action@073e1fd0bc889c9aee68dbaaa927cde1b5653a83 # v2.90.11
+        with:
+          tool: zizmor
+          fallback: none
+      - name: Audit workflows
+        env:
+          ENFORCE: ${{ vars.ENFORCE }}
+        run: |
+          status=0
+          zizmor --offline --format=github .github/workflows || status=$?
+          if [ "$status" -ne 0 ]; then
+            if [ "$ENFORCE" = true ]; then exit "$status"; fi
+            echo "::warning::zizmor reported findings or failed (report-only)"
+          fi
+
+  shellcheck:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    continue-on-error: ${{ vars.ENFORCE != 'true' }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - name: Check shell scripts
+        env:
+          ENFORCE: ${{ vars.ENFORCE }}
+        run: |
+          status=0
+          git ls-files -z -- '*.sh' | xargs -0 -r shellcheck || status=$?
+          if [ "$status" -ne 0 ]; then
+            if [ "$ENFORCE" = true ]; then exit "$status"; fi
+            echo "::warning::shellcheck reported findings or failed (report-only)"
+          fi
