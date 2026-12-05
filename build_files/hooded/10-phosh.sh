@@ -48,6 +48,8 @@ optional=(
 )
 dnf -y install --skip-unavailable "${optional[@]}"
 
+glib-compile-schemas --strict /usr/share/glib-2.0/schemas
+
 missing=()
 for pkg in "${optional[@]}"; do
     rpm -q "${pkg}" >/dev/null 2>&1 || missing+=("${pkg}")
