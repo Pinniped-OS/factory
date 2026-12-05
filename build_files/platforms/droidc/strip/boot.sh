@@ -49,6 +49,10 @@ left="$(rpm -qa --qf '[%{=NAME} %{FILENAMES}\n]' | awk '$2 ~ "^/usr/lib/(modules
 [[ -z "${left}" ]] || fail "packages still own kernel or firmware files: ${left//$'\n'/ }"
 rpm -q kernel-core >/dev/null 2>&1 && fail "kernel-core is still installed"
 
+if [[ "${IMAGE_NAME}" == hooded ]]; then
+    python3 "${CTX:-/ctx}/build_files/check-wallpapers.py"
+fi
+
 echo "After:"
 du -sh /usr /sysroot 2>/dev/null || true
 echo "Kernel and firmware stripped for droidc"
