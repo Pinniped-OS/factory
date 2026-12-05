@@ -1,6 +1,7 @@
 """Tests for the published image vulnerability scan."""
 
 import io
+import hashlib
 import json
 import subprocess
 import tempfile
@@ -36,11 +37,13 @@ class Scan(unittest.TestCase):
         def run(command, **kwargs):
             commands.append(command)
             if command[:2] == ["skopeo", "inspect"]:
-                return subprocess.CompletedProcess(command, 0, "", "")
+                return subprocess.CompletedProcess(command, 0, b"manifest", b"")
             if command[1] == "image":
                 path = Path(command[command.index("--output") + 1])
                 path.write_text(json.dumps({
-                    "Results": [{"Target": "image (fedora 45)", "Vulnerabilities": [{"id": "CVE"}]}],
+                    "Results": [{"Target": "image (fedora 45)", "Vulnerabilities": [
+                        {"id": "CVE", "PkgPath": "app/requirements.txt"},
+                    ]}],
                 }))
             return subprocess.CompletedProcess(command, 0)
 
@@ -50,17 +53,22 @@ class Scan(unittest.TestCase):
             report = json.loads((Path(temp) / "combined.json").read_text())
             self.assertEqual([r["Target"] for r in report["Results"]],
                              ["x86_64/image (fedora 45)", "aarch64/image (fedora 45)"])
+            self.assertEqual([r["Vulnerabilities"][0]["PkgPath"] for r in report["Results"]],
+                             ["x86_64/app/requirements.txt", "aarch64/app/requirements.txt"])
             self.assertIn("x86_64: 1", summary.getvalue())
             self.assertIn("aarch64: 1", summary.getvalue())
             self.assertEqual([c[c.index("--platform") + 1] for c in commands if "--platform" in c],
                              ["linux/amd64", "linux/arm64"])
             self.assertTrue(all(c[c.index("--exit-code") + 1] == "0" for c in commands if "--exit-code" in c))
+            digest = hashlib.sha256(b"manifest").hexdigest()
+            self.assertEqual([c[-1] for c in commands if "--platform" in c],
+                             [f"ghcr.io/test/image@sha256:{digest}"] * 2)
             self.assertEqual(commands[-1][:2], ["trivy", "convert"])
 
     def test_missing_and_inaccessible_tags_are_skipped(self):
         for error in ("manifest unknown", "name unknown", "invalid status code from registry 403 (Forbidden)"):
             with self.subTest(error=error), tempfile.TemporaryDirectory() as temp:
-                result = subprocess.CompletedProcess([], 1, "", error)
+                result = subprocess.CompletedProcess([], 1, b"", error.encode())
                 with patch("scan_images.subprocess.run", return_value=result) as run:
                     summary = io.StringIO()
                     self.assertFalse(scan_images.scan("ghcr.io/test/image:45", ["x86_64"], Path(temp), summary))
@@ -69,11 +77,11 @@ class Scan(unittest.TestCase):
 
     def test_registry_and_scan_errors_are_not_hidden(self):
         with tempfile.TemporaryDirectory() as temp:
-            with patch("scan_images.subprocess.run", return_value=subprocess.CompletedProcess([], 1, "", "timeout")):
+            with patch("scan_images.subprocess.run", return_value=subprocess.CompletedProcess([], 1, b"", b"timeout")):
                 with self.assertRaisesRegex(RuntimeError, "timeout"):
                     scan_images.scan("ghcr.io/test/image:45", ["x86_64"], Path(temp), io.StringIO())
             with patch("scan_images.subprocess.run", side_effect=[
-                subprocess.CompletedProcess([], 0, "", ""),
+                subprocess.CompletedProcess([], 0, b"manifest", b""),
                 subprocess.CalledProcessError(1, "trivy"),
             ]):
                 with self.assertRaises(subprocess.CalledProcessError):

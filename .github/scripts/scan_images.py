@@ -2,6 +2,7 @@
 """Build the stable scan matrix and scan one tag on its listed architectures."""
 
 import contextlib
+import hashlib
 import io
 import json
 import os
@@ -28,10 +29,10 @@ def scan_matrix():
 def scan(ref, arches, directory, summary):
     inspected = subprocess.run(
         ["skopeo", "inspect", "--raw", f"docker://{ref}"],
-        text=True, capture_output=True,
+        capture_output=True,
     )
     if inspected.returncode:
-        error = inspected.stderr.strip()
+        error = inspected.stderr.decode(errors="replace").strip()
         if any(message in error.lower() for message in (
             "manifest unknown", "name unknown", "invalid status code from registry 403",
         )):
@@ -40,6 +41,8 @@ def scan(ref, arches, directory, summary):
             return False
         raise RuntimeError(f"Unable to inspect {ref}: {error}")
 
+    digest = hashlib.sha256(inspected.stdout).hexdigest()
+    digest_ref = f"{ref.rsplit(':', 1)[0]}@sha256:{digest}"
     reports = []
     counts = []
     for arch in arches:
@@ -48,7 +51,7 @@ def scan(ref, arches, directory, summary):
         subprocess.run(
             ["trivy", "image", "--image-src", "remote", "--platform", platform,
              "--scanners", "vuln", "--exit-code", "0", "--format", "json",
-             "--timeout", "30m", "--output", str(report_path), ref],
+             "--timeout", "30m", "--output", str(report_path), digest_ref],
             check=True,
         )
         report = json.loads(report_path.read_text())
@@ -56,6 +59,9 @@ def scan(ref, arches, directory, summary):
         counts.append((arch, sum(len(result.get("Vulnerabilities") or []) for result in results)))
         for result in results:
             result["Target"] = f"{arch}/{result['Target']}"
+            for vulnerability in result.get("Vulnerabilities") or []:
+                if vulnerability.get("PkgPath"):
+                    vulnerability["PkgPath"] = f"{arch}/{vulnerability['PkgPath']}"
         reports.append(report)
 
     combined = reports[0]
