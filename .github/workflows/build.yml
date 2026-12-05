@@ -45,6 +45,11 @@ jobs:
       - run: python3 -m unittest discover -s .github/scripts -p test_matrix.py -v
       - run: python3 -m unittest discover -s .github/scripts -p test_workflow_pins.py -v
       - run: python3 .github/scripts/check_workflow_pins.py
+      - name: Test wallpaper defaults
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libglib2.0-bin
+          bash tests/wallpapers.sh
       - id: matrix
         run: python3 .github/scripts/matrix.py >> "$GITHUB_OUTPUT"
       - id: date

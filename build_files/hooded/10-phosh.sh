@@ -17,6 +17,7 @@ dnf -y install \
     phosh \
     phoc \
     gdm \
+    gnome-backgrounds \
     feedbackd \
     ModemManager \
     NetworkManager-wwan \
@@ -46,6 +47,8 @@ optional=(
     geoclue2
 )
 dnf -y install --skip-unavailable "${optional[@]}"
+
+glib-compile-schemas --strict /usr/share/glib-2.0/schemas
 
 missing=()
 for pkg in "${optional[@]}"; do
