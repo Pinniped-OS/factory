@@ -63,7 +63,7 @@ with tempfile.TemporaryDirectory(prefix="gtk-desktop-test-") as tmp:
         assert result.returncode != 0, f"{image}: expected a failure: {why}"
         assert result.stderr.strip(), f"{image}: failed without a message: {why}"
 
-    for image in ("harbor", "hooded"):
+    for image in ("harbor", "hooded", "ribbon"):
         setup()
         ok(image)
 
@@ -99,13 +99,16 @@ with tempfile.TemporaryDirectory(prefix="gtk-desktop-test-") as tmp:
     setup()
     set_favorites(f"['{other}']", f"['{other}', '{bazaar}']")
     fails("harbor", "the GNOME dash lacks Bazaar")
+    fails("ribbon", "the GNOME dash lacks Bazaar")
     ok("hooded")
     set_favorites(f"['{other}', '{bazaar}']", f"['{other}']")
     fails("hooded", "Phosh's favorites lack Bazaar")
     ok("harbor")
+    ok("ribbon")
     set_favorites(f"['org.gnome.Software.desktop', '{bazaar}']", f"['{other}', '{bazaar}']")
     (applications / "org.gnome.Software.desktop").write_text(
         entry.format("Software") + "NoDisplay=true\n")
     fails("harbor", "GNOME Software is a favorite")
+    fails("ribbon", "GNOME Software is a favorite")
 
     print("GTK desktop checks passed")

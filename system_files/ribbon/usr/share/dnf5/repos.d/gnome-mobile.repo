@@ -1,0 +1,29 @@
+# The Fedora Mobility SIG's GNOME Mobile Copr: GNOME Shell's phone and tablet
+# shell, which isn't merged upstream (factory#83). The same repository
+# Pocketblue ships for its gnome-mobile desktop.
+#
+# It carries a patched fork of five packages, and Ribbon takes exactly those:
+# gnome-shell and gnome-shell-common, mutter and mutter-common, and
+# gnome-settings-daemon. gnome-shell requires the same build of the other
+# four by exact version, so they only ever move together. includepkgs keeps
+# the Copr from replacing anything else, and priority makes it win over
+# Fedora's newer builds of the same names: a Fedora GNOME update can land
+# before the Copr catches up, and the shell must not quietly turn back into
+# Fedora's (build_files/ribbon/90-checks.sh fails the build if it does).
+# A missing repository fails the build rather than quietly falling back.
+#
+# Installed systems get the repository too, so `dnf` on a Ribbon system offers
+# the same five packages from the same place. bootc images update as a whole
+# image, so a system picks up a newer shell by updating the image.
+
+[copr:copr.fedorainfracloud.org:group_mobility:gnome-mobile]
+name=Fedora Mobility SIG Copr: gnome-mobile
+baseurl=https://download.copr.fedorainfracloud.org/results/@mobility/gnome-mobile/fedora-$releasever-$basearch/
+type=rpm-md
+gpgcheck=1
+gpgkey=https://download.copr.fedorainfracloud.org/results/@mobility/gnome-mobile/pubkey.gpg
+repo_gpgcheck=0
+enabled=1
+skip_if_unavailable=False
+priority=98
+includepkgs=gnome-shell,gnome-shell-common,mutter,mutter-common,gnome-settings-daemon

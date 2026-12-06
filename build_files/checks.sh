@@ -34,7 +34,7 @@ for loc in de_DE.utf8 es_ES.utf8 ja_JP.utf8 pt_BR.utf8 zh_CN.utf8; do
     locale -a | grep -qx "${loc}" || fail "locale ${loc} is missing"
 done
 
-if [[ "${IMAGE_NAME}" == harbor || "${IMAGE_NAME}" == hooded ]]; then
+if [[ "${IMAGE_NAME}" == harbor || "${IMAGE_NAME}" == hooded || "${IMAGE_NAME}" == ribbon ]]; then
     systemctl is-enabled --quiet bootc-fetch-apply-updates.timer \
         || fail "bootc-fetch-apply-updates.timer is not enabled"
     rpm -q bazaar >/dev/null || fail "bazaar is not installed"

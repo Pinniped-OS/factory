@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
-# Bazaar is the software center on the GTK desktops (Harbor and Hooded, so
+# Bazaar is the software center on the GTK desktops (Harbor, Hooded and Ribbon, so
 # also their droidc and device overlays; factory#194). It's baked into the
 # image: it has to work on first boot and under droidc, which has no systemd.
-# Run by harbor/20-bazaar.sh and hooded/20-bazaar.sh.
+# Run by harbor/20-bazaar.sh, hooded/20-bazaar.sh and ribbon/30-bazaar.sh.
 #
 # - Install: Fedora's package if there is one. Fedora 45 has none, so
 #   bazaar.repo adds the ublue-os packages Copr, scoped to bazaar and
@@ -74,7 +74,7 @@ for name in ("mimeapps.list", "gnome-mimeapps.list"):
 # isn't installed dropped. Fedora's dash default
 # lists GNOME Software. The 80_ prefix lets the other overrides win, such as
 # droidc's Phosh list.
-if os.environ["IMAGE_NAME"] == "harbor":
+if os.environ["IMAGE_NAME"] in ("harbor", "ribbon"):
     schema, key = "org.gnome.shell", "favorite-apps"
 else:
     schema, key = "sm.puri.phosh", "favorites"
