@@ -1,0 +1,14 @@
+[Unit]
+Description=Pause automatic updates after a bootc rollback
+Documentation=https://github.com/Pinniped-OS/factory/blob/main/docs/updates.md
+ConditionPathExists=/run/ostree-booted
+RequiresMountsFor=/var /sysroot
+After=local-fs.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/libexec/pinniped-os/update-guard boot
+TimeoutStartSec=2min
+
+[Install]
+WantedBy=multi-user.target
