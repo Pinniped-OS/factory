@@ -77,6 +77,77 @@ Each variant is one `[images.<name>]` entry in `images.toml`, one
   desktop, Steam Deck tuning) is
   [packages#2](https://github.com/Pinniped-OS/packages/issues/2), and the
   handheld target is [#16](https://github.com/Pinniped-OS/factory/issues/16).
+  Its handheld packages come from Terra and a Copr; see below.
+
+## Leopard's third-party packages
+
+Leopard takes the handheld packages Bazzite uses from two repositories
+outside Fedora ([#117](https://github.com/Pinniped-OS/factory/issues/117)).
+Fedora 45 packages none of them. Everything else, including Mesa, Xwayland,
+WirePlumber, BlueZ, gamescope and MangoHud, comes from Fedora.
+
+| Package | Source | License (RPM `License` tag) | x86_64 | aarch64 |
+| --- | --- | --- | --- | --- |
+| `inputplumber` | Terra | GPL-3.0-or-later | yes | yes |
+| `powerstation` | Terra | GPL-3.0-or-later, with MIT, Apache-2.0 and other Rust crate licenses | yes | yes |
+| `steamos-manager-powerstation` | Terra | MIT, with Apache-2.0 and other Rust crate licenses | yes | no: needs the `steam` RPM |
+| `gamescope-session` | Terra | MIT | yes | yes |
+| `gamescope-session-steam` | Terra | MIT | yes | no: needs the `steam` RPM |
+| `gamescope-session-ogui-steam` | Terra | GPL-3.0-only | yes | no: needs the `steam` RPM |
+| `opengamepadui` | Terra | GPL-3.0-or-later | yes | yes |
+| `powerbuttond` | Terra | BSD-2-Clause | yes | yes |
+| `jupiter-fan-control` | ublue-os/bazzite Copr | MIT | yes | no: no aarch64 chroot |
+| `galileo-mura` | ublue-os/bazzite Copr | MIT | yes | no: no aarch64 chroot |
+| `jupiter-hw-support` | ublue-os/bazzite Copr | | no: not published under this name | no |
+| `steamdeck-dsp` | ublue-os/bazzite Copr | GPL-2.0 | no: needs `ladspa-noise-suppression-for-voice` | no |
+
+The build enables none of their services itself. `powerstation` ships a
+systemd preset that enables `powerstation.service`; the others stay
+disabled. On x86_64 GDM also lists Terra's two Steam gamescope sessions next
+to Pinniped's own.
+
+On aarch64 Steam is Valve's launcher under FEX rather than an RPM, so the
+Steam gamescope sessions can't install there. The build prints a
+`Leopard: skipping <package> on <arch>: <reason>` line for every package it
+leaves out.
+
+- **Terra** (Fyra Labs, `https://repos.fyralabs.com/terra45`). RPMs are
+  signed with the Terra 45 key, fingerprint
+  `C2AC 0212 4AF1 14F0 8659 2E3C 8DDE 7D14 C1C2 3D8C`. The vendored key is
+  byte for byte the one in Fedora's own `distribution-gpg-keys` package and in
+  Terra's `terrapkg/packages` repository on GitHub. Terra's metadata isn't
+  signed. Each Fedora release has its own Terra key, so moving to Fedora 46
+  needs that key vendored and pinned, or the build stops.
+- **ublue-os/bazzite Copr** (`https://copr.fedorainfracloud.org/coprs/ublue-os/bazzite/`).
+  RPMs are signed with the project's Copr key, fingerprint
+  `8560 F745 E51C A98A 2DBF 3221 545A B72F CAB8 B8EA`, which expires on
+  2030-12-16. Copr generates one key per project and publishes it nowhere
+  else, so the only thing vouching for it is the Copr backend's HTTPS
+  certificate at the time it was vendored. The project builds Fedora 45 for
+  x86_64 only.
+
+How the build uses them (`build_files/leopard/20-handheld.sh`, with the
+repositories, allowlists and pinned fingerprints in
+`build_files/leopard/lib/third-party.sh` and the keys in
+`build_files/leopard/keys/`):
+
+- Each repository has an `includepkgs` allowlist of exactly the packages
+  above, so dnf can't see anything else in it: not as a dependency, not as a
+  replacement for a Fedora package. Dependencies come from Fedora.
+- The repositories exist only in a scratch `reposdir` under `/tmp` during the
+  build, never in `/etc/yum.repos.d`, and their metadata cache with them.
+- The build checks each vendored key's fingerprint, downloads the packages,
+  runs `rpm -K` on each against a keyring holding only that repository's
+  pinned key, then installs those files.
+- The keys are not imported into the image's RPM keyring, so the shipped
+  image doesn't trust Terra or the Copr for anything installed later.
+
+`build_files/leopard/90-checks.sh` fails the build unless every installed
+package signed by either key is on that repository's allowlist and is the
+exact file that passed `rpm -K`, and no repository file, key, release package
+or dnf cache for them is left in the image. CI uploads each Leopard build's
+package list (`packages.txt`, with each package's signing key in
+`signers.txt`) as the `packages-leopard--<arch>` artifact.
 
 ## Names not yet used
 
