@@ -71,9 +71,20 @@ Adding another base is one entry in `images.toml` with `platform = "droidc"`.
   database. GNOME's touch keyboard stays hidden (the
   `pinniped-droidc-no-osk@pinniped-os` extension, with
   `screen-keyboard-enabled` off), because Android shows its own keyboard
-  and GNOME's is cut off at scale 2 in split screen. Animations are off,
-  because the desktop renders on llvmpipe. Both are defaults, so a user
-  setting overrides them.
+  and GNOME's is cut off at scale 2 in split screen. Animations are off
+  (`org.gnome.desktop.interface enable-animations`, which gsettings-desktop-schemas
+  documents as global for the window manager and panel), because the desktop
+  renders on llvmpipe. Both are defaults, so a user setting overrides them,
+  and the build checks both are present in the built image.
+  Nothing else is set for software rendering yet: no `GSK_RENDERER`,
+  `LIBGL_ALWAYS_SOFTWARE` or llvmpipe thread limits, because nobody has
+  measured that any of them helps on Harbor-droidc. To measure, start the
+  session in Selkie, leave the desktop idle, and read
+  `top -b -n 1 -p "$(pgrep -x gnome-shell)"` over a minute with animations on
+  and off (`gsettings set org.gnome.desktop.interface enable-animations true`),
+  then post the numbers on droidc-dev/droidc#67. GTK 4 documents
+  `GSK_RENDERER=cairo` as selecting the fallback Cairo renderer; try it per
+  app first.
 - **A note on containers.** podman and distrobox are in the shared base,
   but droidc can't create user namespaces, so both fail with
   `cannot clone: Invalid argument`. The first time either runs in a login

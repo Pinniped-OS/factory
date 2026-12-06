@@ -88,7 +88,9 @@ push to `main` after a batch lands, as before.
 
 The VM boot gate (#29) is part of **CI passed**, so the ruleset doesn't
 change as it grows: for now the vm-boot job boots Monk on x86_64
-(tests/vm/boot.sh), and #183 adds the other images.
+(tests/vm/boot.sh), and #183 adds the other images. The vm-switch job
+(#184) installs the published Monk, switches it to the new build, reboots,
+rolls back and reboots again, checking each boot.
 
 ## Ruleset settings
 

@@ -51,8 +51,16 @@ and by hand:
    needs (setns from a multithreaded process, the new mount API, the
    fs-verity ioctl).
 4. Boots that disk with `boot-test.sh` on QEMU's 32-bit `virt` machine
-   (Cortex-A15, 1 GB, EDK2 UEFI), and passes when it reaches a console
-   login on bootc's composefs root.
+   (Cortex-A15, 1 GB), and passes when it reaches a console login on
+   bootc's composefs root. It boots twice, once under each UEFI firmware:
+   EDK2 (AAVMF32, from `qemu-efi-arm`) and U-Boot's EFI (`qemu_arm/u-boot.bin`
+   from `u-boot-qemu`, whose distro boot finds `EFI/BOOT/BOOTARM.EFI`).
+   EDK2 upstream is winding down 32-bit ARM and Debian may drop
+   `qemu-efi-arm`; when the package is gone the EDK2 boot is skipped with a
+   warning and the U-Boot boot is the gate. Each boot checks that the kernel
+   reports the expected firmware. Locally, `FIRMWARE=auto` (the default)
+   picks EDK2 if it is installed, else U-Boot; `FIRMWARE=edk2` or `uboot`
+   forces one. `boot-test-firmware.sh` tests that choice with a fake QEMU.
 5. On main only, once 1 to 4 pass: pushes that same image to
    `ghcr.io/pinniped-os/monk` by digest, tags it `forky`, `forky-YYYYMMDD`
    and `debian`, signs it with the factory key (`SIGNING_SECRET`), checks it

@@ -82,10 +82,13 @@ A build is promoted when the promotion gate passes, which is the promote
 job's `needs` in `build.yml`. Today that is every build job (with the
 image's build-time checks and, for droidc tags, the droidc gate) and that
 image's own publish and signature. One image failing to publish or promote
-doesn't hold back the others. The VM boot gate (factory#29, #183) joins the
-gate there. Until it does, stable moves on every green run on `main`, just
-as before testing tags existed; what changes is that every build is on
-`-testing` first and stable can be held and rolled back.
+doesn't hold back the others. The VM jobs are in the gate too: nothing is
+promoted from a run whose Monk didn't boot in a VM (factory#29), or didn't
+survive a `bootc switch` from the published Monk and a rollback
+(factory#184). Those test Monk on x86_64 only until factory#183 boots the
+other images, so for them stable still moves on every green run on `main`;
+what changes is that every build is on `-testing` first and stable can be
+held and rolled back.
 
 ### Following testing
 

@@ -44,6 +44,12 @@ tags. The full rules are in [docs/tags.md](docs/tags.md).
 - `monk:45-rpi` and `harbor:45-rpi` are aarch64 Raspberry Pi 4 and 5
   overlays. They are built but not published until both boards have been
   boot-tested.
+- `harbor:45-surface` and `ringed:45-surface` are x86_64 Microsoft Surface
+  overlays with the linux-surface kernel, iptsd and libwacom from the Fedora
+  Mobility SIG's Copr. They need Secure Boot off and are built but not
+  published until one has booted on a Surface. See
+  [docs/surface.md](docs/surface.md), and
+  [docs/hardware.md](docs/hardware.md) for which Surfaces need them.
 - Every build from `main` is published to a testing tag first, the
   release tag with `-testing` after it: `harbor:45-testing`,
   `hooded:45-sdm845-testing`. Stable is the release tag itself, which is
@@ -130,6 +136,11 @@ under `/usr/share/homebrew`, and `pinniped-brew-setup.service` copies it
 into place on first boot, owned by the first user (uid 1000). Interactive
 shells get `brew` on `PATH` from `/etc/profile.d/pinniped-brew.sh`. After
 that, `brew update` keeps Homebrew itself current.
+
+That copy is one Homebrew release, pinned in
+`build_files/shared/30-homebrew.sh` and bumped by Renovate. It is built to be
+the same files on every build, so an update doesn't download it again until
+the pin moves.
 
 ## Bring-up toolbox
 

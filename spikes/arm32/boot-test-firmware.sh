@@ -1,0 +1,100 @@
+#!/usr/bin/env bash
+# Tests boot-test.sh's firmware choice (EDK2, or U-Boot's EFI when EDK2 is
+# missing) against a fake qemu-system-arm that writes a canned serial log.
+# Seconds to run, no QEMU or image needed. The real boots are the arm32
+# workflow's boot steps.
+#
+#   bash spikes/arm32/boot-test-firmware.sh
+set -euo pipefail
+
+here="$(cd "$(dirname "$0")" && pwd)"
+work="$(mktemp -d)"
+trap 'rm -rf "${work}"' EXIT
+
+# The fake QEMU: records its arguments, then writes the serial log a boot
+# under the firmware it was given would (FAKE_RESULT picks how it ends) and
+# stays up until boot-test.sh kills it, like the real one.
+cat > "${work}/qemu" <<'FAKE'
+#!/usr/bin/env bash
+printf '%s\n' "$@" > "${FAKE_ARGS}"
+log=
+for a in "$@"; do [[ "${a}" == file:* && -z "${log}" ]] && log="${a#file:}"; done
+if printf '%s\n' "$@" | grep -qx -- -bios; then
+    printf 'U-Boot 2025.10\nScanning bootdev virtio-blk#31.bootdev:\n' >> "${log}"
+    vendor='Das U-Boot'
+else
+    printf 'UEFI firmware (version  built at 15:40:28)\nBdsDxe: starting Boot0001\n' >> "${log}"
+    vendor='EDK II'
+fi
+vendor="${FAKE_VENDOR:-${vendor}}"
+case "${FAKE_RESULT:-ok}" in
+    ok)
+        cat >> "${log}" <<LOG
+[    0.000000] Linux version 7.3.6+deb14-armmp (debian-kernel@lists.debian.org)
+[    0.000000] efi: EFI v2.10 by ${vendor}
+[    0.000000] Kernel command line: initrd=\\EFI\\Linux\\x rw composefs.digest=v1-sha512-12:abc console=ttyAMA0,115200n8
+[  OK  ] Finished bootc-root-setup.service - bootc setup root.
+Welcome to Pinniped OS Monk forky!
+pinniped login:
+LOG
+        ;;
+    panic) printf '[    3.0] Kernel panic - not syncing: VFS\n' >> "${log}" ;;
+    nothing) printf 'No more bootdevs\nUEFI Interactive Shell v2.2\n' >> "${log}" ;;
+esac
+exec sleep 60
+FAKE
+chmod +x "${work}/qemu"
+
+touch "${work}/disk.raw"
+printf 'code\n' > "${work}/CODE.fd"
+printf 'vars\n' > "${work}/VARS.fd"
+printf 'uboot\n' > "${work}/u-boot.bin"
+
+failures=0
+# run NAME EXPECT(pass|fail) FIRMWARE_ARG_EXPECTED(-bios|pflash|none) [VAR=value...]
+run() {
+    local name="$1" expect="$2" want="$3" status=0
+    shift 3
+    rm -f "${work}/args"
+    env QEMU="${work}/qemu" FAKE_ARGS="${work}/args" POLL=0.2 BOOT_TIMEOUT=20 \
+        AAVMF_CODE="${work}/CODE.fd" AAVMF_VARS="${work}/VARS.fd" UBOOT_BIN="${work}/u-boot.bin" \
+        "$@" bash "${here}/boot-test.sh" "${work}/disk.raw" "${work}/boot.log" > "${work}/out" 2>&1 || status=$?
+    local got=none
+    if [[ -f "${work}/args" ]]; then
+        if grep -qx -- -bios "${work}/args"; then got=-bios
+        elif grep -q -- 'if=pflash' "${work}/args"; then got=pflash
+        fi
+    fi
+    if { [[ "${expect}" == pass ]] && ((status != 0)); } ||
+        { [[ "${expect}" == fail ]] && ((status == 0)); } ||
+        [[ "${got}" != "${want}" ]]; then
+        echo "FAIL: ${name}: exit ${status}, firmware ${got} (wanted ${expect}, ${want})"
+        sed 's/^/    /' "${work}/out"
+        failures=$((failures + 1))
+    else
+        echo "ok: ${name}"
+    fi
+}
+
+run "auto picks EDK2 when it is there" pass pflash
+grep -q 'snapshot=on' "${work}/args" || { echo "FAIL: the disk isn't opened with snapshot=on"; failures=$((failures + 1)); }
+grep -q '::notice::Booting .* with EDK2' "${work}/out" || { echo "FAIL: no notice naming EDK2"; failures=$((failures + 1)); }
+run "auto falls back to U-Boot without EDK2's CODE" pass -bios AAVMF_CODE="${work}/missing.fd"
+grep -q "::warning::EDK2 .* missing: booting through U-Boot's EFI" "${work}/out" || { echo "FAIL: no fallback warning"; failures=$((failures + 1)); }
+grep -q "with U-Boot's EFI" "${work}/out" || { echo "FAIL: the result doesn't name U-Boot"; failures=$((failures + 1)); }
+run "auto falls back to U-Boot with an empty EDK2 VARS" pass -bios AAVMF_VARS=/dev/null
+run "auto fails with no firmware at all" fail none AAVMF_CODE="${work}/missing.fd" UBOOT_BIN="${work}/missing.bin"
+run "uboot is used when asked, even with EDK2 there" pass -bios FIRMWARE=uboot
+run "edk2 asked for but missing fails, no fallback" fail none FIRMWARE=edk2 AAVMF_CODE="${work}/missing.fd"
+run "uboot asked for but missing fails" fail none FIRMWARE=uboot UBOOT_BIN="${work}/missing.bin"
+run "an unknown FIRMWARE fails" fail none FIRMWARE=bios
+run "a kernel panic under EDK2 fails, no U-Boot retry" fail pflash FAKE_RESULT=panic
+run "a kernel started by the other firmware fails" fail -bios FIRMWARE=uboot FAKE_VENDOR='EDK II'
+run "firmware with nothing to boot fails fast" fail -bios FIRMWARE=uboot FAKE_RESULT=nothing
+grep -q 'found nothing to boot' "${work}/out" || { echo "FAIL: no firmware failure message"; failures=$((failures + 1)); }
+
+if ((failures)); then
+    echo "${failures} check(s) failed"
+    exit 1
+fi
+echo "All firmware selection checks passed"

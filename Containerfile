@@ -39,6 +39,10 @@ ARG IMAGE_PRETTY_NAME
 ARG IMAGE_REF=""
 ARG IMAGE_VERSION=""
 ARG DROIDC_SESSION_COMPAT
+# SDM845 images only: copr or fedora, and an optional board whose DTB the
+# deployment boots with (build_files/platforms/sdm845/10-kernel.sh).
+ARG SDM845_KERNEL=copr
+ARG SDM845_DEVICETREE=""
 
 RUN --mount=type=bind,from=ctx,source=/,target=/ctx \
     --mount=type=cache,dst=/var/cache/libdnf5 \
@@ -51,6 +55,8 @@ RUN --mount=type=bind,from=ctx,source=/,target=/ctx \
     IMAGE_REF="${IMAGE_REF}" \
     IMAGE_VERSION="${IMAGE_VERSION}" \
     DROIDC_SESSION_COMPAT="${DROIDC_SESSION_COMPAT}" \
+    SDM845_KERNEL="${SDM845_KERNEL}" \
+    SDM845_DEVICETREE="${SDM845_DEVICETREE}" \
     /ctx/build_files/build.sh
 
 RUN bootc container lint

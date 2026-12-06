@@ -142,3 +142,23 @@ pretty_name = "Hooded"
 description = "Pinniped OS Hooded (Phosh) for SDM845 phones: OnePlus 6, 6T and Poco F1"
 arches = ["aarch64"]
 publish = true
+
+# Microsoft Surface: the linux-surface kernel, iptsd and libwacom from the
+# Mobility SIG's Surface Copr (docs/surface.md, factory#86). x86_64 only,
+# like the Copr. Unpublished until it has booted on a Surface. Which models
+# need it and which run the generic tags is in docs/hardware.md.
+[images.harbor-surface]
+repo = "harbor"
+platform = "surface"
+pretty_name = "Harbor"
+description = "Pinniped OS Harbor (GNOME) for Microsoft Surface tablets and laptops"
+arches = ["x86_64"]
+publish = false
+
+[images.ringed-surface]
+repo = "ringed"
+platform = "surface"
+pretty_name = "Ringed"
+description = "Pinniped OS Ringed (KDE Plasma) for Microsoft Surface tablets and laptops"
+arches = ["x86_64"]
+publish = false

@@ -71,7 +71,7 @@ def package_text(package):
 
 
 def render_notes(images, pull_requests, cutoff=None):
-    lines = ["# Package changes", "", "Package inventories are for x86_64.", ""]
+    lines = ["# Package changes", "", "Package inventories are for x86_64, or for aarch64 where an image has no x86_64 build.", ""]
     for name, old, new in images:
         lines += [f"## {name}", ""]
         if old is None:
@@ -113,9 +113,21 @@ def gh_pages(*args):
             for item in page]
 
 
-def package_list(ref):
+PLATFORMS = (("x86_64", "linux/amd64"), ("aarch64", "linux/arm64"))
+
+
+def inventory_platform(entry):
+    """The platform to read an image's packages from: x86_64 when it has one."""
+    arches = entry["arches"].split()
+    for arch, platform in PLATFORMS:
+        if arch in arches:
+            return platform
+    raise ValueError(f"{entry['id']}: no x86_64 or aarch64 image for package comparison")
+
+
+def package_list(ref, platform="linux/amd64"):
     packages = parse_packages(command(
-        "docker", "run", "--rm", "--platform", "linux/amd64", "--network", "none",
+        "docker", "run", "--rm", "--platform", platform, "--network", "none",
         "--cap-drop", "ALL", "--security-opt", "no-new-privileges",
         "--entrypoint", "rpm", ref, "-qa", "--qf",
         "%{NAME} %{EPOCHNUM}:%{VERSION}-%{RELEASE}.%{ARCH}\n",
@@ -159,16 +171,15 @@ def main():
     prs = sorted((pr for page in pages for pr in page["items"]), key=lambda pr: pr["number"])
     images = []
     for entry in entries:
-        if "x86_64" not in entry["arches"].split():
-            raise ValueError(f"{entry['id']}: no x86_64 image for package comparison")
+        platform = inventory_platform(entry)
         repo = f"{entry['registry']}/{entry['image']}"
         tag = f"{entry['tag']}-{args.date}"
         tags = json.loads(command("skopeo", "list-tags", f"docker://{repo}"))["Tags"]
         if tag not in tags:
             raise ValueError(f"missing current image {repo}:{tag}")
         prior = previous_tag(tags, entry["tag"], args.date)
-        old = package_list(f"{repo}:{prior}") if prior else None
-        new = package_list(f"{repo}:{tag}")
+        old = package_list(f"{repo}:{prior}", platform) if prior else None
+        new = package_list(f"{repo}:{tag}", platform)
         images.append((entry["id"], old, new))
     Path(args.output).write_text(render_notes(images, prs, cutoff))
     Path(args.metadata).write_text(json.dumps({"exists": existing}))
