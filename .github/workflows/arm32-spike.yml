@@ -2,7 +2,8 @@ name: Debian armhf (monk:forky)
 
 # Builds Monk on Debian forky for 32-bit ARM (armhf) from spikes/arm32/,
 # signs it in a registry on the runner, installs it to a disk with bootc and
-# boots that disk on QEMU's 32-bit arm virt machine under UEFI. On main (push,
+# boots that disk on QEMU's 32-bit arm virt machine under UEFI, once with EDK2
+# (when Debian/Ubuntu still ship it) and once with U-Boot's EFI. On main (push,
 # the weekly schedule or a manual run) the tested image is then published as
 # ghcr.io/pinniped-os/monk:forky, signed with the factory key. Tags follow
 # docs/tags.md. Not in images.toml yet: that's the Debian lane (factory#147).
@@ -55,6 +56,11 @@ jobs:
           df -h /
 
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      # Seconds, with a fake QEMU: boot-test.sh's choice between EDK2 and
+      # U-Boot's EFI, before the long build.
+      - name: Test the boot test's firmware choice
+        run: bash spikes/arm32/boot-test-firmware.sh
 
       # The release tag, dated tag and base alias, named by tags.py like
       # every other image's: monk:forky, monk:forky-YYYYMMDD, monk:debian.
@@ -151,11 +157,24 @@ jobs:
           sudo podman run --rm --platform linux/arm/v7 localhost/monk:forky \
             cat /etc/containers/policy.json | jq -e '.transports.docker["ghcr.io/pinniped-os"][0].type == "sigstoreSigned"'
 
-      - name: Install QEMU for 32-bit ARM
+      # U-Boot's EFI (u-boot-qemu) is required. EDK2 (qemu-efi-arm) is
+      # optional: upstream is winding down 32-bit ARM and Debian may drop
+      # the package, and then only the U-Boot boot runs (factory#145).
+      - name: Install QEMU and UEFI firmware for 32-bit ARM
+        id: qemu
         run: |
+          set -euo pipefail
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends qemu-system-arm qemu-efi-arm
-          ls -l /usr/share/AAVMF/
+          sudo apt-get install -y --no-install-recommends qemu-system-arm u-boot-qemu
+          ls -l /usr/lib/u-boot/qemu_arm/u-boot.bin
+          if sudo apt-get install -y --no-install-recommends qemu-efi-arm &&
+              [[ -s /usr/share/AAVMF/AAVMF32_CODE.fd && -s /usr/share/AAVMF/AAVMF32_VARS.fd ]]; then
+            ls -l /usr/share/AAVMF/
+            echo "edk2=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::warning::EDK2's 32-bit ARM firmware (qemu-efi-arm) isn't available: only the U-Boot EFI boot runs"
+            echo "edk2=false" >> "$GITHUB_OUTPUT"
+          fi
 
       # bootc install runs natively inside a 32-bit arm virt VM: QEMU user
       # emulation lacks syscalls it needs (setns from a multithreaded process,
@@ -168,8 +187,18 @@ jobs:
           sudo chown "$(id -u):$(id -g)" out/disk.raw out/install.log
           sfdisk -l out/disk.raw
 
-      - name: Boot the disk on arm virt with UEFI
+      # The same disk under each firmware. boot-test.sh opens it with
+      # snapshot=on, so neither boot changes what the other sees.
+      - name: Boot the disk on arm virt with EDK2 UEFI
+        if: steps.qemu.outputs.edk2 == 'true'
+        env:
+          FIRMWARE: edk2
         run: bash spikes/arm32/boot-test.sh out/disk.raw out/boot.log
+
+      - name: Boot the disk on arm virt with U-Boot's EFI
+        env:
+          FIRMWARE: uboot
+        run: bash spikes/arm32/boot-test.sh out/disk.raw out/boot-uboot.log
 
       # Only a tested image gets here. Never publish unsigned: the image ships
       # keys/cosign.pub and refuses unsigned updates.
@@ -263,5 +292,6 @@ jobs:
           path: |
             out/install.log
             out/boot.log
+            out/boot-uboot.log
           if-no-files-found: ignore
           retention-days: 14
