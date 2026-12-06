@@ -48,7 +48,12 @@ push() {
     printf 'FROM scratch\nCOPY version /version\nLABEL org.opencontainers.image.version=%s\n' "${version}" \
         > "${work}/ctx/Containerfile"
     podman manifest rm "${name}" > /dev/null 2>&1 || true
-    podman build -q --platform "${platforms}" --manifest "${name}" "${work}/ctx" > /dev/null
+    # One build per platform: the runner's podman (4.9) records only the
+    # host's architecture when one FROM scratch build is given several.
+    local platform
+    for platform in ${platforms//,/ }; do
+        podman build -q --platform "${platform}" --manifest "${name}" "${work}/ctx" > /dev/null
+    done
     local first="$1"
     podman manifest push --all --tls-verify=false "${name}" "docker://${REPO}:${first}" > /dev/null
     shift
