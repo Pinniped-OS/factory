@@ -1,2 +1,2 @@
 [sm.puri.phosh]
-favorites=['org.gnome.Console.desktop', 'org.gnome.Nautilus.desktop', 'org.gnome.Software.desktop', 'org.gnome.Contacts.desktop']
+favorites=['org.gnome.Console.desktop', 'org.gnome.Nautilus.desktop', 'io.github.kolunmi.Bazaar.desktop', 'org.gnome.Contacts.desktop']

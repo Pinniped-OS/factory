@@ -1,0 +1,47 @@
+name: Build failure issues
+
+# When the daily (scheduled) build on main fails, opens one issue per failing
+# image, or comments on the one already open, and closes it after a
+# scheduled build where that image passes. Pull request, merge queue, push
+# and manual runs are ignored. See .github/scripts/build_failures.py.
+#
+# workflow_run runs with this repository's token, but only for scheduled
+# runs of main here, and it checks out main, never a pull request's code.
+
+on: # zizmor: ignore[dangerous-triggers] scheduled runs of main only, no PR code
+  workflow_run:
+    workflows: ["Build images"]
+    types: [completed]
+    branches: [main]
+
+permissions: {}
+
+concurrency:
+  group: build-failures
+  cancel-in-progress: false
+
+jobs:
+  report:
+    name: Open or close build failure issues
+    if: >-
+      github.event.workflow_run.event == 'schedule' &&
+      github.event.workflow_run.head_branch == 'main' &&
+      github.event.workflow_run.head_repository.full_name == github.repository &&
+      github.event.workflow_run.conclusion != 'cancelled' &&
+      github.event.workflow_run.conclusion != 'skipped'
+    runs-on: ubuntu-24.04
+    permissions:
+      actions: read
+      contents: read
+      issues: write
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - name: Report
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_ID: ${{ github.event.workflow_run.id }}
+          RUN_URL: ${{ github.event.workflow_run.html_url }}
+          RUN_CONCLUSION: ${{ github.event.workflow_run.conclusion }}
+        run: python3 .github/scripts/build_failures.py
