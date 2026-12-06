@@ -916,12 +916,18 @@ jobs:
             "${REPO}@${DIGEST}" > /dev/null
           echo "Attached and verified the SBOM for ${REPO}@${DIGEST}"
 
+      # The attestation stays in GitHub's attestation store, where
+      # "gh attestation verify" reads it, and isn't pushed to the registry.
+      # There it is a keyless Sigstore bundle on the image digest, and
+      # cosign 2.6 and later, on finding any bundle, stop looking at the
+      # key-signed signature: "cosign verify --key" then fails with "expected
+      # key signature, not certificate" (factory#231).
       - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         if: env.PUBLISHED == 'true'
         with:
           subject-name: ${{ env.REPO }}
           subject-digest: ${{ steps.digest.outputs.digest }}
-          push-to-registry: true
+          push-to-registry: false
           create-storage-record: false
 
   # factory#33: provenance for the multi-arch index too, since
@@ -934,7 +940,7 @@ jobs:
     runs-on: ubuntu-24.04
     permissions:
       contents: read
-      packages: write
+      packages: read
       id-token: write
       attestations: write
     strategy:
@@ -958,11 +964,12 @@ jobs:
           echo "${REF} is ${digest}"
           echo "digest=${digest}" >> "$GITHUB_OUTPUT"
 
+      # Not pushed to the registry; see the sbom job.
       - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
           subject-name: ${{ matrix.registry }}/${{ matrix.image }}
           subject-digest: ${{ steps.digest.outputs.digest }}
-          push-to-registry: true
+          push-to-registry: false
           create-storage-record: false
 
   # factory#46: once every tag is published and signed, write the catalog

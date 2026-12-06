@@ -218,8 +218,10 @@ Each published image also carries, on every architecture's digest:
   the same key as the image. It lists packages, not every file.
 - a build provenance attestation from GitHub Actions, naming the workflow
   run and commit that built it. The multi-arch tag's index has one too.
+  GitHub keeps these; they aren't stored in the registry, where they would
+  stop `cosign verify --key` from finding the image's signature.
 
-Both attach to digests, so a retag of the same digest keeps them. The SBOM
+Both are recorded against digests, so a retag of the same digest keeps them. The SBOM
 belongs to one architecture, so look up that architecture's digest first,
 then check the signature and print the SBOM:
 
