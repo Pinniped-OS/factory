@@ -35,6 +35,8 @@ echo "kernel ${kver}"
 [[ "$(rpm -q kernel-core | wc -l)" -eq 1 ]] || fail "more than one kernel-core: $(rpm -q kernel-core | tr '\n' ' ')"
 [[ -e "${mods}/vmlinuz" ]] || fail "no vmlinuz for ${kver}"
 [[ -s "${mods}/initramfs.img" ]] || fail "no initramfs for ${kver}"
+leftover="$(find /boot -mindepth 1 -print -quit)"
+[[ -z "${leftover}" ]] || fail "/boot isn't empty (${leftover}); bootc writes it, the image must not"
 
 # Every package the overlay takes from the Copr came from it, signed by the
 # pinned key. Checked by repository and key, not by vendor: the Mobility

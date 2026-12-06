@@ -56,6 +56,11 @@ for hook in "${stubbed[@]}"; do
     mv -f "${hooks}/${hook}.pinniped" "${hooks}/${hook}"
 done
 
+# The other kernel-install plugins still ran and copied the kernel and a BLS
+# entry into /boot. bootc owns /boot and writes it at install and upgrade
+# from /usr/lib/modules; the base image ships it empty, and so must we.
+find /boot -mindepth 1 -delete
+
 # Build the initramfs the way bootc expects: generic, with the ostree module.
 mapfile -t kvers < <(ls /usr/lib/modules)
 [[ ${#kvers[@]} -eq 1 ]] || { echo "expected one kernel, found: ${kvers[*]}" >&2; exit 1; }

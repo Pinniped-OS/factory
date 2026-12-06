@@ -41,8 +41,8 @@ kernel under a `-surface` tag.
 ## Secure Boot
 
 Fedora's shim and GRUB only boot kernels signed by Fedora. The Copr's kernel
-isn't: it carries the "Red Hat Test Certificate" signature every unofficial
-Fedora kernel build gets, which no firmware or shim trusts. **Turn Secure
+isn't: the Copr's kernel carries only a "Red Hat Test Certificate"
+signature, which no firmware or shim trusts. **Turn Secure
 Boot off** in the Surface UEFI settings (hold Volume Up while pressing
 Power, then the Security page) before installing a `-surface` image.
 
