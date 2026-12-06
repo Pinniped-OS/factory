@@ -1,0 +1,283 @@
+#!/usr/bin/python3
+"""Tell the user when an update is staged and waiting for a restart (factory#234).
+
+Pinniped OS never reboots by itself, so a staged update waits until the
+user restarts. This says so:
+
+  update-notify record  pinniped-update-staged.service, as root, whenever
+                        ostree stages or drops a deployment and after
+                        every automatic update. Writes what `bootc status`
+                        says is staged to /run/pinniped-os/staged-update.json
+                        (world-readable) and a login message to
+                        /run/motd.d/40-pinniped-update-staged, or removes
+                        both when nothing is staged.
+  update-notify notify  pinniped-update-notify.service, a systemd user
+                        unit in graphical sessions (GNOME, Phosh, Plasma),
+                        started at login and whenever the state file
+                        changes. Sends one freedesktop notification with a
+                        Restart action through notify-send, once per staged
+                        deployment: the digest it notified about is kept in
+                        $XDG_STATE_HOME/pinniped-os/notified-update.
+  update-notify status  Print the message for what is staged, if anything.
+
+Neither part may break a boot or an update: unexpected errors are logged
+and `record` exits 0.
+"""
+
+import json
+import os
+import subprocess
+import sys
+from pathlib import Path
+
+RUN_DIR = Path(os.environ.get("PINNIPED_RUN_DIR", "/run/pinniped-os"))
+MOTD_DIR = Path(os.environ.get("PINNIPED_MOTD_DIR", "/run/motd.d"))
+STATE = "staged-update.json"
+MOTD = "40-pinniped-update-staged"
+RECORD = "notified-update"
+APP_NAME = "Pinniped OS"
+ICON = "software-update-available"
+# How to restart, in order: the session's own restart dialog, so apps can
+# save their work and the user can still cancel (GNOME and Phosh through
+# gnome-session, then Plasma), and if neither is on the bus, a plain reboot
+# (logind lets the active local user reboot).
+REBOOTS = (
+    ["gdbus", "call", "--session", "--dest", "org.gnome.SessionManager",
+     "--object-path", "/org/gnome/SessionManager",
+     "--method", "org.gnome.SessionManager.Reboot"],
+    ["gdbus", "call", "--session", "--dest", "org.kde.LogoutPrompt",
+     "--object-path", "/LogoutPrompt", "--method", "org.kde.LogoutPrompt.promptReboot"],
+    ["systemctl", "reboot"],
+)
+# gdbus errors that mean "this session doesn't have that", so try the next.
+ABSENT = ("ServiceUnknown", "NameHasNoOwner", "UnknownMethod", "UnknownObject")
+
+
+def log(message):
+    print(message, flush=True)
+
+
+def staged_update(status):
+    """What `bootc status --format=json` says is staged: {image, version,
+    digest}, or None if nothing (or no container image) is staged."""
+    entry = (status.get("status") or {}).get("staged") or {}
+    image = entry.get("image") or {}
+    digest = image.get("imageDigest")
+    if not digest:
+        return None
+    return {
+        "image": (image.get("image") or {}).get("image") or "",
+        "version": image.get("version") or None,
+        "digest": digest,
+    }
+
+
+def split_ref(ref):
+    """(repository, tag) of an image reference; tag is None if it has none."""
+    repo = ref.split("@", 1)[0]
+    name, sep, tag = repo.rpartition(":")
+    if sep and "/" not in tag:
+        return name, tag
+    return repo, None
+
+
+def display_name(ref):
+    """A readable name for an image reference: "Pinniped OS Harbor" for
+    ghcr.io/pinniped-os/harbor:45, the bare repository name otherwise."""
+    repo, _ = split_ref(ref)
+    parts = [p for p in repo.split("/") if p]
+    if not parts:
+        return "a new image"
+    base = parts[-1]
+    if len(parts) >= 2 and parts[-2].lower() == "pinniped-os":
+        return f"{APP_NAME} {base.capitalize()}"
+    return base
+
+
+def display_version(update):
+    """The image's version label, else its tag, else a short digest."""
+    if update.get("version"):
+        return update["version"]
+    _, tag = split_ref(update.get("image") or "")
+    if tag:
+        return tag
+    return update["digest"][:19]
+
+
+def target(update):
+    return f"{display_name(update.get('image') or '')} {display_version(update)}"
+
+
+def message(update):
+    return f"Update ready. Restart to finish updating to {target(update)}."
+
+
+def motd_text(update):
+    return f"{message(update)}\nTo restart now: sudo systemctl reboot\n"
+
+
+def notify_command(update):
+    return [
+        "notify-send",
+        f"--app-name={APP_NAME}",
+        f"--icon={ICON}",
+        "--urgency=normal",
+        # Never expire: notify-send stops listening when the notification
+        # closes, which would leave a dead Restart button in the history.
+        "--expire-time=0",
+        "--action=restart=Restart",
+        "--wait",
+        "Update ready",
+        f"Restart to finish updating to {target(update)}.",
+    ]
+
+
+def read_json(path):
+    try:
+        with open(path) as f:
+            data = json.load(f)
+    except FileNotFoundError:
+        return None
+    except (OSError, ValueError) as e:
+        log(f"Ignoring unreadable {path}: {e}")
+        return None
+    return data if isinstance(data, dict) else None
+
+
+def write_public(path, text):
+    """Write text to path atomically, readable by everyone."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    os.chmod(path.parent, 0o755)
+    tmp = path.with_name(f".{path.name}.{os.getpid()}.tmp")
+    tmp.write_text(text)
+    os.chmod(tmp, 0o644)
+    tmp.replace(path)
+
+
+def bootc_status():
+    result = subprocess.run(["bootc", "status", "--format=json"], capture_output=True,
+                            text=True, timeout=300, check=True)
+    return json.loads(result.stdout)
+
+
+def cmd_record(status=None):
+    if status is None:
+        try:
+            status = bootc_status()
+        except (OSError, subprocess.SubprocessError, ValueError) as e:
+            log(f"Could not read bootc status, leaving the update notice as it is: {e}")
+            return 0
+    update = staged_update(status)
+    state, motd = RUN_DIR / STATE, MOTD_DIR / MOTD
+    if not update:
+        if state.exists() or motd.exists():
+            log("Nothing is staged: removing the update notice")
+        state.unlink(missing_ok=True)
+        motd.unlink(missing_ok=True)
+        return 0
+    # Rewriting the same file would wake every session's notifier for nothing.
+    if read_json(state) != update:
+        write_public(state, json.dumps(update, indent=2) + "\n")
+        log(message(update))
+    try:
+        write_public(motd, motd_text(update))
+    except OSError as e:
+        log(f"Could not write the login message: {e}")
+    return 0
+
+
+def record_path():
+    base = os.environ.get("XDG_STATE_HOME") or os.path.expanduser("~/.local/state")
+    return Path(base) / "pinniped-os" / RECORD
+
+
+def read_record(path):
+    try:
+        return path.read_text().strip() or None
+    except OSError:
+        return None
+
+
+def write_record(path, digest):
+    if digest is None:
+        path.unlink(missing_ok=True)
+        return
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(path.name + ".tmp")
+    tmp.write_text(digest + "\n")
+    tmp.replace(path)
+
+
+def reboot(run=subprocess.run):
+    """Ask the session to restart; returns 0 once a way to restart was found."""
+    for command in REBOOTS:
+        try:
+            result = run(command, capture_output=True, text=True, timeout=60, check=False)
+        except (OSError, subprocess.SubprocessError) as e:
+            log(f"{command[0]} failed: {e}")
+            continue
+        if result.returncode == 0:
+            return 0
+        error = (result.stderr or "").strip()
+        log(f"{' '.join(command)} failed: {error}")
+        # The session has that restart dialog but refused or failed: don't
+        # go on to reboot without asking.
+        if command[0] == "gdbus" and not any(name in error for name in ABSENT):
+            return 1
+    return 1
+
+
+def cmd_notify(run=subprocess.run):
+    update = read_json(RUN_DIR / STATE)
+    if not update or not update.get("digest"):
+        return 0
+    path = record_path()
+    previous = read_record(path)
+    if previous == update["digest"]:
+        return 0
+    # Record first, so the notice shows once per staged deployment even if
+    # the session ends while it is open; undo it if it couldn't be shown.
+    write_record(path, update["digest"])
+    try:
+        result = run(notify_command(update), capture_output=True, text=True, check=False)
+    except (OSError, subprocess.SubprocessError) as e:
+        result = None
+        error = str(e)
+    else:
+        error = (result.stderr or "").strip()
+    # A negative code is notify-send killed while waiting, as at logout:
+    # the notification was shown, so keep the record.
+    if result is None or result.returncode > 0:
+        write_record(path, previous)
+        log(f"Could not show the update notification: {error}")
+        return 1
+    if result.stdout.strip() == "restart":
+        log(f"Restarting to finish updating to {target(update)}")
+        return reboot(run)
+    return 0
+
+
+def cmd_status():
+    update = read_json(RUN_DIR / STATE)
+    print(message(update) if update and update.get("digest") else "No update is staged.")
+    return 0
+
+
+def main(argv):
+    usage = "usage: update-notify record|notify|status"
+    if len(argv) != 1 or argv[0] not in ("record", "notify", "status"):
+        print(usage, file=sys.stderr)
+        return 2
+    if argv[0] == "record":
+        try:
+            return cmd_record()
+        except Exception as e:  # noqa: BLE001 - must never fail an update or a boot
+            log(f"Could not record the staged update ({e}); no update notice this time")
+            return 0
+    if argv[0] == "notify":
+        return cmd_notify()
+    return cmd_status()
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

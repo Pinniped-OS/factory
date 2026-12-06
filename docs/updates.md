@@ -5,6 +5,40 @@ Pinniped OS checks for a new image in the background
 eight hours), downloads it and stages it. The new image starts on your next
 reboot. Pinniped OS never reboots for you.
 
+## Update ready
+
+When an update has been staged, Pinniped OS says so, once per staged
+image:
+
+- In graphical sessions (GNOME on Harbor, Phosh on Hooded, Plasma on
+  Ringed, and the other desktops), a notification says "Update ready.
+  Restart to finish updating to Pinniped OS Harbor 45.20261206." Its
+  Restart button opens the desktop's own restart dialog (or restarts
+  straight away where there is none); dismiss it to restart later. You
+  get it once for each staged image, not at every login.
+- On every image, including Monk, the login message says the same, until
+  you restart.
+
+To check by hand:
+
+```bash
+/usr/libexec/pinniped-os/update-notify status
+```
+
+How it works: whenever ostree stages a deployment (an automatic update, a
+manual `bootc upgrade` or a `bootc switch`) or drops one,
+`pinniped-update-staged.path` starts `pinniped-update-staged.service`,
+which also runs after each automatic update. It reads `bootc status` and
+writes what is staged to `/run/pinniped-os/staged-update.json` and the
+login message to `/run/motd.d/40-pinniped-update-staged`, or removes both
+when nothing is staged. In each graphical session, the user units
+`pinniped-update-notify.path` and `.service` show the notification with
+`notify-send` (libnotify, in every image) through the freedesktop
+notification service, at login and whenever that file changes. The image
+you were last notified about is kept in
+`~/.local/state/pinniped-os/notified-update`; delete it to be notified
+again.
+
 `bootc status` shows what is running (booted), what starts on the next
 reboot (staged) and the image you had before (rollback).
 
