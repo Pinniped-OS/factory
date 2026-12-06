@@ -49,7 +49,8 @@ Leopard use GDM.
   Mobility SIG's Copr. They need Secure Boot off and are built but not
   published until one has booted on a Surface. See
   [docs/surface.md](docs/surface.md), and
-  [docs/hardware.md](docs/hardware.md) for which Surfaces need them.
+  [docs/hardware.md](docs/hardware.md) for which Surfaces need them, and
+  which other boards and devices are expected to boot.
 - Every publish also gets a dated tag, such as `harbor:45-20261128`. Dated
   tags last 90 days, and the newest 7 of each tag are always kept
   ([docs/tags.md](docs/tags.md#how-long-tags-last)).
