@@ -7,6 +7,7 @@ Every Pinniped OS image is named for a pinniped. These names are final
 | --- | --- | --- | --- | --- | --- |
 | Monk | `monk` | Terminal only, no desktop | servers, VMs, containers, droidc | x86_64, aarch64 | console |
 | Harbor | `harbor` | GNOME desktop | desktop, laptop, tablet | x86_64, aarch64 | GDM |
+| Ribbon | `ribbon` | GNOME Mobile (GNOME Shell for phones) | phone, tablet | x86_64, aarch64 | GDM |
 | Ringed | `ringed` | KDE Plasma desktop | desktop, laptop | x86_64, aarch64 | Plasma Login Manager |
 | Hooded | `hooded` | Phosh mobile shell | phone, tablet | x86_64, aarch64 | greetd + phrog |
 | Harp | `harp` | Plasma Mobile | phone, tablet | x86_64, aarch64 | SDDM |
@@ -25,6 +26,55 @@ Each variant is one `[images.<name>]` entry in `images.toml`, one
 
 ## Notes per variant
 
+- **Ribbon** is Harbor with GNOME Shell's mobile (phone and tablet) shell. That
+  shell isn't merged upstream. The Fedora Mobility SIG packages it in the Copr
+  [`@mobility/gnome-mobile`](https://copr.fedorainfracloud.org/coprs/g/mobility/gnome-mobile/),
+  the same one Pocketblue's gnome-mobile desktop uses. `build_files/ribbon/`
+  runs Harbor's install script, so Ribbon gets Harbor's GNOME package set
+  and GDM, then makes sure the Copr's `gnome-shell`, `gnome-shell-common`,
+  `mutter`, `mutter-common` and `gnome-settings-daemon` replace Fedora's. Those five are the
+  only packages the repository file
+  (`system_files/ribbon/usr/share/dnf5/repos.d/gnome-mobile.repo`, kept in the
+  image, signature checked) may provide, and its priority makes it win over
+  Fedora's builds. GNOME Classic is removed, so GNOME is the only session. The
+  on-screen keyboard is GNOME Shell's own, and the Copr's shell ships the phone
+  policy (modal dialogs maximised, power button blanks the screen).
+  **Risk:** the Copr tracks an out-of-tree fork, so a Fedora GNOME update can
+  land before the Copr catches up, and the Copr can change or stop building.
+  `build_files/ribbon/90-checks.sh` fails the build, so nothing publishes, if
+  those five aren't the Copr's (vendor, signing key), aren't one build, or
+  aren't the same GNOME major version as the Fedora `gnome-session`, `gdm`
+  and `gnome-control-center`, or if `dnf check` finds a problem. Bootc images
+  update as a whole image, so an installed Ribbon moves to a newer shell with
+  the next image, not with `dnf`. The login screen is GDM, running the mobile
+  shell as its greeter; how it behaves on a phone is not yet tested on a
+  device. The Droidc and SDM845 overlays for Ribbon aren't built yet.
+- **Harbor**, **Hooded** and **Ribbon** use Bazaar, not GNOME Software, as their
+  software center, and so do their droidc and device overlays. It is part
+  of the image, so it works on first boot and under droidc (no systemd).
+  `build_files/gtk-bazaar.sh` installs Fedora's `bazaar` if there is one;
+  Fedora 45 has none, so it comes from the
+  [ublue-os packages Copr](https://copr.fedorainfracloud.org/coprs/ublue-os/packages/)
+  through `build_files/bazaar.repo`: GPG-checked, limited to `bazaar`, and
+  removed again after the install. Ringed, Harp, Elephant, Leopard and
+  Monk are unchanged.
+  - Harbor (and so Ribbon, which runs Harbor's install) leaves `gnome-software` out of its `gnome-desktop` group
+    install, where Fedora lists it as mandatory. If another package still
+    pulls it in, the build log names the packages that require it and the
+    launcher gets `NoDisplay=true`.
+  - Bazaar is the default for `.flatpakref` files and `appstream:` links
+    (`/usr/share/applications/mimeapps.list`). Its desktop file doesn't
+    claim `.flatpakrepo`, so those have no default handler; add a remote
+    with `flatpak remote-add`.
+  - Bazaar is a favorite in the GNOME dash on Harbor and Ribbon (in GNOME
+    Software's old place) and in Hooded's Phosh favorites (added to Phosh's defaults, and
+    in droidc's own list). Launchers that aren't installed are dropped.
+  - OS updates are unchanged: `bootc-fetch-apply-updates.timer` stays
+    enabled (the build checks it). Bazaar only manages Flatpaks.
+  - The build checks that Bazaar's desktop file exists, that GNOME Software
+    has no visible launcher, that favorites are installed desktop files and
+    that Bazaar handles the types above (`build_files/check-gtk-desktop.py`,
+    tested by `tests/gtk-desktop.py`).
 - **Ringed** installs Fedora's `kde-desktop` group and Discover with
   Flatpak, with Flathub as a system remote. Its login screen is Plasma
   Login Manager, as on Fedora KDE 45.
@@ -51,6 +101,77 @@ Each variant is one `[images.<name>]` entry in `images.toml`, one
   desktop, Steam Deck tuning) is
   [packages#2](https://github.com/Pinniped-OS/packages/issues/2), and the
   handheld target is [#16](https://github.com/Pinniped-OS/factory/issues/16).
+  Its handheld packages come from Terra and a Copr; see below.
+
+## Leopard's third-party packages
+
+Leopard takes the handheld packages Bazzite uses from two repositories
+outside Fedora ([#117](https://github.com/Pinniped-OS/factory/issues/117)).
+Fedora 45 packages none of them. Everything else, including Mesa, Xwayland,
+WirePlumber, BlueZ, gamescope and MangoHud, comes from Fedora.
+
+| Package | Source | License (RPM `License` tag) | x86_64 | aarch64 |
+| --- | --- | --- | --- | --- |
+| `inputplumber` | Terra | GPL-3.0-or-later | yes | yes |
+| `powerstation` | Terra | GPL-3.0-or-later, with MIT, Apache-2.0 and other Rust crate licenses | yes | yes |
+| `steamos-manager-powerstation` | Terra | MIT, with Apache-2.0 and other Rust crate licenses | yes | no: needs the `steam` RPM |
+| `gamescope-session` | Terra | MIT | yes | yes |
+| `gamescope-session-steam` | Terra | MIT | yes | no: needs the `steam` RPM |
+| `gamescope-session-ogui-steam` | Terra | GPL-3.0-only | yes | no: needs the `steam` RPM |
+| `opengamepadui` | Terra | GPL-3.0-or-later | yes | yes |
+| `powerbuttond` | Terra | BSD-2-Clause | yes | yes |
+| `jupiter-fan-control` | ublue-os/bazzite Copr | MIT | yes | no: no aarch64 chroot |
+| `galileo-mura` | ublue-os/bazzite Copr | MIT | yes | no: no aarch64 chroot |
+| `jupiter-hw-support` | ublue-os/bazzite Copr | | no: not published under this name | no |
+| `steamdeck-dsp` | ublue-os/bazzite Copr | GPL-2.0 | no: needs `ladspa-noise-suppression-for-voice` | no |
+
+The build enables none of their services itself. `powerstation` ships a
+systemd preset that enables `powerstation.service`; the others stay
+disabled. On x86_64 GDM also lists Terra's two Steam gamescope sessions next
+to Pinniped's own.
+
+On aarch64 Steam is Valve's launcher under FEX rather than an RPM, so the
+Steam gamescope sessions can't install there. The build prints a
+`Leopard: skipping <package> on <arch>: <reason>` line for every package it
+leaves out.
+
+- **Terra** (Fyra Labs, `https://repos.fyralabs.com/terra45`). RPMs are
+  signed with the Terra 45 key, fingerprint
+  `C2AC 0212 4AF1 14F0 8659 2E3C 8DDE 7D14 C1C2 3D8C`. The vendored key is
+  byte for byte the one in Fedora's own `distribution-gpg-keys` package and in
+  Terra's `terrapkg/packages` repository on GitHub. Terra's metadata isn't
+  signed. Each Fedora release has its own Terra key, so moving to Fedora 46
+  needs that key vendored and pinned, or the build stops.
+- **ublue-os/bazzite Copr** (`https://copr.fedorainfracloud.org/coprs/ublue-os/bazzite/`).
+  RPMs are signed with the project's Copr key, fingerprint
+  `8560 F745 E51C A98A 2DBF 3221 545A B72F CAB8 B8EA`, which expires on
+  2030-12-16. Copr generates one key per project and publishes it nowhere
+  else, so the only thing vouching for it is the Copr backend's HTTPS
+  certificate at the time it was vendored. The project builds Fedora 45 for
+  x86_64 only.
+
+How the build uses them (`build_files/leopard/20-handheld.sh`, with the
+repositories, allowlists and pinned fingerprints in
+`build_files/leopard/lib/third-party.sh` and the keys in
+`build_files/leopard/keys/`):
+
+- Each repository has an `includepkgs` allowlist of exactly the packages
+  above, so dnf can't see anything else in it: not as a dependency, not as a
+  replacement for a Fedora package. Dependencies come from Fedora.
+- The repositories exist only in a scratch `reposdir` under `/tmp` during the
+  build, never in `/etc/yum.repos.d`, and their metadata cache with them.
+- The build checks each vendored key's fingerprint, downloads the packages,
+  runs `rpm -K` on each against a keyring holding only that repository's
+  pinned key, then installs those files.
+- The keys are not imported into the image's RPM keyring, so the shipped
+  image doesn't trust Terra or the Copr for anything installed later.
+
+`build_files/leopard/90-checks.sh` fails the build unless every installed
+package signed by either key is on that repository's allowlist and is the
+exact file that passed `rpm -K`, and no repository file, key, release package
+or dnf cache for them is left in the image. CI uploads each Leopard build's
+package list (`packages.txt`, with each package's signing key in
+`signers.txt`) as the `packages-leopard--<arch>` artifact.
 
 ## Names not yet used
 

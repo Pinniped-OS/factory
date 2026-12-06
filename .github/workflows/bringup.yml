@@ -1,14 +1,17 @@
 name: Bring-up toolbox
 
-# Builds the bring-up toolbox (toolbox/bringup), tests it, and on main
-# publishes it as ghcr.io/pinniped-os/bringup:<release>, signed with the
-# factory key. Called from build.yml, so its result is part of "CI passed"
-# and the merge queue waits for it. See toolbox/bringup/README.md.
+# Builds the bring-up toolbox (toolbox/bringup) for x86_64 and aarch64, each
+# on a native runner, and tests both. On main it pushes each architecture by
+# digest, joins them into one multi-arch ghcr.io/pinniped-os/bringup:<release>
+# and signs it with the factory key, the way build.yml does the OS images.
+# Called from build.yml, so its result is part of "CI passed" and the merge
+# queue waits for it. See toolbox/bringup/README.md.
 #
 # The tests are real work, not version checks: an arm64 cross kernel
 # build, dtbs_check (including a tree it must reject), QEMU boots to init
 # directly and through UEFI, Android boot image round trips, sparse and
-# super images, an lk2nd build, and a user's first login.
+# super images, an lk2nd build, and a user's first login. They run on both
+# architectures; on aarch64 QEMU uses KVM when the runner has /dev/kvm.
 
 on:
   workflow_call:
@@ -27,20 +30,26 @@ on:
       COSIGN_PASSWORD:
         required: false
 
-permissions:
-  contents: read
+permissions: {}
 
 jobs:
   toolbox:
-    name: Build and test bringup
-    runs-on: ubuntu-24.04
+    name: Build and test bringup (${{ matrix.arch }})
+    runs-on: ${{ matrix.runner }}
     timeout-minutes: 150
     permissions:
       contents: read
       packages: write
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { arch: x86_64, runner: ubuntu-24.04, platform: linux/amd64 }
+          - { arch: aarch64, runner: ubuntu-24.04-arm, platform: linux/arm64 }
     env:
       REPO: ghcr.io/pinniped-os/bringup
       LOCAL: localhost/bringup:test
+      PUSH: ${{ inputs.publish }}
     steps:
       - name: Free disk space
         run: |
@@ -49,56 +58,147 @@ jobs:
           df -h /
 
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
 
       - id: release
         run: |
           echo "release=$(python3 -c 'import tomllib; print(tomllib.load(open("images.toml","rb"))["defaults"]["release"])')" >> "$GITHUB_OUTPUT"
           echo "kernel=$(grep '^v' toolbox/bringup/tests/kernel.ref | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
 
-      - name: Build the image
+      # Only a publishing run logs in. The image is pushed by digest before
+      # the tests, with no tag, and pulled back for them: what is tested is
+      # what is published, and nothing gets a tag until the publish job.
+      - uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3.7.0
+        if: env.PUSH == 'true'
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3.12.0
+
+      - name: Build the image${{ env.PUSH == 'true' && ' and push it by digest' || '' }}
+        id: build
+        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6.19.2
+        with:
+          context: .
+          file: toolbox/bringup/Containerfile
+          platforms: ${{ matrix.platform }}
+          provenance: false
+          sbom: false
+          tags: ${{ env.PUSH != 'true' && env.LOCAL || '' }}
+          build-args: |
+            RELEASE=${{ steps.release.outputs.release }}
+            IMAGE_VERSION=${{ steps.release.outputs.release }}.${{ inputs.date }}
+          labels: |
+            org.opencontainers.image.source=https://github.com/${{ github.repository }}
+            org.opencontainers.image.revision=${{ github.sha }}
+            org.opencontainers.image.version=${{ steps.release.outputs.release }}.${{ inputs.date }}
+          outputs: ${{ env.PUSH == 'true' && format('type=image,name={0},push-by-digest=true,name-canonical=true,push=true', env.REPO) || 'type=docker' }}
+
+      - name: Use the pushed image for the tests
+        if: env.PUSH == 'true'
         env:
-          RELEASE: ${{ steps.release.outputs.release }}
-          VERSION: ${{ steps.release.outputs.release }}.${{ inputs.date }}
+          DIGEST: ${{ steps.build.outputs.digest }}
         run: |
-          docker build -f toolbox/bringup/Containerfile \
-            --build-arg RELEASE="${RELEASE}" \
-            --build-arg IMAGE_VERSION="${VERSION}" \
-            --label org.opencontainers.image.source="https://github.com/${GITHUB_REPOSITORY}" \
-            --label org.opencontainers.image.revision="${GITHUB_SHA}" \
-            --label org.opencontainers.image.version="${VERSION}" \
-            -t "${LOCAL}" .
+          [[ "${DIGEST}" == sha256:* ]] || { echo "::error::No digest from the build"; exit 1; }
+          docker pull "${REPO}@${DIGEST}"
+          docker tag "${REPO}@${DIGEST}" "${LOCAL}"
+
+      # The runner has to hold BuildKit's cache, the image, and then the
+      # kernel tree and ccache; give the cache back.
+      - name: Free the build cache
+        run: docker buildx prune --all --force
+
+      - name: Check the image
+        env:
+          ARCH: ${{ matrix.arch }}
+        run: |
           docker image inspect "${LOCAL}" --format '{{.Size}}' | numfmt --to=iec
           docker image inspect "${LOCAL}" --format '{{index .Config.Labels "com.github.containers.toolbox"}}' | grep -qx true
+          [[ "$(docker run --rm "${LOCAL}" uname -m)" == "${ARCH}" ]]
 
       - name: Smoke test
         run: docker run --rm -v "${PWD}/toolbox/bringup/tests:/tests:ro" "${LOCAL}" bash /tests/smoke.sh
 
-      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+      # A publishing run never restores the ccache (pull requests write it,
+      # and what main publishes shouldn't depend on it), but it saves one
+      # from its clean build: only main's caches are shared with pull requests.
+      - uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        if: env.PUSH != 'true'
         with:
           path: ${{ runner.temp }}/ccache
-          key: bringup-ccache-${{ steps.release.outputs.kernel }}-${{ github.run_id }}
-          restore-keys: bringup-ccache-${{ steps.release.outputs.kernel }}-
+          key: bringup-ccache-${{ matrix.arch }}-${{ steps.release.outputs.kernel }}-${{ github.run_id }}
+          restore-keys: bringup-ccache-${{ matrix.arch }}-${{ steps.release.outputs.kernel }}-
 
+      # An aarch64 runner that has /dev/kvm gives it to the container, and
+      # the boot tests use it; kernel.sh says which one it used.
       - name: Kernel and boot chain test
         run: |
           mkdir -p "${RUNNER_TEMP}/ccache" "${RUNNER_TEMP}/work"
-          docker run --rm \
+          devices=()
+          if [[ "$(uname -m)" == aarch64 && -c /dev/kvm ]]; then
+            devices=(--device /dev/kvm)
+          fi
+          docker run --rm "${devices[@]}" \
             -v "${PWD}/toolbox/bringup/tests:/tests:ro" \
             -v "${RUNNER_TEMP}/ccache:/ccache" \
             -v "${RUNNER_TEMP}/work:/work" \
             -e CCACHE_DIR=/ccache -e CCACHE_MAXSIZE=2G \
             "${LOCAL}" bash /tests/kernel.sh /work
 
+      - uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: ${{ runner.temp }}/ccache
+          key: bringup-ccache-${{ matrix.arch }}-${{ steps.release.outputs.kernel }}-${{ github.run_id }}
+
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: always()
         with:
-          name: bringup-test-logs
+          name: bringup-test-logs-${{ matrix.arch }}
           path: ${{ runner.temp }}/work/logs/
           if-no-files-found: ignore
           retention-days: 7
 
+      - name: Save digest
+        if: env.PUSH == 'true'
+        env:
+          DIGEST: ${{ steps.build.outputs.digest }}
+        run: |
+          mkdir -p "${RUNNER_TEMP}/digests"
+          touch "${RUNNER_TEMP}/digests/${DIGEST#sha256:}"
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: env.PUSH == 'true'
+        with:
+          name: bringup-digest-${{ matrix.arch }}
+          path: ${{ runner.temp }}/digests/*
+          if-no-files-found: error
+          retention-days: 1
+
+  # Only after both architectures pass their tests: tag the digests as one
+  # multi-arch image, then sign it and check the signature.
+  publish:
+    name: Publish bringup
+    needs: [toolbox]
+    if: inputs.publish
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      packages: write
+    env:
+      REPO: ghcr.io/pinniped-os/bringup
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      - id: release
+        run: |
+          echo "release=$(python3 -c 'import tomllib; print(tomllib.load(open("images.toml","rb"))["defaults"]["release"])')" >> "$GITHUB_OUTPUT"
+
       - name: Check signing setup
-        if: inputs.publish
         env:
           SIGNING_SECRET: ${{ secrets.SIGNING_SECRET }}
         run: |
@@ -107,41 +207,55 @@ jobs:
             exit 1
           fi
 
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          path: ${{ runner.temp }}/digests
+          pattern: bringup-digest-*
+          merge-multiple: true
+
+      - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3.12.0
+
       - uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3.7.0
-        if: inputs.publish
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Push
-        id: push
-        if: inputs.publish
+      - name: Create the multi-arch tag
+        id: tag
+        working-directory: ${{ runner.temp }}/digests
         env:
           TAG: ${{ steps.release.outputs.release }}
           DATE: ${{ inputs.date }}
+          SOURCE: https://github.com/${{ github.repository }}
         run: |
-          for tag in "${TAG}" "${TAG}-${DATE}"; do
-            docker tag "${LOCAL}" "${REPO}:${tag}"
-            docker push "${REPO}:${tag}"
-          done
-          digest="$(docker image inspect "${REPO}:${TAG}" --format '{{range .RepoDigests}}{{println .}}{{end}}' \
-            | grep "^${REPO}@" | head -n1 | cut -d@ -f2)"
+          refs=()
+          for digest in *; do refs+=("${REPO}@sha256:${digest}"); done
+          (( ${#refs[@]} == 2 )) || { echo "::error::Expected one digest per architecture, got ${#refs[@]}"; exit 1; }
+          docker buildx imagetools create \
+            --annotation "index:org.opencontainers.image.title=Pinniped OS bring-up toolbox" \
+            --annotation "index:org.opencontainers.image.description=Fedora toolbox for Pinniped OS device bring-up on x86_64 and aarch64" \
+            --annotation "index:org.opencontainers.image.source=${SOURCE}" \
+            --annotation "index:org.opencontainers.image.licenses=MIT" \
+            --tag "${REPO}:${TAG}" \
+            --tag "${REPO}:${TAG}-${DATE}" \
+            "${refs[@]}"
+          docker buildx imagetools inspect "${REPO}:${TAG}"
+          digest="$(docker buildx imagetools inspect "${REPO}:${TAG}" --format '{{json .Manifest}}' | jq -r .digest)"
           [[ "${digest}" == sha256:* ]] || { echo "::error::No digest for ${REPO}:${TAG}"; exit 1; }
           echo "digest=${digest}" >> "$GITHUB_OUTPUT"
 
       - uses: sigstore/cosign-installer@398d4b0eeef1380460a10c8013a76f728fb906ac # v3.9.1
-        if: inputs.publish
         with:
+          # cosign 2 writes the .sig tags that podman and bootc read.
           cosign-release: v2.6.3
 
       - name: Sign and check the signature
-        if: inputs.publish
         env:
-          DIGEST: ${{ steps.push.outputs.digest }}
+          DIGEST: ${{ steps.tag.outputs.digest }}
           COSIGN_PRIVATE_KEY: ${{ secrets.SIGNING_SECRET }}
           COSIGN_PASSWORD: ${{ secrets.COSIGN_PASSWORD }}
         run: |
-          cosign sign --yes --key env://COSIGN_PRIVATE_KEY "${REPO}@${DIGEST}"
+          cosign sign --yes --recursive --key env://COSIGN_PRIVATE_KEY "${REPO}@${DIGEST}"
           cosign verify --key keys/cosign.pub "${REPO}@${DIGEST}" > /dev/null
           echo "Signed and verified ${REPO}@${DIGEST}" | tee -a "$GITHUB_STEP_SUMMARY"

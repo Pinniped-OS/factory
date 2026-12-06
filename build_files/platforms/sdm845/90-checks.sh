@@ -27,7 +27,7 @@ for mod in msm panel-samsung-sofef00 rmi_core qcom_q6v5_mss qcom_q6v5_pas ath10k
         || fail "kernel ${kver} has no ${mod} driver"
 done
 
-for unit in rmtfs tqftpserv qbootctl hexagonrpcd-sdsp droid-juicer pinniped-sdm845-remoteproc; do
+for unit in rmtfs tqftpserv qbootctl hexagonrpcd-sdsp droid-juicer pinniped-sdm845-firmware-names pinniped-sdm845-remoteproc; do
     systemctl is-enabled --quiet "${unit}.service" || fail "${unit}.service is not enabled"
 done
 systemctl is-enabled --quiet "q6voiced@$(systemd-escape oneplus,enchilada).service" \
@@ -69,6 +69,14 @@ for d in /etc/systemd/system /usr/lib/systemd/system; do
 done
 grep -qx 'Wants=msm-modem-uim-selection.service' /usr/lib/systemd/system/ModemManager.service.d/10-pinniped-uim-selection.conf \
     || fail "ModemManager doesn't pull in msm-modem-uim-selection"
+
+# Upstream device trees ask for the firmware under linux-firmware's names;
+# droid-juicer writes sdm845-mainline's, so both get linked before use.
+[[ -x /usr/libexec/pinniped-os/sdm845-firmware-names ]] \
+    || fail "sdm845-firmware-names is missing or not executable"
+grep -q 'Before=.*pinniped-sdm845-remoteproc.service.*display-manager.service' \
+    /usr/lib/systemd/system/pinniped-sdm845-firmware-names.service \
+    || fail "pinniped-sdm845-firmware-names doesn't run before the remote processors and the greeter"
 
 # The IPA has to be bound before the modem boots, once /var has its firmware.
 [[ -x /usr/libexec/pinniped-os/sdm845-remoteproc-start ]] \

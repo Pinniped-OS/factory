@@ -8,6 +8,7 @@ shell, published as OCI images you can install or `bootc switch` to.
 | --- | --- | --- |
 | Monk | Terminal only, no desktop | `ghcr.io/pinniped-os/monk:45` |
 | Harbor | GNOME desktop | `ghcr.io/pinniped-os/harbor:45` |
+| Ribbon | GNOME Mobile, GNOME Shell for phones and tablets | `ghcr.io/pinniped-os/ribbon:45` |
 | Ringed | KDE Plasma desktop | `ghcr.io/pinniped-os/ringed:45` |
 | Hooded | Phosh mobile shell for phones and tablets | `ghcr.io/pinniped-os/hooded:45` |
 | Harp | Plasma Mobile for phones and tablets | `ghcr.io/pinniped-os/harp:45` |
@@ -18,8 +19,8 @@ All are multi-arch, one tag covering x86_64 and aarch64 generic UEFI
 machines. On aarch64, Leopard runs the x86 Steam client under FEX. See
 [docs/variants.md](docs/variants.md) for what each one carries.
 Hooded uses greetd with the Phosh-styled phrog login screen, supporting
-multiple users with Phosh as the only desktop session. Harbor and Leopard
-use GDM.
+multiple users with Phosh as the only desktop session. Harbor, Ribbon and
+Leopard use GDM.
 
 ## Tags
 
@@ -133,8 +134,8 @@ that, `brew update` keeps Homebrew itself current.
 ## Bring-up toolbox
 
 `ghcr.io/pinniped-os/bringup:45` is a toolbox image for porting devices:
-cross toolchains, `dtbs_check`, Android boot tools, fastboot, QEMU arm64 and
-pmbootstrap. It is built and signed here but isn't an OS image. See
+arm64 toolchains, `dtbs_check`, Android boot tools, fastboot, QEMU arm64 and
+pmbootstrap, for x86_64 and aarch64 hosts. It is built and signed here but isn't an OS image. See
 [toolbox/bringup/README.md](toolbox/bringup/README.md).
 
 ## How it is built
@@ -173,14 +174,39 @@ committed, they publish unsigned. Once it is:
   repository secret (password in `COSIGN_PASSWORD`), then checks the
   signature. It refuses to publish unsigned.
 - Every image ships the public key as `/etc/pki/containers/pinniped-os.pub`,
-  with a `policy.json` rule that only accepts signed `ghcr.io/pinniped-os`
-  images (see `build_files/signing.sh`).
+  with a `/etc/containers/policy.json` rule that only accepts signed
+  `ghcr.io/pinniped-os` images, and
+  `/etc/containers/registries.d/pinniped-os.yaml` to fetch their signatures
+  (see `build_files/signing.sh`). The policy's default is `reject`, but
+  every transport still accepts anything outside that rule, so podman,
+  toolbox and bootc work with other registries and local images as before.
+  The policy keeps Fedora's own rules too, so `registry.redhat.io` and
+  `registry.access.redhat.com` images need Red Hat's signature, as on
+  stock Fedora.
 
-To have a machine check signatures, switch to an image with:
+On a Pinniped OS system, every pull from `ghcr.io/pinniped-os` checks the
+signature, whether bootc, podman or skopeo does it. To have bootc also
+refuse to switch when the policy isn't enforcing (a default of
+`insecureAcceptAnything`, for example after editing
+`/etc/containers/policy.json`), add `--enforce-container-sigpolicy`:
 
 ```bash
 sudo bootc switch --enforce-container-sigpolicy ghcr.io/pinniped-os/harbor:45
 ```
+
+bootc reads the policy of the system it runs on, not the image it switches
+to:
+
+- Images built before this policy (factory#199) have a default of
+  `insecureAcceptAnything`, and the flag fails with "containers-policy.json
+  specifies a default of `insecureAcceptAnything`; refusing usage". Their
+  `ghcr.io/pinniped-os` rule still checks signatures, so run `sudo bootc
+  upgrade` (or `bootc switch` without the flag) once, reboot, and the flag
+  works from then on.
+- Coming from another bootc system, such as Fedora's own images, the
+  machine has neither the key nor the rule yet, so the first switch can't
+  check the signature. Check it by hand first with `cosign verify` (below),
+  then switch without the flag.
 
 To check an image by hand:
 

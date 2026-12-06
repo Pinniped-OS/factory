@@ -58,6 +58,13 @@ pretty_name = "Hooded"
 description = "Pinniped OS with the Phosh mobile shell, for phones and small touch screens"
 form_factors = ["phone", "foldable"]
 
+[images.ribbon]
+pretty_name = "Ribbon"
+description = "Pinniped OS with GNOME Mobile, GNOME Shell's phone and tablet shell"
+form_factors = ["phone", "tablet"]
+# The shell is the Mobility SIG's patched GNOME Shell, mutter and
+# gnome-settings-daemon from a Copr (docs/variants.md).
+
 [images.ringed]
 pretty_name = "Ringed"
 description = "Pinniped OS with the KDE Plasma desktop"

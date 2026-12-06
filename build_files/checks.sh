@@ -13,6 +13,14 @@ command -v flatpak >/dev/null || fail "flatpak is missing from the shared base"
 [[ -x /usr/libexec/pinniped-os/flathub-setup ]] || fail "no flathub-setup"
 systemctl is-enabled --quiet pinniped-flathub-setup.service || fail "pinniped-flathub-setup.service is not enabled"
 
+# Once images are signed, the image must check their signatures in a way
+# bootc switch --enforce-container-sigpolicy accepts.
+if [[ -f "${CTX:-/ctx}/keys/cosign.pub" ]]; then
+    python3 "${CTX:-/ctx}/build_files/check-signing.py"
+    cmp -s "${CTX:-/ctx}/keys/cosign.pub" /etc/pki/containers/pinniped-os.pub \
+        || fail "/etc/pki/containers/pinniped-os.pub is not keys/cosign.pub"
+fi
+
 for tool in fd file gcc gh git jq make node npm python3 rg ssh unzip zstd; do
     command -v "${tool}" >/dev/null || fail "${tool} is missing from the shared base"
 done
@@ -25,6 +33,14 @@ done
 for loc in de_DE.utf8 es_ES.utf8 ja_JP.utf8 pt_BR.utf8 zh_CN.utf8; do
     locale -a | grep -qx "${loc}" || fail "locale ${loc} is missing"
 done
+
+if [[ "${IMAGE_NAME}" == harbor || "${IMAGE_NAME}" == hooded || "${IMAGE_NAME}" == ribbon ]]; then
+    systemctl is-enabled --quiet bootc-fetch-apply-updates.timer \
+        || fail "bootc-fetch-apply-updates.timer is not enabled"
+    rpm -q bazaar >/dev/null || fail "bazaar is not installed"
+    [[ ! -e /etc/yum.repos.d/pinniped-bazaar.repo ]] || fail "the Bazaar Copr repo file was left in the image"
+    python3 "${CTX:-/ctx}/build_files/check-gtk-desktop.py" "${IMAGE_NAME}"
+fi
 
 if [[ "${IMAGE_NAME}" == hooded ]]; then
     python3 "${CTX:-/ctx}/build_files/check-wallpapers.py"

@@ -83,6 +83,15 @@ DHCP=yes
 CONF
 systemctl enable systemd-networkd systemd-resolved
 
+# apt's daily update and upgrade timers do nothing useful on an image-based
+# system: bootc owns the updates. Masked from /usr (a link to /dev/null where
+# the unit ships), and the enablement links dpkg made in /etc are dropped.
+for t in apt-daily apt-daily-upgrade; do
+    ln -sf /dev/null "/usr/lib/systemd/system/${t}.timer"
+    rm -f "/etc/systemd/system/timers.target.wants/${t}.timer"
+    [[ "$(readlink "/usr/lib/systemd/system/${t}.timer")" == /dev/null ]]
+done
+
 # Signature policy for ghcr.io/pinniped-os, the same as every other image.
 CTX=/ctx bash /ctx/signing.sh
 

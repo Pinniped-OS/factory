@@ -1,7 +1,7 @@
 # Copilot instructions for the Pinniped OS factory
 
-The factory builds the Pinniped OS bootc images (Monk, Harbor, Ringed, Hooded,
-Harp, Elephant, Leopard and their platform overlays) and publishes them to
+The factory builds the Pinniped OS bootc images (Monk, Harbor, Ribbon, Ringed,
+Hooded, Harp, Elephant, Leopard and their platform overlays) and publishes them to
 `ghcr.io/pinniped-os`. Read `README.md`, `docs/tags.md` and `docs/variants.md`
 before changing what an image contains or how it is tagged.
 

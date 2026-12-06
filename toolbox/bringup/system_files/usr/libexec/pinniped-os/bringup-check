@@ -28,7 +28,16 @@ file_check() {
     fi
 }
 
-check "arm64 cross GCC" aarch64-linux-gnu-gcc aarch64-linux-gnu-ld aarch64-linux-gnu-objcopy
+# The kernel target is arm64 everywhere. An aarch64 machine builds natively
+# and runs x86_64 tools under qemu-user; an x86_64 one cross compiles and
+# runs arm64 tools under qemu-user.
+if [[ "$(uname -m)" == aarch64 ]]; then
+    check "native arm64 GCC" gcc ld objcopy
+    check "x86_64 user emulation" qemu-x86_64-static
+else
+    check "arm64 cross GCC" aarch64-linux-gnu-gcc aarch64-linux-gnu-ld aarch64-linux-gnu-objcopy
+    check "arm64 user emulation" qemu-aarch64-static
+fi
 check "LLVM toolchain" clang ld.lld llvm-ar llvm-nm llvm-objcopy llvm-strip
 check "Rust for kernel Rust" rustc bindgen
 check "kernel host tools" make bc bison flex perl pahole cpio depmod rsync lz4 zstd xz
@@ -52,7 +61,7 @@ check "adb and fastboot" adb fastboot
 check "sparse and super images" img2simg simg2img lpunpack lpmake lpdump
 check "32-bit ARM GCC (lk2nd)" arm-none-eabi-gcc arm-none-eabi-objcopy
 check "pmbootstrap" pmbootstrap
-check "QEMU arm64" qemu-system-aarch64 qemu-img qemu-aarch64-static
+check "QEMU arm64" qemu-system-aarch64 qemu-img
 check "bootc tooling" bootc ostree podman buildah skopeo cosign
 check "disk tools" mkfs.ext4 mkfs.vfat mkfs.erofs mksquashfs sgdisk parted mcopy
 check "USB and serial" lsusb picocom
