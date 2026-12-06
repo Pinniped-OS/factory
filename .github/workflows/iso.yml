@@ -1,7 +1,9 @@
 name: Build ISO
 
 # Makes an Anaconda installer ISO from an image that is already published.
-# Run by hand from the Actions tab; the ISO is attached to the run.
+# Run by hand from the Actions tab; the ISO is attached to the run. A run on
+# main also publishes it to the rolling "latest" prerelease (factory#40), with
+# a checksum signed by the image key. Pull requests only build a test ISO.
 
 on:
   # A pull request that touches the ISO setup builds a Monk ISO as a test.
@@ -31,15 +33,18 @@ on:
         options: [btrfs, xfs, ext4]
         default: btrfs
 
-permissions:
-  contents: read
-  packages: read
+permissions: {}
 
 jobs:
   iso:
     name: ${{ inputs.image || 'monk' }}:${{ inputs.release || '45' }} ISO (${{ inputs.arch || 'x86_64' }})
     runs-on: ${{ inputs.arch == 'aarch64' && 'ubuntu-24.04-arm' || 'ubuntu-24.04' }}
     timeout-minutes: 90
+    permissions:
+      contents: read
+      packages: read
+    outputs:
+      name: ${{ steps.name.outputs.name }}
     env:
       # Inputs are empty on pull_request, so fall back to a Monk x86_64 test build.
       IMAGE_NAME: ${{ inputs.image || 'monk' }}
@@ -56,6 +61,8 @@ jobs:
           df -h /
 
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
 
       - name: Pull the image into root's container storage
         env:
@@ -100,3 +107,110 @@ jobs:
             output/${{ steps.name.outputs.name }}.iso.sha256
           compression-level: 0
           retention-days: ${{ github.event_name == 'pull_request' && 1 || 7 }}
+
+  # factory#40: replace this image's ISO on the rolling "latest" prerelease.
+  # Separate from the build so the secrets never reach a pull request run or
+  # the privileged builder. Only a run on main publishes.
+  publish:
+    name: Publish ${{ inputs.image }} ISO (${{ inputs.arch }})
+    needs: iso
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: write
+    # One publish at a time so two runs can't race to create the release.
+    concurrency:
+      group: iso-publish
+      cancel-in-progress: false
+    env:
+      NAME: ${{ needs.iso.outputs.name }}
+      IMAGE_NAME: ${{ inputs.image }}
+      ARCH: ${{ inputs.arch }}
+      TAG: latest
+      GH_TOKEN: ${{ github.token }}
+      # GitHub rejects release assets of 2 GiB (2147483648 bytes) or more.
+      MAX_BYTES: 2147483647
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      - uses: sigstore/cosign-installer@398d4b0eeef1380460a10c8013a76f728fb906ac # v3.9.1
+        with:
+          cosign-release: v2.6.3
+
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: ${{ needs.iso.outputs.name }}
+          path: out
+
+      - name: Check the size and the checksum
+        run: |
+          set -euo pipefail
+          size="$(stat -c %s "out/${NAME}.iso")"
+          echo "${NAME}.iso is ${size} bytes"
+          if (( size > MAX_BYTES )); then
+            echo "::error::${NAME}.iso is ${size} bytes; GitHub release assets must be under 2 GiB (2147483648 bytes). Shrink the ISO or publish it elsewhere."
+            exit 1
+          fi
+          (cd out && sha256sum --check "${NAME}.iso.sha256")
+
+      # Images that ship cosign.pub refuse unsigned updates, so never publish
+      # the checksum unsigned. Signed with the same key as the images.
+      - name: Sign the checksum
+        env:
+          COSIGN_PRIVATE_KEY: ${{ secrets.SIGNING_SECRET }}
+          COSIGN_PASSWORD: ${{ secrets.COSIGN_PASSWORD }}
+        run: |
+          set -euo pipefail
+          if [[ -z "${COSIGN_PRIVATE_KEY}" ]]; then
+            echo "::error::The SIGNING_SECRET secret is not set"
+            exit 1
+          fi
+          cosign sign-blob --yes --key env://COSIGN_PRIVATE_KEY \
+            --output-signature "out/${NAME}.iso.sha256.sig" \
+            --bundle "out/${NAME}.iso.sha256.bundle" "out/${NAME}.iso.sha256"
+          cosign verify-blob --key keys/cosign.pub \
+            --bundle "out/${NAME}.iso.sha256.bundle" "out/${NAME}.iso.sha256"
+
+      - name: Replace this image's assets on the release
+        run: |
+          set -euo pipefail
+          if ! gh release view "${TAG}" > /dev/null 2>&1; then
+            gh release create "${TAG}" --target "${GITHUB_SHA}" --prerelease --latest=false \
+              --title "Install media" \
+              --notes "The newest installer ISO of each image, replaced on every publish. Verify with the .sha256 file and its signature against keys/cosign.pub. See iso/README.md."
+          fi
+          new=("${NAME}.iso" "${NAME}.iso.sha256" "${NAME}.iso.sha256.sig" "${NAME}.iso.sha256.bundle")
+          (cd out && gh release upload "${TAG}" "${new[@]}" --clobber)
+          # Drop what an earlier release number of this image left behind.
+          gh release view "${TAG}" --json assets --jq '.assets[].name' | while read -r asset; do
+            case "${asset}" in
+              "pinniped-${IMAGE_NAME}-"*"-${ARCH}.iso"*)
+                keep=false
+                for n in "${new[@]}"; do [[ "${asset}" == "${n}" ]] && keep=true; done
+                if [[ "${keep}" == false ]]; then
+                  echo "Removing stale ${asset}"
+                  gh release delete-asset "${TAG}" "${asset}" --yes
+                fi
+                ;;
+            esac
+          done
+
+      # Fetch it back without credentials, as a user would, and check it.
+      - name: Fetch the checksum anonymously and verify
+        run: |
+          set -euo pipefail
+          base="https://github.com/${GITHUB_REPOSITORY}/releases/download/${TAG}"
+          mkdir fetched && cd fetched
+          for f in "${NAME}.iso.sha256" "${NAME}.iso.sha256.sig" "${NAME}.iso.sha256.bundle"; do
+            curl -fsSL --retry 5 --retry-delay 5 -o "${f}" "${base}/${f}"
+          done
+          cmp "${NAME}.iso.sha256" "../out/${NAME}.iso.sha256"
+          cosign verify-blob --key ../keys/cosign.pub \
+            --bundle "${NAME}.iso.sha256.bundle" "${NAME}.iso.sha256"
+          # The ISO itself is too big to download again; compare the size.
+          remote="$(gh release view "${TAG}" --json assets --jq ".assets[] | select(.name == \"${NAME}.iso\") | .size")"
+          [[ "${remote}" == "$(stat -c %s "../out/${NAME}.iso")" ]]
+          echo "${base}/${NAME}.iso" >> "$GITHUB_STEP_SUMMARY"
