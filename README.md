@@ -154,14 +154,39 @@ committed, they publish unsigned. Once it is:
   repository secret (password in `COSIGN_PASSWORD`), then checks the
   signature. It refuses to publish unsigned.
 - Every image ships the public key as `/etc/pki/containers/pinniped-os.pub`,
-  with a `policy.json` rule that only accepts signed `ghcr.io/pinniped-os`
-  images (see `build_files/signing.sh`).
+  with a `/etc/containers/policy.json` rule that only accepts signed
+  `ghcr.io/pinniped-os` images, and
+  `/etc/containers/registries.d/pinniped-os.yaml` to fetch their signatures
+  (see `build_files/signing.sh`). The policy's default is `reject`, but
+  every transport still accepts anything outside that rule, so podman,
+  toolbox and bootc work with other registries and local images as before.
+  The policy keeps Fedora's own rules too, so `registry.redhat.io` and
+  `registry.access.redhat.com` images need Red Hat's signature, as on
+  stock Fedora.
 
-To have a machine check signatures, switch to an image with:
+On a Pinniped OS system, every pull from `ghcr.io/pinniped-os` checks the
+signature, whether bootc, podman or skopeo does it. To have bootc also
+refuse to switch when the policy isn't enforcing (a default of
+`insecureAcceptAnything`, for example after editing
+`/etc/containers/policy.json`), add `--enforce-container-sigpolicy`:
 
 ```bash
 sudo bootc switch --enforce-container-sigpolicy ghcr.io/pinniped-os/harbor:45
 ```
+
+bootc reads the policy of the system it runs on, not the image it switches
+to:
+
+- Images built before this policy (factory#199) have a default of
+  `insecureAcceptAnything`, and the flag fails with "containers-policy.json
+  specifies a default of `insecureAcceptAnything`; refusing usage". Their
+  `ghcr.io/pinniped-os` rule still checks signatures, so run `sudo bootc
+  upgrade` (or `bootc switch` without the flag) once, reboot, and the flag
+  works from then on.
+- Coming from another bootc system, such as Fedora's own images, the
+  machine has neither the key nor the rule yet, so the first switch can't
+  check the signature. Check it by hand first with `cosign verify` (below),
+  then switch without the flag.
 
 To check an image by hand:
 
