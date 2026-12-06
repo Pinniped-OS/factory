@@ -51,6 +51,13 @@ trap 'rm -rf "${config}"' EXIT
     gsettings get org.gnome.desktop.session idle-delay)" == 'uint32 0' ]] \
     || fail "idle-delay must default to zero (Android owns screen-off)"
 
+# Software rendering (#49): Harbor's desktop renders on llvmpipe, so animations default to off.
+if rpm -q gnome-shell >/dev/null 2>&1; then
+    [[ "$(env GSETTINGS_BACKEND=dconf DCONF_PROFILE=user XDG_CONFIG_HOME="${config}" \
+        gsettings get org.gnome.desktop.interface enable-animations)" == false ]] \
+        || fail "enable-animations must default to false (the desktop renders on llvmpipe)"
+fi
+
 if rpm -q phosh >/dev/null 2>&1; then
     favorites=$(env GSETTINGS_BACKEND=dconf DCONF_PROFILE=user XDG_CONFIG_HOME="${config}" \
         gsettings get sm.puri.phosh favorites) || fail "cannot read Phosh favorites"
