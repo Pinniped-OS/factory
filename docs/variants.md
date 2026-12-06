@@ -104,6 +104,19 @@ says which overlay, if any, a device needs.
   handheld target is [#16](https://github.com/Pinniped-OS/factory/issues/16).
   Its handheld packages come from Terra and a Copr; see below.
 
+## XR
+
+XR (VR and AR) is not shipped yet. The research in
+[#15](https://github.com/Pinniped-OS/factory/issues/15) found no need for a
+separate XR image: the plan is an opt-in XR package set on Harbor. As the
+first step, the `XR packages` workflow (`.github/workflows/xr-packages.yml`)
+checks that the packages in `build_files/harbor/xr-packages.txt` (`monado`,
+`wivrn`, `opencomposite`, `envision`, `openxr`) still resolve on the Fedora
+release in `images.toml`, on x86_64 and aarch64, with `dnf install
+--assumeno`. It runs weekly, by hand and on pull requests that touch the list.
+It does not install or test anything on hardware. `xrizer` and ALVR are not
+in Fedora and are not on the list.
+
 ## Leopard's third-party packages
 
 Leopard takes the handheld packages Bazzite uses from two repositories

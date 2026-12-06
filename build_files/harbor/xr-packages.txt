@@ -1,0 +1,23 @@
+# XR packages for Harbor: the OpenXR runtime and PC-VR tools Fedora packages.
+# One package name per line. Blank lines and # comments are ignored.
+#
+# Not shipped yet. Today this list is only read by
+# .github/scripts/check-xr-packages.sh (the "XR packages" workflow), which
+# checks that every name still resolves on the Fedora release in images.toml,
+# on x86_64 and aarch64. A later opt-in XR layer on Harbor can install from
+# the same list (factory#15).
+#
+# Fedora does NOT package, so they are left out on purpose:
+#   xrizer  (OpenVR-to-OpenXR layer; only in the @xr-sig/xrizer Copr)
+#   alvr    (not in Fedora; the research says to skip it)
+
+# OpenXR runtime
+monado
+# Streaming to standalone headsets (Quest, Pico, Vive Focus, Galaxy XR)
+wivrn
+# OpenVR games on top of OpenXR
+opencomposite
+# Front end for setting up Monado and WiVRn
+envision
+# OpenXR loader
+openxr
