@@ -1,0 +1,320 @@
+#!/usr/bin/python3
+"""Pause automatic updates after a `bootc rollback` (factory#235).
+
+`bootc upgrade` compares what the registry has only with the booted and
+staged images, so after a rollback the next automatic update would fetch
+and stage the very image the user just rolled back from. This guard stops
+that:
+
+  update-guard boot     pinniped-update-guard.service, every boot. Notices
+                        a rollback by comparing `bootc status` with what
+                        the last boot recorded, and records the pause in
+                        /var/lib/pinniped-os/updates-paused.json.
+  update-guard check    ExecCondition= of bootc-fetch-apply-updates.service:
+                        exit 0 lets the automatic update run, 1 skips it.
+  update-guard status   Say whether automatic updates are paused, and why.
+  update-guard resume   Resume automatic updates now.
+
+A rollback is a boot whose booted image is the one the last boot had as its
+rollback, and whose rollback image is the one the last boot booted. While
+paused, the automatic update is skipped as long as the registry still has
+either the image the user rolled back from or the one they're on for the
+booted reference; once it has anything else (something newer), the pause
+ends by itself and the update runs. A manual `bootc upgrade`, a switch or
+any other change of booted image ends it too. While a rollback is queued
+for the next boot, automatic updates are skipped as well, so a new image
+doesn't get staged ahead of it.
+"""
+
+import hashlib
+import json
+import os
+import platform
+import subprocess
+import sys
+from datetime import datetime, timezone
+from pathlib import Path
+
+STATE_DIR = Path(os.environ.get("PINNIPED_STATE_DIR", "/var/lib/pinniped-os"))
+MOTD_DIR = Path(os.environ.get("PINNIPED_MOTD_DIR", "/run/motd.d"))
+LAST_BOOT = "last-boot.json"
+MARKER = "updates-paused.json"
+MOTD = "50-pinniped-updates-paused"
+RESUME = "sudo /usr/libexec/pinniped-os/update-guard resume"
+# Where bootc looks for registry credentials, in its order.
+AUTH_FILES = ("/etc/ostree/auth.json", "/run/ostree/auth.json", "/usr/lib/ostree/auth.json")
+# uname -m to OCI platform (architecture, variant).
+ARCHES = {
+    "x86_64": ("amd64", None),
+    "aarch64": ("arm64", None),
+    "armv7l": ("arm", "v7"),
+    "armv8l": ("arm", "v7"),
+}
+
+SKIP = 1
+
+
+def log(message):
+    print(message, flush=True)
+
+
+def slot(status, name):
+    """(image reference, transport, digest) of a deployment, or None."""
+    entry = (status.get("status") or {}).get(name) or {}
+    image = entry.get("image") or {}
+    ref = image.get("image") or {}
+    digest = image.get("imageDigest")
+    if not digest:
+        return None
+    return ref.get("image", ""), ref.get("transport", ""), digest
+
+
+def boot_record(status):
+    booted, rollback = slot(status, "booted"), slot(status, "rollback")
+    return {
+        "booted": booted[2] if booted else None,
+        "rollback": rollback[2] if rollback else None,
+    }
+
+
+def detect_rollback(previous, status):
+    """The pause marker if this boot is the result of a rollback, else None.
+
+    previous is what the last boot recorded (boot_record), or None.
+    """
+    booted, rollback = slot(status, "booted"), slot(status, "rollback")
+    if not previous or not booted or not rollback:
+        return None
+    if booted[2] == rollback[2]:
+        return None
+    if booted[2] != previous.get("rollback") or rollback[2] != previous.get("booted"):
+        return None
+    return {
+        "image": booted[0],
+        "digest": booted[2],
+        "from_image": rollback[0],
+        "from_digest": rollback[2],
+        "since": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+    }
+
+
+def marker_current(marker, status):
+    """Whether a pause still applies to the booted image."""
+    booted = slot(status, "booted")
+    return bool(marker and booted and marker.get("digest") == booted[2])
+
+
+def decide(status, marker, registry):
+    """What the automatic update should do: (run, clear_marker, message).
+
+    registry is the set of digests the registry has for the booted
+    reference (the index and this machine's manifest), or None if it
+    couldn't be checked.
+    """
+    if (status.get("status") or {}).get("rollbackQueued"):
+        return False, False, ("Automatic updates are paused: a rollback is queued "
+                              "for the next boot.")
+    if not marker:
+        return True, False, None
+    if not marker_current(marker, status):
+        return True, True, "The booted image changed since the rollback; resuming automatic updates."
+    if registry is None:
+        return False, False, (f"Automatic updates are paused after a rollback from "
+                              f"{marker['from_digest']}, and the registry couldn't be "
+                              f"checked for a newer image.")
+    stale = registry & {marker["from_digest"], marker["digest"]}
+    if stale:
+        return False, False, (f"Automatic updates are paused after a rollback from "
+                              f"{marker['from_digest']}: {marker['image']} has nothing "
+                              f"newer yet. They resume when it does, or run: {RESUME}")
+    return True, True, (f"{marker['image']} has a newer image than the one rolled back "
+                        f"from; resuming automatic updates.")
+
+
+def oci_platform(machine=None):
+    return ARCHES.get(machine or platform.machine(), (machine or platform.machine(), None))
+
+
+def manifest_digests(raw, machine=None):
+    """Digests that name this machine's image in a raw manifest or index:
+    the digest of raw itself and, for an index, this machine's entry."""
+    digests = {"sha256:" + hashlib.sha256(raw).hexdigest()}
+    manifest = json.loads(raw)
+    arch, variant = oci_platform(machine)
+    for entry in manifest.get("manifests") or []:
+        plat = entry.get("platform") or {}
+        if plat.get("os", "linux") != "linux" or plat.get("architecture") != arch:
+            continue
+        if variant and plat.get("variant") not in (None, variant):
+            continue
+        if entry.get("digest"):
+            digests.add(entry["digest"])
+    return digests
+
+
+def registry_digests(status):
+    """What the registry has for the booted reference, or None."""
+    booted = slot(status, "booted")
+    if not booted or booted[1] != "registry" or not booted[0]:
+        return None
+    command = ["skopeo", "inspect", "--raw", "--retry-times", "2"]
+    for path in AUTH_FILES:
+        if os.path.exists(path):
+            command += ["--authfile", path]
+            break
+    command.append(f"docker://{booted[0]}")
+    try:
+        result = subprocess.run(command, capture_output=True, timeout=300, check=False)
+    except (OSError, subprocess.TimeoutExpired) as e:
+        log(f"Could not run skopeo: {e}")
+        return None
+    if result.returncode != 0:
+        log(f"skopeo inspect {booted[0]} failed: {result.stderr.decode(errors='replace').strip()}")
+        return None
+    try:
+        return manifest_digests(result.stdout)
+    except ValueError as e:
+        log(f"Could not read the manifest of {booted[0]}: {e}")
+        return None
+
+
+def bootc_status():
+    result = subprocess.run(["bootc", "status", "--format=json"], capture_output=True,
+                            text=True, timeout=300, check=True)
+    return json.loads(result.stdout)
+
+
+def read_json(path):
+    try:
+        with open(path) as f:
+            return json.load(f)
+    except FileNotFoundError:
+        return None
+    except ValueError:
+        log(f"Ignoring unreadable {path}")
+        return None
+
+
+def write_json(path, data):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(path.name + ".tmp")
+    tmp.write_text(json.dumps(data, indent=2) + "\n")
+    tmp.replace(path)
+
+
+def motd_text(marker):
+    return (f"Automatic updates are paused: you rolled back from {marker['from_digest']}.\n"
+            f"They resume when a newer image is published. To resume now: {RESUME}\n")
+
+
+def set_paused(marker):
+    write_json(STATE_DIR / MARKER, marker)
+    show_motd(marker)
+
+
+def show_motd(marker):
+    try:
+        MOTD_DIR.mkdir(parents=True, exist_ok=True)
+        (MOTD_DIR / MOTD).write_text(motd_text(marker))
+    except OSError as e:
+        log(f"Could not write the login message: {e}")
+
+
+def clear_paused():
+    (STATE_DIR / MARKER).unlink(missing_ok=True)
+    (MOTD_DIR / MOTD).unlink(missing_ok=True)
+
+
+def cmd_boot():
+    status = bootc_status()
+    previous = read_json(STATE_DIR / LAST_BOOT)
+    marker = read_json(STATE_DIR / MARKER)
+    found = detect_rollback(previous, status)
+    if found:
+        log(f"Booted {found['digest']} by rolling back from {found['from_digest']}: "
+            f"pausing automatic updates")
+        marker = found
+        set_paused(marker)
+    elif marker and not marker_current(marker, status):
+        log("The booted image changed since the rollback: automatic updates resume")
+        marker = None
+        clear_paused()
+    elif marker:
+        show_motd(marker)
+        log(motd_text(marker).splitlines()[0])
+    write_json(STATE_DIR / LAST_BOOT, boot_record(status))
+    return 0
+
+
+def cmd_check(forced=None):
+    marker = read_json(STATE_DIR / MARKER)
+    try:
+        status = bootc_status()
+    except (OSError, subprocess.SubprocessError, ValueError) as e:
+        if marker:
+            log(f"Automatic updates are paused after a rollback; bootc status failed: {e}")
+            return SKIP
+        return 0
+    registry = None
+    queued = (status.get("status") or {}).get("rollbackQueued")
+    if marker and marker_current(marker, status) and not queued:
+        registry = forced if forced is not None else registry_digests(status)
+    run, clear, message = decide(status, marker, registry)
+    if message:
+        log(message)
+    if clear:
+        clear_paused()
+    return 0 if run else SKIP
+
+
+def cmd_status():
+    marker = read_json(STATE_DIR / MARKER)
+    if marker:
+        print(motd_text(marker), end="")
+        print(f"Paused since {marker.get('since', 'the rollback')}, on {marker['image']} "
+              f"({marker['digest']}).")
+    else:
+        print("Automatic updates are not paused.")
+    return 0
+
+
+def cmd_resume():
+    if (STATE_DIR / MARKER).exists():
+        clear_paused()
+        log("Automatic updates resumed; the next one stages whatever the registry has.")
+    else:
+        print("Automatic updates are not paused.")
+    return 0
+
+
+def main(argv):
+    usage = "usage: update-guard boot|check [--registry-digest DIGEST]|status|resume"
+    if not argv:
+        print(usage, file=sys.stderr)
+        return 2
+    command, args = argv[0], argv[1:]
+    if command == "check":
+        # --registry-digest stands in for the registry, for tests.
+        forced = None
+        if args[:1] == ["--registry-digest"] and len(args) == 2:
+            forced = {args[1]}
+        elif args:
+            print(usage, file=sys.stderr)
+            return 2
+        try:
+            return cmd_check(forced)
+        except Exception as e:  # noqa: BLE001 - ExecCondition: 1 skips, 255 would fail the unit
+            # Fail closed only while paused: a bug here mustn't stop updates for good.
+            paused = (STATE_DIR / MARKER).exists()
+            log(f"The rollback guard failed ({e}); "
+                f"{'skipping' if paused else 'not blocking'} the automatic update")
+            return SKIP if paused else 0
+    commands = {"boot": cmd_boot, "status": cmd_status, "resume": cmd_resume}
+    if command not in commands or args:
+        print(usage, file=sys.stderr)
+        return 2
+    return commands[command]()
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

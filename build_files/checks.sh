@@ -31,6 +31,19 @@ if [[ -f "${CTX:-/ctx}/keys/cosign.pub" ]]; then
         || fail "/etc/pki/containers/pinniped-os.pub is not keys/cosign.pub"
 fi
 
+# After a bootc rollback, automatic updates must not stage the image the
+# user rolled back from (#235, docs/updates.md).
+guard=/usr/libexec/pinniped-os/update-guard
+[[ -x "${guard}" ]] || fail "no ${guard}"
+python3 -c 'import ast, sys; ast.parse(open(sys.argv[1]).read())' "${guard}" \
+    || fail "${guard} is not valid Python"
+command -v skopeo >/dev/null || fail "skopeo is missing; ${guard} asks the registry with it"
+systemctl is-enabled --quiet pinniped-update-guard.service \
+    || fail "pinniped-update-guard.service is not enabled"
+grep -qx "ExecCondition=${guard} check" \
+    /usr/lib/systemd/system/bootc-fetch-apply-updates.service.d/20-pinniped-rollback-pause.conf \
+    || fail "bootc-fetch-apply-updates.service does not run ${guard} check as its ExecCondition"
+
 for tool in fd file gcc gh git jq make node npm python3 rg ssh unzip zstd; do
     command -v "${tool}" >/dev/null || fail "${tool} is missing from the shared base"
 done

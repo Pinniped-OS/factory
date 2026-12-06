@@ -91,7 +91,9 @@ sudo bootc switch ghcr.io/pinniped-os/harbor:45
 ```
 
 Then reboot. Updates download in the background and apply on your next
-reboot; Pinniped OS never reboots for you.
+reboot; Pinniped OS never reboots for you. After a `bootc rollback`,
+automatic updates pause until a newer image is published, so the image you
+went back from isn't downloaded again: see [docs/updates.md](docs/updates.md).
 
 ## Tools on every image
 

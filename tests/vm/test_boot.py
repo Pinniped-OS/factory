@@ -59,6 +59,28 @@ case "$*" in
     echo "$ref $NEW_DIGEST" > "$STATE/staged" ;;
   *"bootc rollback"*) [ "$FAILURE" = rollback ] || touch "$STATE/queued" ;;
   *registries.conf.d*) cat > "$STATE/registries.conf" ;;
+  # The rollback guard (#235), there when GUARD is set. After a rollback
+  # (TARGET booted with a rollback entry) it reports the pause.
+  *"test -x /usr/libexec/pinniped-os/update-guard") [ -n "$GUARD" ] ;;
+  *updates-paused.json*)
+    read -r image _ < "$STATE/booted"; read -r _ from < "$STATE/rollback"
+    [ "$image" = "$BOOTED" ] && [ "$FAILURE" != no-pause ] || exit 1
+    printf '{"image":"%s","from_digest":"%s"}\n' "$image" "$from" ;;
+  *motd.d*) [ "$FAILURE" != no-motd ] ;;
+  *"systemctl show -P ExecCondition"*)
+    [ "$FAILURE" = no-condition ] && exit 0
+    echo "{ path=/usr/libexec/pinniped-os/update-guard ; argv[]=/usr/libexec/pinniped-os/update-guard check ; }" ;;
+  *"update-guard check --registry-digest"*)
+    [ "$FAILURE" = guard-runs ] && exit 0
+    echo "Automatic updates are paused after a rollback"; exit 1 ;;
+  # The switched image (the new build) always has the guard.
+  *"update-guard check")
+    [ -e "$STATE/queued" ] && [ "$FAILURE" != queue-runs ] || exit 0
+    echo "Automatic updates are paused: a rollback is queued for the next boot."; exit 1 ;;
+  *last-boot.json*)
+    [ "$FAILURE" != no-record ] || exit 1
+    read -r _ booted < "$STATE/booted"; read -r _ rollback < "$STATE/rollback"
+    printf '{"booted":"%s","rollback":"%s"}\n' "$booted" "$rollback" ;;
   *useradd*) cat > /dev/null ;;
   *vmtest@*)
     read -r image _ < "$STATE/booted"
@@ -76,7 +98,7 @@ case "$*" in
     [ "$FAILURE" != hang ] || exit 0
     if [ -s "$STATE/staged" ] && [ "$FAILURE" != finalize ]; then
       mv "$STATE/booted" "$STATE/rollback"; mv "$STATE/staged" "$STATE/booted"
-    elif [ -e "$STATE/queued" ]; then
+    elif [ -e "$STATE/queued" ] && [ "$FAILURE" != rollback-lost ]; then
       mv "$STATE/booted" "$STATE/old"; mv "$STATE/rollback" "$STATE/booted"
       mv "$STATE/old" "$STATE/rollback"; rm "$STATE/queued"
     fi
@@ -115,6 +137,7 @@ class BootHarness(unittest.TestCase):
             "NEW_DIGEST": NEW,
             "STATE": str(self.root / "state"),
             "FAILURE": "",
+            "GUARD": "",
         }
         for name in ("VM_SWITCH_TO", "VM_SWITCH_DIGEST", "VM_INSECURE_REGISTRY",
                      "GITHUB_STEP_SUMMARY", "VM_PHASE", "VM_DISK", "VM_KEY"):
@@ -176,6 +199,36 @@ class BootHarness(unittest.TestCase):
                     f"| rolled-back | rollback | `{SWITCH}` | `{NEW}` |"):
             self.assertIn(row, rows)
         self.assertIn("through 10.0.2.2:5000/monk:45 and back", result.stdout)
+        # The published image has no rollback guard yet: noted, not checked.
+        self.assertIn("::notice::", result.stdout)
+        self.assertNotIn("update-guard check --registry-digest", calls)
+        # The new build's guard recorded the switched boot and skipped the
+        # update with the rollback queued.
+        self.assertIn(f"Rollback guard record: {{\"booted\":\"{NEW}\",\"rollback\":\"{FIRST}\"}}",
+                      result.stdout)
+        self.assertLess(calls.index("bootc rollback"), calls.index("update-guard check"))
+        self.assertIn("a rollback is queued", result.stdout)
+
+    def test_rollback_pauses_updates(self):
+        switch = {"VM_SWITCH_TO": SWITCH, "VM_SWITCH_DIGEST": NEW, "GUARD": "1"}
+        result, calls = self.run_harness(**switch)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn(f"update-guard check --registry-digest '{NEW}'", calls)
+        self.assertLess(calls.index("bootc rollback"), calls.index("update-guard check"))
+        self.assertIn(f"Automatic updates are paused after the rollback from {NEW}", result.stdout)
+        for failure, message in (
+                ("no-pause", "not paused after the rollback"),
+                ("no-motd", "login message"),
+                ("no-condition", "does not run /usr/libexec/pinniped-os/update-guard check"),
+                ("guard-runs", f"did not refuse to stage {NEW}"),
+                ("no-record", f"did not record {NEW} booted and {FIRST} as the rollback"),
+                ("queue-runs", "did not skip the update with a rollback queued")):
+            with self.subTest(failure=failure):
+                self.reset()
+                result, calls = self.run_harness(FAILURE=failure, **switch)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn(message, result.stderr)
+                self.assertIn("journalctl -b", calls)
 
     def test_switch_failures(self):
         switch = {"VM_SWITCH_TO": SWITCH, "VM_INSECURE_REGISTRY": "10.0.2.2:5000"}
@@ -183,7 +236,8 @@ class BootHarness(unittest.TestCase):
                 ("switch", {}, ""),
                 ("", {"VM_SWITCH_DIGEST": "sha256:" + "3" * 64}, "not sha256:333"),
                 ("finalize", {}, f"not {SWITCH} (switched)"),
-                ("rollback", {}, f"not {TARGET} (rolled-back)"),
+                ("rollback", {}, "did not skip the update with a rollback queued"),
+                ("rollback-lost", {}, f"not {TARGET} (rolled-back)"),
                 ("hang", {"BOOT_TIMEOUT": "2"}, "did not power off")):
             with self.subTest(failure=failure or env):
                 self.reset()

@@ -21,7 +21,9 @@
 # With VM_SWITCH_TO set (#184), the boot then goes on to an update and back:
 # `bootc switch VM_SWITCH_TO`, reboot, the checks again with VM_SWITCH_TO
 # booted, `bootc rollback`, reboot, and the checks again with TARGET booted
-# on the digest it started with. Each reboot is a clean power-off (so
+# on the digest it started with, and (#235) automatic updates paused, with
+# the guard refusing to stage the switched image again, once TARGET ships
+# the guard. Each reboot is a clean power-off (so
 # ostree finalizes the staged deployment) and a fresh QEMU on the same disk.
 # The booted, staged and rollback digests at each step go to digests.md and,
 # in GitHub Actions, the job summary. TARGET is then the published image, so
@@ -372,9 +374,11 @@ TOML
         exit 1
     fi
     check_user
+    check_guard_record "${staged_digest}" "${first_digest}"
 
     echo "Rolling back to ${target}"
     guest root@127.0.0.1 'bootc rollback'
+    check_guard_queued
     stop_vm strict
     soft="${first_failed}"
     start_vm
@@ -384,6 +388,67 @@ TOML
         exit 1
     fi
     check_user
+    check_paused "${staged_digest}"
+}
+
+# #235, on the switched boot, which always has the guard: its boot unit
+# recorded what bootc status says is booted (BOOTED) and the rollback
+# (ROLLBACK), which the next boot compares with to notice a rollback.
+check_guard_record() {
+    local booted="$1" rollback="$2" out
+    out="$(guest root@127.0.0.1 'cat /var/lib/pinniped-os/last-boot.json' || true)"
+    echo "Rollback guard record: ${out:-none}"
+    if [[ "$(jq -r '"\(.booted) \(.rollback)"' <<< "${out}" 2>/dev/null)" != "${booted} ${rollback}" ]]; then
+        echo "The rollback guard did not record ${booted} booted and ${rollback} as the rollback" >&2
+        exit 1
+    fi
+}
+
+# #235: with the rollback queued and not booted yet, the guard skips the
+# automatic update, so a new image can't be staged ahead of the rollback.
+check_guard_queued() {
+    local out rc=0
+    out="$(guest root@127.0.0.1 '/usr/libexec/pinniped-os/update-guard check')" || rc=$?
+    echo "${out}"
+    if ((rc != 1)) || ! grep -q 'rollback is queued' <<< "${out}"; then
+        echo "The guard did not skip the update with a rollback queued (exit ${rc})" >&2
+        exit 1
+    fi
+}
+
+# #235: after the rollback, automatic updates are paused and the guard
+# refuses to stage the image rolled back from (FROM). The rolled-back boot
+# runs TARGET, the published image, so this only applies once TARGET ships
+# the guard. The registry is stood in for, so a publish during the run
+# can't change the answer.
+check_paused() {
+    local from="$1" guard=/usr/libexec/pinniped-os/update-guard out rc
+    if ! guest root@127.0.0.1 "test -x ${guard}"; then
+        echo "::notice::${target} has no ${guard} yet; not checking the update pause"
+        return
+    fi
+    out="$(guest root@127.0.0.1 "cat /var/lib/pinniped-os/updates-paused.json" || true)"
+    if [[ "$(jq -r '.from_digest // empty' <<< "${out}" 2>/dev/null)" != "${from}" ]]; then
+        echo "Automatic updates are not paused after the rollback from ${from}: ${out:-no marker}" >&2
+        exit 1
+    fi
+    if ! guest root@127.0.0.1 "grep -qF '${from}' /run/motd.d/50-pinniped-updates-paused"; then
+        echo "The login message does not say updates are paused" >&2
+        exit 1
+    fi
+    out="$(guest root@127.0.0.1 'systemctl show -P ExecCondition bootc-fetch-apply-updates.service' || true)"
+    if ! grep -qF "${guard} check" <<< "${out}"; then
+        echo "bootc-fetch-apply-updates.service does not run ${guard} check" >&2
+        exit 1
+    fi
+    rc=0
+    out="$(guest root@127.0.0.1 "${guard} check --registry-digest '${from}'")" || rc=$?
+    echo "${out}"
+    if ((rc != 1)) || ! grep -q 'Automatic updates are paused' <<< "${out}"; then
+        echo "The guard did not refuse to stage ${from} (exit ${rc})" >&2
+        exit 1
+    fi
+    echo "Automatic updates are paused after the rollback from ${from}"
 }
 
 boot_and_check() {
