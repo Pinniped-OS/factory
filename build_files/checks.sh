@@ -7,6 +7,16 @@ fail() { echo "check failed: $*" >&2; exit 1; }
 [[ -x /usr/share/homebrew/.linuxbrew/Homebrew/bin/brew ]] || fail "no Homebrew seed"
 [[ -L /usr/share/homebrew/.linuxbrew/bin/brew ]] || fail "no brew link in the Homebrew seed"
 [[ -x /usr/libexec/pinniped-os/brew-setup ]] || fail "no brew-setup"
+# What would make the seed, or the dnf history, differ between two builds.
+brew_git=/usr/share/homebrew/.linuxbrew/Homebrew/.git
+packs=("${brew_git}"/objects/pack/*.pack)
+[[ ${#packs[@]} == 1 && -f "${packs[0]}" ]] || fail "the Homebrew seed should have exactly one git pack"
+for path in logs FETCH_HEAD objects/info/commit-graph objects/info/commit-graphs; do
+    [[ ! -e "${brew_git}/${path}" ]] || fail "the Homebrew seed has .git/${path}"
+done
+history=/usr/lib/sysimage/libdnf5/transaction_history.sqlite
+[[ -f "${history}" ]] || fail "no dnf history database, so dnf history would fail"
+[[ ! -e "${history}-wal" && ! -e "${history}-shm" ]] || fail "the dnf history wasn't reset"
 systemctl is-enabled --quiet pinniped-brew-setup.service || fail "pinniped-brew-setup.service is not enabled"
 command -v flatpak >/dev/null || fail "flatpak is missing from the shared base"
 [[ -r /usr/share/flatpak/remotes.d/flathub.flatpakrepo ]] || fail "no Flathub remote file"

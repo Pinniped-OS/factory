@@ -112,6 +112,11 @@ into place on first boot, owned by the first user (uid 1000). Interactive
 shells get `brew` on `PATH` from `/etc/profile.d/pinniped-brew.sh`. After
 that, `brew update` keeps Homebrew itself current.
 
+That copy is one Homebrew release, pinned in
+`build_files/shared/30-homebrew.sh` and bumped by Renovate. It is built to be
+the same files on every build, so an update doesn't download it again until
+the pin moves.
+
 ## Bring-up toolbox
 
 `ghcr.io/pinniped-os/bringup:45` is a toolbox image for porting devices:
