@@ -1,0 +1,31 @@
+#!/usr/bin/sh
+# Run by pinniped-sdm845-firmware-names.service on every boot (factory#214).
+#
+# droid-juicer extracts each phone's firmware under the names sdm845-mainline
+# used (qcom/sdm845/oneplus6/...). Upstream device trees, and so Fedora's
+# kernel, ask for the linux-firmware names (qcom/sdm845/OnePlus/enchilada/...).
+# Hard-link every extracted file under the upstream name as well, so either
+# kernel finds it. Hard links, not a directory symlink: msm's zap-shader
+# loader refuses a symlinked directory (-ELOOP), which leaves the GPU off.
+
+fw=/var/lib/firmware-extract
+
+# droid-juicer directory -> upstream directory. The OnePlus 6T's upstream DT
+# uses the 6's names.
+while read -r old new; do
+    [ -d "$fw/$old" ] || continue
+    mkdir -p "$fw/$new"
+    for f in "$fw/$old"/*; do
+        [ -f "$f" ] || continue
+        dest="$fw/$new/$(basename "$f")"
+        # Skip a link that's already in place; replace a copy or a symlink.
+        [ ! -L "$dest" ] && [ "$f" -ef "$dest" ] && continue
+        ln -f "$f" "$dest" || echo "couldn't link $dest" >&2
+    done
+    command -v restorecon >/dev/null && restorecon -R "$fw/$new"
+done <<'EOF'
+qcom/sdm845/oneplus6 qcom/sdm845/OnePlus/enchilada
+qca/oneplus6 qca/OnePlus/enchilada
+qcom/sdm845/beryllium qcom/sdm845/Xiaomi/beryllium
+EOF
+exit 0
