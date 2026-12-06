@@ -13,13 +13,17 @@ default:
     @just --list
 
 # Build one image into local container storage. platform adds an overlay
-# from build_files/platforms/ and a tag suffix.
-build image release="45" platform="":
+# from build_files/platforms/ and a tag suffix. For sdm845, sdm845_kernel is
+# copr (default) or fedora, and sdm845_devicetree optionally names the board
+# whose DTB the deployment boots with (docs/sdm845.md).
+build image release="45" platform="" sdm845_kernel="copr" sdm845_devicetree="":
     podman build \
         --build-arg IMAGE_NAME={{image}} \
         --build-arg IMAGE_PLATFORM={{platform}} \
         --build-arg DROIDC_SESSION_COMPAT="$(python3 -c 'import sys, tomllib; images = tomllib.load(open("images.toml", "rb"))["images"]; print(next((v.get("session_compat", "none") for k, v in images.items() if v.get("repo", k) == sys.argv[1] and v.get("platform", "") == sys.argv[2]), "none"))' '{{image}}' '{{platform}}')" \
         --build-arg RELEASE={{release}} \
+        --build-arg SDM845_KERNEL={{sdm845_kernel}} \
+        --build-arg SDM845_DEVICETREE={{sdm845_devicetree}} \
         --build-arg BASE_DIGEST={{ if release == pinned_release { base_digest } else { "" } }} \
         {{ if release == pinned_release { "--build-arg BASE_IMAGE=" + base_mirror } else { "" } }} \
         --target {{ if platform == "droidc" { "droidc" } else { "bootc" } }} \
