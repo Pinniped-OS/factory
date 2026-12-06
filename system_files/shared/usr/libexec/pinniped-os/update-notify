@@ -213,6 +213,11 @@ def reboot(run=subprocess.run):
     for command in REBOOTS:
         try:
             result = run(command, capture_output=True, text=True, timeout=60, check=False)
+        except subprocess.TimeoutExpired as e:
+            # The session may be showing its restart dialog and still
+            # waiting for an answer: don't reboot behind it.
+            log(f"{command[0]} gave no answer: {e}")
+            return 1
         except (OSError, subprocess.SubprocessError) as e:
             log(f"{command[0]} failed: {e}")
             continue

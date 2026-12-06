@@ -315,6 +315,16 @@ class Notify(Dirs):
         self.assertEqual(notify.reboot(run), 1)
         self.assertNotIn("systemctl", run.names())
 
+    def test_unanswered_restart_dialog_does_not_force_a_reboot(self):
+        calls = []
+
+        def run(command, **kwargs):
+            calls.append(command[0])
+            raise subprocess.TimeoutExpired(command, 60)
+
+        self.assertEqual(notify.reboot(run), 1)
+        self.assertEqual(calls, ["gdbus"])
+
 
 class Units(unittest.TestCase):
     def unit(self, path):
