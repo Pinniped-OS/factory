@@ -78,6 +78,12 @@ RUN --mount=type=bind,from=ctx,source=/,target=/ctx \
     --mount=type=tmpfs,dst=/boot \
     IMAGE_VERSION="${IMAGE_VERSION}" /ctx/arm32/build.sh
 
+# The hostname, as the other images have it (DEFAULT_HOSTNAME in os-release).
+# Debian's base image ships /etc/hostname as "debuerreotype", and the build
+# bind-mounts that file over every RUN, so only a COPY puts a new one in the
+# layer.
+COPY --chmod=0644 spikes/arm32/hostname /etc/hostname
+
 LABEL containers.bootc=1 ostree.bootable=1
 
 RUN bootc container lint
