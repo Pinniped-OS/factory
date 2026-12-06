@@ -49,9 +49,13 @@ bringup release=pinned_release:
         --tag localhost/bringup:{{release}} \
         .
 
+# On an aarch64 machine with /dev/kvm the bring-up QEMU boot tests run under
+# KVM instead of TCG.
+bringup-kvm := if arch() == "aarch64" { if path_exists("/dev/kvm") == "true" { "--device /dev/kvm" } else { "" } } else { "" }
+
 # Run the bring-up toolbox's CI tests against a local build.
 bringup-test release=pinned_release:
     podman run --rm -v ./toolbox/bringup/tests:/tests:ro,z localhost/bringup:{{release}} bash /tests/smoke.sh
     mkdir -p .bringup-work
-    podman run --rm -v ./toolbox/bringup/tests:/tests:ro,z -v ./.bringup-work:/work:z \
+    podman run --rm {{bringup-kvm}} -v ./toolbox/bringup/tests:/tests:ro,z -v ./.bringup-work:/work:z \
         localhost/bringup:{{release}} bash /tests/kernel.sh /work

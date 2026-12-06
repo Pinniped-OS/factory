@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""Check Bazaar as the software center on Harbor and Hooded (factory#194).
+"""Check Bazaar as the software center on Harbor, Hooded and Ribbon (factory#194).
 
-Usage: check-gtk-desktop.py harbor|hooded [applications-dir]
+Usage: check-gtk-desktop.py harbor|hooded|ribbon [applications-dir]
 """
 import ast
 import configparser
@@ -26,7 +26,7 @@ if software.exists():
         sys.exit("GNOME Software has a visible launcher")
 
 schema, key, desktop_name = (
-    ("org.gnome.shell", "favorite-apps", "GNOME") if image == "harbor"
+    ("org.gnome.shell", "favorite-apps", "GNOME") if image in ("harbor", "ribbon")
     else ("sm.puri.phosh", "favorites", "Phosh:GNOME")
 )
 with tempfile.TemporaryDirectory(prefix="gtk-desktop-check-") as tmp:

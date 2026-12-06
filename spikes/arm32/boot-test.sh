@@ -5,8 +5,9 @@
 #
 #   spikes/arm32/boot-test.sh disk.raw boot.log
 #
-# Passes when the deployed system reaches a console login on a composefs
-# root set up by bootc's initramfs. Fails on a kernel panic, an emergency
+# Passes when the deployed system reaches a console login, as host
+# `pinniped`, on a composefs root set up by bootc's initramfs (the kernel
+# command line carries composefs.digest= and bootc-root-setup finished). Fails on a kernel panic, an emergency
 # shell, or no login within BOOT_TIMEOUT seconds (TCG is slow).
 set -euo pipefail
 
@@ -60,9 +61,12 @@ done
 ((SECONDS < deadline)) || fail "No login prompt within ${BOOT_TIMEOUT}s"
 
 # The login prompt alone isn't enough: check it is the bootc deployment.
-grep -a -q -E 'Kernel command line:.*composefs=' "${LOG}" ||
-    grep -a -q -E 'Finished .*bootc-root-setup' "${LOG}" ||
-    fail "The kernel wasn't booted with a composefs= root from bootc"
+grep -a -q -E 'Kernel command line:.*composefs\.digest=' "${LOG}" ||
+    fail "The kernel command line has no composefs.digest= from bootc"
+grep -a -q -E 'Finished .*bootc-root-setup' "${LOG}" ||
+    fail "bootc-root-setup didn't finish in the initramfs"
+grep -a -q 'pinniped login:' "${LOG}" ||
+    fail "The login prompt doesn't carry the image's hostname (pinniped)"
 grep -a -q 'Pinniped OS Monk forky' "${LOG}" ||
     fail "systemd didn't report the image's PRETTY_NAME"
 grep -a -q -E 'Linux version .*armmp' "${LOG}" ||
