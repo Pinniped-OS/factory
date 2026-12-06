@@ -3,8 +3,11 @@ name: Build images
 # Builds every image in images.toml for every listed architecture, each on a
 # native runner. Pull requests and merge queue batches only build and test.
 # Pushes to main, the daily schedule and manual runs also publish one
-# multi-arch tag per image to ghcr.io, signed with the key in SIGNING_SECRET
-# once keys/cosign.pub is committed.
+# multi-arch index per image to ghcr.io, signed with the key in
+# SIGNING_SECRET once keys/cosign.pub is committed, under its testing and
+# dated tags (harbor:45-testing, harbor:45-20261205). The promote job then
+# moves the stable tags (harbor:45, harbor:fedora) to that same digest once
+# the promotion gate has passed (factory#31, docs/tags.md).
 
 on:
   pull_request:
@@ -46,6 +49,18 @@ jobs:
       - run: python3 -m unittest discover -s .github/scripts -p test_release_notes.py -v
       - run: python3 -m unittest discover -s .github/scripts -p test_scan_images.py -v
       - run: python3 -m unittest discover -s .github/scripts -p test_workflow_pins.py -v
+      - run: python3 -m unittest discover -s .github/scripts -p test_promote.py -v
+      # What promotion would move on main, testing -> stable (factory#31).
+      # A PROMOTE_HOLD that can't be read only warns here, so it never blocks
+      # the pull request that fixes things; the promote jobs fail closed on it.
+      - name: Promotion plan
+        env:
+          PROMOTE_HOLD: ${{ vars.PROMOTE_HOLD }}
+        run: |
+          if ! python3 .github/scripts/promote.py plan --hold "${PROMOTE_HOLD}"; then
+            echo "::warning::PROMOTE_HOLD can't be read, so no stable tag will move until it is fixed"
+            python3 .github/scripts/promote.py plan
+          fi
       - run: python3 -m unittest discover -s tests/vm -p test_boot.py -v
       - run: python3 -m unittest discover -s .github/scripts -p test_prune_images.py -v
       - run: python3 -m unittest discover -s .github/scripts -p test_build_failures.py -v
@@ -173,6 +188,16 @@ jobs:
             exit 1
           fi
           echo "Changed catalog rejected"
+
+      # factory#31: promotion and rollback with the promote.py that the
+      # promote job and promote.yml run, against the registry above and a
+      # throwaway key. Stable must land on the tested index digest itself and
+      # still pass cosign and the device's signature policy; an unheld
+      # rollback, an unsigned index and another stream's digest are refused.
+      - name: Promotion and rollback keep the signature
+        env:
+          COSIGN_PASSWORD: ""
+        run: bash tests/promote.sh
 
       - uses: anchore/sbom-action/download-syft@dfcb83b97731532d72be422cbc51ee64adb6fd56 # v0.24.4
         id: syft
@@ -613,7 +638,8 @@ jobs:
 
   # One check for the ruleset to require, since the build jobs' names come
   # from images.toml. The droidc gate (#45) runs inside the build jobs, the
-  # VM boot gate (#29) in vm-boot.
+  # VM boot gate (#29) in vm-boot. vm-boot is also in the promote job's
+  # needs, which is what keeps a build that fails it off the stable tags.
   passed:
     name: CI passed
     needs: [matrix, signing, merge-order, tags, base, droidc, build, vm-boot, bringup]
@@ -629,8 +655,10 @@ jobs:
             exit 1
           fi
 
+  # Publishes to the testing and dated tags only. Installed systems follow
+  # the stable tags, which only the promote job (or promote.yml) moves.
   publish:
-    name: Publish ${{ matrix.image }}:${{ matrix.tag }}
+    name: Publish ${{ matrix.image }}:${{ matrix.tag }} to testing
     needs: [matrix, build]
     if: github.event_name != 'pull_request' && github.event_name != 'merge_group' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
@@ -643,7 +671,7 @@ jobs:
     env:
       REPO: ${{ matrix.registry }}/${{ matrix.image }}
       TAG: ${{ matrix.tag }}
-      ALIAS: ${{ matrix.alias }}
+      TESTING: ${{ matrix.testing }}
       DATE: ${{ needs.matrix.outputs.date }}
       SIGNING_SECRET: ${{ secrets.SIGNING_SECRET }}
     steps:
@@ -661,7 +689,7 @@ jobs:
             fi
             echo "sign=true" >> "$GITHUB_OUTPUT"
           else
-            echo "::warning::No keys/cosign.pub yet, publishing ${REPO}:${TAG} unsigned"
+            echo "::warning::No keys/cosign.pub yet, publishing ${REPO}:${TESTING} unsigned"
             echo "sign=false" >> "$GITHUB_OUTPUT"
           fi
 
@@ -693,11 +721,10 @@ jobs:
             --annotation "index:org.opencontainers.image.description=${DESCRIPTION}" \
             --annotation "index:org.opencontainers.image.source=${SOURCE}" \
             --annotation "index:org.opencontainers.image.licenses=MIT" \
-            --tag "${REPO}:${TAG}" \
+            --tag "${REPO}:${TESTING}" \
             --tag "${REPO}:${TAG}-${DATE}" \
-            --tag "${REPO}:${ALIAS}" \
             "${refs[@]}"
-          docker buildx imagetools inspect "${REPO}:${TAG}"
+          docker buildx imagetools inspect "${REPO}:${TESTING}"
 
       - uses: sigstore/cosign-installer@398d4b0eeef1380460a10c8013a76f728fb906ac # v3.9.1
         if: steps.signing.outputs.sign == 'true'
@@ -705,16 +732,133 @@ jobs:
           # cosign 2 writes the .sig tags that podman and bootc read.
           cosign-release: v2.6.3
 
+      - name: Read the index digest
+        id: index
+        run: |
+          set -euo pipefail
+          digest="$(docker buildx imagetools inspect "${REPO}:${TESTING}" --format '{{json .Manifest}}' | jq -r .digest)"
+          echo "${REPO}:${TESTING} is ${digest}"
+          echo "digest=${digest}" >> "$GITHUB_OUTPUT"
+
       - name: Sign and check the signature
         if: steps.signing.outputs.sign == 'true'
         env:
           COSIGN_PRIVATE_KEY: ${{ secrets.SIGNING_SECRET }}
           COSIGN_PASSWORD: ${{ secrets.COSIGN_PASSWORD }}
+          DIGEST: ${{ steps.index.outputs.digest }}
         run: |
-          digest="$(docker buildx imagetools inspect "${REPO}:${TAG}" --format '{{json .Manifest}}' | jq -r .digest)"
-          cosign sign --yes --recursive --key env://COSIGN_PRIVATE_KEY "${REPO}@${digest}"
-          cosign verify --key keys/cosign.pub "${REPO}@${digest}" > /dev/null
-          echo "Signed and verified ${REPO}@${digest}"
+          cosign sign --yes --recursive --key env://COSIGN_PRIVATE_KEY "${REPO}@${DIGEST}"
+          cosign verify --key keys/cosign.pub "${REPO}@${DIGEST}" > /dev/null
+          echo "Signed and verified ${REPO}@${DIGEST}"
+
+      # Last, so the promote job only finds it when every step above passed:
+      # the digest this run published and signed, the only one it promotes.
+      - name: Hand the digest to the promote job
+        env:
+          DIGEST: ${{ steps.index.outputs.digest }}
+        run: |
+          mkdir -p "${RUNNER_TEMP}/published"
+          echo "${DIGEST}" > "${RUNNER_TEMP}/published/digest"
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: published-${{ matrix.id }}
+          path: ${{ runner.temp }}/published/digest
+          if-no-files-found: error
+          retention-days: 1
+
+  # factory#31: point the stable tags (the release tag and its base alias) at
+  # the index the publish job just put on the testing tag. A retag in the
+  # same repository, never a rebuild, so the index signature, the per-arch
+  # signatures and every attestation on those digests carry over;
+  # promote.py checks the signature, the platforms and the version labels
+  # before it moves anything and reads every tag back after.
+  #
+  # The promotion gate is this job's needs: today every build leg (each with
+  # the image's build-time checks and, for droidc tags, the droidc gate;
+  # publish only runs once all of them passed) and this image's own publish
+  # and signature, handed over as the published-<id> artifact. The VM
+  # boot job (vm-boot, Monk x86_64 today) is in needs too, so nothing is
+  # promoted from a run whose Monk didn't boot. When factory#183 boots every
+  # image, have it hand over a per-image marker the same way and check it
+  # in "Read the published digest".
+  #
+  # One image failing its publish doesn't hold back the others. The
+  # PROMOTE_HOLD repository variable holds some stable tags ("hooded:45-sdm845
+  # harbor:45") or "all"; those then move only through promote.yml, which is
+  # also the rollback. Runs on main never overlap (the workflow's
+  # concurrency group), so promotions land in run order; the job-level group
+  # is shared with promote.yml so a rollback and a promotion of the same tag
+  # never interleave.
+  promote:
+    name: Promote ${{ matrix.image }}:${{ matrix.tag }}
+    needs: [matrix, publish, vm-boot]
+    if: >-
+      !cancelled() && needs.matrix.result == 'success' && needs.publish.result != 'skipped' &&
+      needs.vm-boot.result == 'success' &&
+      github.event_name != 'pull_request' && github.event_name != 'merge_group' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      packages: write
+    concurrency:
+      group: stable-${{ matrix.image }}:${{ matrix.tag }}
+      cancel-in-progress: false
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.matrix.outputs.merge) }}
+    env:
+      IMAGE: ${{ matrix.image }}
+      TAG: ${{ matrix.tag }}
+      TESTING: ${{ matrix.testing }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      # Missing when this image's publish failed or never ran.
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        continue-on-error: true
+        with:
+          name: published-${{ matrix.id }}
+          path: ${{ runner.temp }}/published
+
+      - name: Read the published digest
+        id: published
+        run: |
+          set -euo pipefail
+          file="${RUNNER_TEMP}/published/digest"
+          if [[ ! -f "${file}" ]]; then
+            echo "::notice::${IMAGE}:${TESTING} wasn't published and signed in this run; ${IMAGE}:${TAG} stays where it is"
+            echo "found=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          echo "digest=$(cat "${file}")" >> "$GITHUB_OUTPUT"
+          echo "found=true" >> "$GITHUB_OUTPUT"
+
+      - uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3.7.0
+        if: steps.published.outputs.found == 'true'
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - uses: sigstore/cosign-installer@398d4b0eeef1380460a10c8013a76f728fb906ac # v3.9.1
+        if: steps.published.outputs.found == 'true'
+        with:
+          cosign-release: v2.6.3
+
+      - name: Promote to stable
+        if: steps.published.outputs.found == 'true'
+        env:
+          DIGEST: ${{ steps.published.outputs.digest }}
+          PROMOTE_HOLD: ${{ vars.PROMOTE_HOLD }}
+        run: |
+          python3 .github/scripts/promote.py run --if-not-held \
+            --target "${IMAGE}:${TAG}" --source "${TESTING}" --expect "${DIGEST}" \
+            --hold "${PROMOTE_HOLD}"
+
+  # factory#46: once every tag is published, signed and promoted, write the catalog
 
   # factory#33: a package list and a record of how each published image was
   # built. Runs per architecture on the digest the build job pushed, so the
@@ -882,7 +1026,8 @@ jobs:
   # docs/catalog.md.
   catalog:
     name: Publish the image catalog
-    needs: [matrix, droidc, publish]
+    # After promotion: the catalog names the stable tags and their digests.
+    needs: [matrix, droidc, publish, promote]
     if: github.event_name != 'pull_request' && github.event_name != 'merge_group' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
     permissions:

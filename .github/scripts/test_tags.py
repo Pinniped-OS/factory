@@ -5,7 +5,7 @@ import unittest
 from pathlib import Path
 
 import tags
-from tags import TagError, alias_tag, check, dated_tag, release_tag
+from tags import TagError, alias_tag, channel_tag, check, dated_tag, release_tag, testing_tag
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -29,6 +29,44 @@ class ReleaseTags(unittest.TestCase):
         self.assertEqual(alias_tag("fedora", "45"), "fedora")
         self.assertEqual(alias_tag("fedora", "45", "droidc"), "fedora-droidc")
         self.assertEqual(alias_tag("debian", "forky"), "debian")
+
+
+class ChannelTags(unittest.TestCase):
+    """factory#31: a channel goes after the whole release tag."""
+
+    def test_testing_twins(self):
+        self.assertEqual(testing_tag("fedora", "45"), "45-testing")
+        self.assertEqual(testing_tag("fedora", "45", "sdm845"), "45-sdm845-testing")
+        self.assertEqual(testing_tag("debian", "forky"), "forky-testing")
+        self.assertEqual(testing_tag("centos", "stream10", "droidc"), "stream10-droidc-testing")
+
+    def test_channel_tags_name_their_release(self):
+        # Never bare "testing", never on an alias: the tag must say which
+        # base and release it follows.
+        for tag in ("testing", "fedora", "fedora-droidc", "debian", "45-testing", "45-20261129",
+                    "45-droidc-20261129", "45-sdm845-testing", "", "-droidc"):
+            with self.assertRaises(TagError, msg=tag):
+                channel_tag(tag, "testing")
+
+    def test_only_known_channels(self):
+        for channel in ("stable", "next", "latest", "beta", ""):
+            with self.assertRaises(TagError, msg=channel):
+                channel_tag("45", channel)
+
+    def test_channels_are_reserved(self):
+        for channel in tags.CHANNELS:
+            self.assertIn(channel, tags.RESERVED)
+            with self.assertRaises(TagError):
+                check("debian", channel)
+            with self.assertRaises(TagError):
+                check("fedora", "45", channel)
+
+    def test_testing_tags_never_look_like_another_tag(self):
+        # An overlay is one word, so <release>-<overlay>-testing can't be read
+        # as an overlay called "<overlay>-testing", and "testing" can't be an
+        # overlay itself.
+        self.assertFalse(tags.OVERLAY.fullmatch("sdm845-testing"))
+        self.assertFalse(tags.DATE.fullmatch("testing"))
 
 
 class Rejected(unittest.TestCase):
@@ -73,7 +111,8 @@ class ImagesToml(unittest.TestCase):
             base, release = cfg["base"], str(cfg["release"])
             overlay = cfg.get("platform", "")
             repo = cfg.get("repo", name)
-            for tag in (release_tag(base, release, overlay), alias_tag(base, release, overlay)):
+            for tag in (release_tag(base, release, overlay), alias_tag(base, release, overlay),
+                        testing_tag(base, release, overlay)):
                 ref = f"{repo}:{tag}"
                 self.assertNotIn(ref, seen, f"{name} and {seen.get(ref)} both tag {ref}")
                 seen[ref] = name

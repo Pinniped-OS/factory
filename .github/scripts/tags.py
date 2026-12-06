@@ -4,11 +4,16 @@
 matrix.py and catalog.py both name tags through this module, so CI, the
 catalog and the docs can't drift apart. test_tags.py checks the rules.
 
-Every published image gets three tags:
+Every published image gets four tags:
 
-  <image>:<release>[-<platform>]        the release tag:  harbor:45, monk:45-droidc
-  <image>:<release>[-<platform>]-<date> the dated tag:    harbor:45-20261129
-  <image>:<base>[-<platform>]           the base alias:   harbor:fedora, monk:fedora-droidc
+  <image>:<release>[-<platform>]          the release tag:  harbor:45, monk:45-droidc
+  <image>:<release>[-<platform>]-<date>   the dated tag:    harbor:45-20261129
+  <image>:<base>[-<platform>]             the base alias:   harbor:fedora, monk:fedora-droidc
+  <image>:<release>[-<platform>]-testing  the testing tag:  harbor:45-testing, hooded:45-sdm845-testing
+
+Builds publish to the testing tag and the dated tag. Promotion (factory#31,
+promote.py) then points the release tag and the alias, the stable tags, at
+the same index.
 
 <release> is the base's own word for its release, as its registry tags it:
 Fedora's number (45), Debian's codename (forky), CentOS Stream's
@@ -39,9 +44,16 @@ RELEASES = {
 OVERLAY = re.compile(r"[a-z][a-z0-9]*")
 DATE = re.compile(r"[0-9]{8}")
 
+# Channels a build is published to before promotion (factory#31). The
+# channel goes after the whole release tag, so it always names the release
+# and with it the base: harbor:45-testing is Fedora 45, never Debian's own
+# testing suite. Stable has no word: it is the release tag itself, so
+# installed systems never have to rebase.
+CHANNELS = {"testing"}
+
 # Words a release may not take, because they already mean something else in
 # a tag: a base name (the alias) or a channel name (factory#31).
-RESERVED = set(RELEASES) | {"latest", "testing", "stable", "next", "spike"}
+RESERVED = set(RELEASES) | CHANNELS | {"latest", "testing", "stable", "next", "spike"}
 
 
 class TagError(ValueError):
@@ -80,6 +92,25 @@ def alias_tag(base: str, release: str, overlay: str = "") -> str:
     """The base alias that follows the current release: harbor:fedora."""
     check(base, release, overlay)
     return _suffix(base, overlay)
+
+
+def channel_tag(tag: str, channel: str) -> str:
+    """A channel's twin of a release tag: harbor:45-testing, hooded:45-sdm845-testing.
+
+    Only release tags get channel twins. Aliases don't: a base alias already
+    moves on its own, and a channel tag must name its release.
+    """
+    if channel not in CHANNELS:
+        raise TagError(f"unknown channel {channel!r}; known: {sorted(CHANNELS)}")
+    words = tag.split("-")
+    if not words[0] or len(words) > 2 or any(w in RESERVED for w in words) or any(DATE.fullmatch(w) for w in words[1:]):
+        raise TagError(f"{tag!r} is not a release tag")
+    return f"{tag}-{channel}"
+
+
+def testing_tag(base: str, release: str, overlay: str = "") -> str:
+    """The tag builds are published to before promotion: harbor:45-testing."""
+    return channel_tag(release_tag(base, release, overlay), "testing")
 
 
 def dated_tag(tag: str, date: str) -> str:
