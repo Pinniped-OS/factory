@@ -49,7 +49,9 @@ tags. The full rules are in [docs/tags.md](docs/tags.md).
   what installed systems follow; it moves to the same signed digest once
   the build passes the promotion gate
   ([docs/tags.md](docs/tags.md#testing-and-stable)).
-- Every publish also gets a dated tag, such as `harbor:45-20261128`.
+- Every publish also gets a dated tag, such as `harbor:45-20261128`. Dated
+  tags last 90 days, and the newest 7 of each tag are always kept
+  ([docs/tags.md](docs/tags.md#how-long-tags-last)).
 
 ### Preparing a Raspberry Pi ESP
 
@@ -188,6 +190,35 @@ cosign verify --key keys/cosign.pub ghcr.io/pinniped-os/harbor:45
 
 Signing is keyed rather than keyless because podman and bootc can't yet
 check keyless signatures from GitHub Actions on the device.
+
+### SBOM and build provenance
+
+Each published image also carries, on every architecture's digest:
+
+- an SBOM: a CycloneDX JSON list of its packages (RPMs, plus Go, Python and
+  npm components Syft finds), attached as a cosign attestation signed with
+  the same key as the image. It lists packages, not every file.
+- a build provenance attestation from GitHub Actions, naming the workflow
+  run and commit that built it. The multi-arch tag's index has one too.
+
+Both attach to digests, so a retag of the same digest keeps them. The SBOM
+belongs to one architecture, so look up that architecture's digest first,
+then check the signature and print the SBOM:
+
+```bash
+digest="$(skopeo inspect --raw docker://ghcr.io/pinniped-os/harbor:45 \
+  | jq -r '.manifests[] | select(.platform.architecture == "amd64") | .digest')"
+cosign verify-attestation --key keys/cosign.pub --type cyclonedx \
+  "ghcr.io/pinniped-os/harbor@${digest}" | jq -r .payload | base64 -d | jq .predicate
+```
+
+To check where an image was built, for the tag's index or one
+architecture's digest:
+
+```bash
+gh attestation verify oci://ghcr.io/pinniped-os/harbor:45 --owner pinniped-os
+gh attestation verify "oci://ghcr.io/pinniped-os/harbor@${digest}" --owner pinniped-os
+```
 
 ## License
 

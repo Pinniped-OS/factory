@@ -148,6 +148,61 @@ for tags, so `bootc upgrade` sees the rolled-back digest as a new image and
 stages it like any update (not yet tested on a device). A machine that
 can't wait can `bootc rollback` to its previous deployment.
 
+## How long tags last
+
+[Prune old images](../.github/workflows/prune-images.yml) runs daily and
+deletes old versions from every package `images.toml` publishes
+([prune_images.py](../.github/scripts/prune_images.py)). The defaults follow
+Bluefin: 90 days, and keep the newest 7.
+
+| What | Kept |
+| --- | --- |
+| Release tag and base alias (`harbor:45`, `harbor:fedora`) | Always |
+| Any other tag that isn't a dated tag of an `images.toml` stream (`monk:forky`, `monk:forky-20261205`) | Always |
+| Dated tags (`harbor:45-20261129`) | The newest 7 of each stream (`45`, `45-droidc`, `45-sdm845` are separate streams), whatever their age, and every one younger than 90 days |
+| Anything created or updated in the last 90 days, tagged or not | Always |
+| Per-arch manifests, nested indexes, cosign signatures (`sha256-<digest>.sig`), attestations and other referrers | As long as what they belong to is kept |
+| Untagged manifests nothing kept points at, and signatures of digests that are gone | Deleted after 90 days |
+
+Registries delete manifests, not tags, so a manifest goes only when every
+tag on it may go. A pinned digest older than 90 days that no kept tag
+points at will stop resolving; pin a release tag, or a dated tag among the
+newest 7, to keep a digest around.
+
+The job fails closed: if a listing or a manifest can't be read, a release
+tag or alias is missing from the listing, or the GitHub Packages API and
+the registry disagree on tags, it deletes nothing from that package.
+Deletions run parents first (an index before its per-arch manifests, a
+digest before its signatures), so a failed delete never leaves a tag that
+pulls without its children or its signature.
+
+Scheduled runs only log what they would delete until the `PRUNE_LIVE`
+repository variable is `true`. `PRUNE_MAX_AGE_DAYS` and `PRUNE_KEEP`
+change the policy (at least 7 days and 1 tag). A package with more than
+`PRUNE_MAX_DELETE` (default 1000) deletions is refused and left as it is,
+as a brake on a bad listing; raise it for a one-off backlog. A manual run is a dry run
+unless `dry_run` is unticked. Deleting needs the factory repository to have
+the Admin role under each package's "Manage Actions access".
+
+The bring-up toolbox (`bringup`) and the Fedora base mirror
+(`fedora-bootc`) aren't `images.toml` images, so nothing prunes them. The
+mirror must keep every digest a commit of `images.toml` has pinned.
+
+## When the daily build fails
+
+[Build failure issues](../.github/workflows/build-failures.yml) reads each
+scheduled build on `main` when it finishes
+([build_failures.py](../.github/scripts/build_failures.py)). Each image tag
+with a failed job (`monk:45-droidc (aarch64)`, `Publish monk:45-droidc`)
+gets one issue labelled `build-failure`, titled `Daily build failing:
+monk:45-droidc`. Failed jobs that build no one image (the matrix, the base
+mirror, droidc, the catalog, the bring-up toolbox) share one issue,
+`Daily build failing: shared jobs`. While the issue is open, each failing
+day adds a comment instead of a new issue. The first scheduled build in
+which every job for that image passes comments and closes it. Pull
+request, merge queue, push and manual runs never open or close these
+issues.
+
 ## Where the base shows up
 
 - `images.toml`: `base` in `[defaults]` (or per entry) with `release`.

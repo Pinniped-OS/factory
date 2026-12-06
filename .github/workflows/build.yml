@@ -61,6 +61,8 @@ jobs:
             echo "::warning::PROMOTE_HOLD can't be read, so no stable tag will move until it is fixed"
             python3 .github/scripts/promote.py plan
           fi
+      - run: python3 -m unittest discover -s .github/scripts -p test_prune_images.py -v
+      - run: python3 -m unittest discover -s .github/scripts -p test_build_failures.py -v
       - run: python3 .github/scripts/check_workflow_pins.py
       - name: Test Raspberry Pi ESP sync
         run: bash tests/rpi-esp-sync.sh
@@ -160,6 +162,53 @@ jobs:
         env:
           COSIGN_PASSWORD: ""
         run: bash tests/promote.sh
+
+      - uses: anchore/sbom-action/download-syft@dfcb83b97731532d72be422cbc51ee64adb6fd56 # v0.24.4
+        id: syft
+        with:
+          syft-version: v1.57.2
+
+      # factory#33: the sbom job's commands on a small Fedora image in a local
+      # registry, with a throwaway key and no transparency log: the SBOM must
+      # list RPMs and the attestation must verify with the public key only.
+      - name: SBOM attests and verifies
+        env:
+          COSIGN_PASSWORD: ""
+          SYFT: ${{ steps.syft.outputs.cmd }}
+          SYFT_FILE_METADATA_SELECTION: none
+          SYFT_CHECK_FOR_APP_UPDATE: "false"
+        run: |
+          set -euo pipefail
+          work="$(mktemp -d)"
+          (cd "${work}" && cosign generate-key-pair)
+          release="$(python3 -c 'import tomllib; print(tomllib.load(open("images.toml", "rb"))["defaults"]["release"])')"
+          skopeo copy --dest-tls-verify=false --retry-times 3 \
+            "docker://registry.fedoraproject.org/fedora-minimal:${release}" \
+            "docker://localhost:5000/test/fedora:1"
+          repo=localhost:5000/test/fedora
+          digest="$(skopeo inspect --tls-verify=false --format '{{.Digest}}' "docker://${repo}:1")"
+          "${SYFT}" scan "registry:${repo}@${digest}" --select-catalogers -linux-kernel-cataloger \
+            --source-name "${repo}" --source-version "${digest}" \
+            -o "cyclonedx-json=${work}/sbom.cdx.json"
+          jq -e '[.components[] | select(.purl // "" | startswith("pkg:rpm/"))] | length > 50' \
+            "${work}/sbom.cdx.json" > /dev/null
+          for _ in 1 2; do
+            cosign attest --yes --replace --tlog-upload=false --allow-insecure-registry \
+              --key "${work}/cosign.key" --type cyclonedx --predicate "${work}/sbom.cdx.json" \
+              "${repo}@${digest}"
+          done
+          cosign verify-attestation --insecure-ignore-tlog=true --allow-insecure-registry \
+            --key "${work}/cosign.pub" --type cyclonedx "${repo}@${digest}" > "${work}/att.json"
+          jq -e -s 'length == 1' "${work}/att.json" > /dev/null
+          jq -r '.payload' "${work}/att.json" | base64 -d \
+            | jq -e '.predicate.components | map(select(.purl // "" | startswith("pkg:rpm/"))) | length > 50' > /dev/null
+          (cd "${work}" && mkdir other && cd other && cosign generate-key-pair)
+          if cosign verify-attestation --insecure-ignore-tlog=true --allow-insecure-registry \
+            --key "${work}/other/cosign.pub" --type cyclonedx "${repo}@${digest}" > /dev/null; then
+            echo "::error::The SBOM verified with the wrong key"
+            exit 1
+          fi
+          echo "SBOM attached, verified and read back (re-attesting replaced it); wrong key rejected"
 
   droidc:
     name: Build droidc (${{ matrix.arch }})
@@ -664,6 +713,168 @@ jobs:
             --hold "${PROMOTE_HOLD}"
 
   # factory#46: once every tag is published, signed and promoted, write the catalog
+
+  # factory#33: a package list and a record of how each published image was
+  # built. Runs per architecture on the digest the build job pushed, so the
+  # attachments follow the digest through any later retag or promotion
+  # (#31). Per digest this adds a cosign attestation (tag sha256-<hex>.att)
+  # holding a CycloneDX SBOM, signed with the image key, and a GitHub build
+  # provenance attestation (an OCI referrer, listed under the tag
+  # sha256-<hex> because ghcr.io has no referrers API). See README.md.
+  sbom:
+    name: SBOM and provenance ${{ matrix.image }}:${{ matrix.tag }} (${{ matrix.arch }})
+    needs: [matrix, build]
+    if: github.event_name != 'pull_request' && github.event_name != 'merge_group' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+      attestations: write
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.matrix.outputs.build) }}
+    env:
+      REPO: ${{ matrix.registry }}/${{ matrix.image }}
+      PUBLISHED: ${{ matrix.publish }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        if: env.PUBLISHED == 'true'
+        with:
+          persist-credentials: false
+
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        if: env.PUBLISHED == 'true'
+        with:
+          name: digests-${{ matrix.id }}--${{ matrix.arch }}
+          path: ${{ runner.temp }}/digests
+
+      - name: Read the digest
+        id: digest
+        if: env.PUBLISHED == 'true'
+        run: |
+          set -euo pipefail
+          files=("${RUNNER_TEMP}"/digests/*)
+          if [[ "${#files[@]}" -ne 1 ]]; then
+            echo "::error::Expected one digest, found ${#files[@]}"
+            exit 1
+          fi
+          echo "digest=sha256:$(basename "${files[0]}")" >> "$GITHUB_OUTPUT"
+
+      - uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3.7.0
+        if: env.PUBLISHED == 'true'
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - uses: anchore/sbom-action/download-syft@dfcb83b97731532d72be422cbc51ee64adb6fd56 # v0.24.4
+        id: syft
+        if: env.PUBLISHED == 'true'
+        with:
+          syft-version: v1.57.2
+
+      # Scans the pushed digest itself, so the SBOM describes exactly what was
+      # signed. buildx pushed it straight from its builder, leaving no copy on
+      # the build runner to scan. Packages only: no per-file entries, and no
+      # entry per kernel module (the kernel-modules RPMs already list them).
+      # With those, Harbor's SBOM nears Rekor's upload limit (about 24 MiB).
+      - name: Generate the SBOM
+        if: env.PUBLISHED == 'true'
+        env:
+          SYFT: ${{ steps.syft.outputs.cmd }}
+          DIGEST: ${{ steps.digest.outputs.digest }}
+          SYFT_FILE_METADATA_SELECTION: none
+          SYFT_CHECK_FOR_APP_UPDATE: "false"
+        run: |
+          set -euo pipefail
+          export TMPDIR="${RUNNER_TEMP}/syft-tmp"
+          mkdir -p "${TMPDIR}"
+          df -h /
+          "${SYFT}" scan "registry:${REPO}@${DIGEST}" --select-catalogers -linux-kernel-cataloger \
+            --source-name "${REPO}" --source-version "${DIGEST}" \
+            -o "cyclonedx-json=${RUNNER_TEMP}/sbom.cdx.json"
+          rm -rf "${TMPDIR}"
+          ls -l "${RUNNER_TEMP}/sbom.cdx.json"
+          jq -r '[.components[] | select(.purl // "" | test("^pkg:(rpm|deb|apk)/"))] | "\(length) OS packages"' \
+            "${RUNNER_TEMP}/sbom.cdx.json"
+
+      - uses: sigstore/cosign-installer@398d4b0eeef1380460a10c8013a76f728fb906ac # v3.9.1
+        if: env.PUBLISHED == 'true'
+        with:
+          cosign-release: v2.6.3
+
+      # The same key and secrets as the image signature, so the one public key
+      # in keys/ checks both.
+      - name: Attach the signed SBOM
+        if: env.PUBLISHED == 'true'
+        env:
+          DIGEST: ${{ steps.digest.outputs.digest }}
+          COSIGN_PRIVATE_KEY: ${{ secrets.SIGNING_SECRET }}
+          COSIGN_PASSWORD: ${{ secrets.COSIGN_PASSWORD }}
+        run: |
+          set -euo pipefail
+          if [[ -z "${COSIGN_PRIVATE_KEY}" ]]; then
+            echo "::error::The SIGNING_SECRET secret is not set"
+            exit 1
+          fi
+          cosign attest --yes --replace --key env://COSIGN_PRIVATE_KEY \
+            --type cyclonedx --predicate "${RUNNER_TEMP}/sbom.cdx.json" "${REPO}@${DIGEST}"
+          cosign verify-attestation --key keys/cosign.pub --type cyclonedx \
+            "${REPO}@${DIGEST}" > /dev/null
+          echo "Attached and verified the SBOM for ${REPO}@${DIGEST}"
+
+      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        if: env.PUBLISHED == 'true'
+        with:
+          subject-name: ${{ env.REPO }}
+          subject-digest: ${{ steps.digest.outputs.digest }}
+          push-to-registry: true
+          create-storage-record: false
+
+  # factory#33: provenance for the multi-arch index too, since
+  # `gh attestation verify oci://<repo>:<tag>` checks the digest the tag
+  # names, which is the index. The SBOMs stay on the per-arch digests.
+  index-provenance:
+    name: Provenance ${{ matrix.image }}:${{ matrix.tag }}
+    needs: [matrix, publish]
+    if: github.event_name != 'pull_request' && github.event_name != 'merge_group' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+      attestations: write
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.matrix.outputs.merge) }}
+    steps:
+      - uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3.7.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      # The dated tag never moves, so this is the index this run published.
+      - name: Read the index digest
+        id: digest
+        env:
+          REF: ${{ matrix.registry }}/${{ matrix.image }}:${{ matrix.tag }}-${{ needs.matrix.outputs.date }}
+        run: |
+          set -euo pipefail
+          digest="sha256:$(skopeo inspect --raw "docker://${REF}" | sha256sum | cut -d' ' -f1)"
+          echo "${REF} is ${digest}"
+          echo "digest=${digest}" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-name: ${{ matrix.registry }}/${{ matrix.image }}
+          subject-digest: ${{ steps.digest.outputs.digest }}
+          push-to-registry: true
+          create-storage-record: false
+
+  # factory#46: once every tag is published and signed, write the catalog
   # Selkie's picker reads, sign it with the factory key and replace the assets
   # of the rolling "catalog" release, the catalog's stable address. See
   # docs/catalog.md.
