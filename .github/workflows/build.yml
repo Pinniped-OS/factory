@@ -76,7 +76,8 @@ jobs:
 
       # Runs build_files/signing.sh with a throwaway key, then has skopeo
       # (the same containers/image code bootc uses) pull a signed and an
-      # unsigned image from a local registry under that policy.
+      # unsigned image from a local registry under that policy, plus an
+      # unsigned image outside the signed scope, which must still pull.
       - name: Signed images pass, unsigned images fail
         env:
           COSIGN_PASSWORD: ""
@@ -88,14 +89,17 @@ jobs:
           (cd "${work}/ctx/keys" && cosign generate-key-pair)
 
           docker run -d --name registry -p 5000:5000 registry:2
-          for name in signed unsigned; do
-            printf 'FROM scratch\nCOPY keys/README.md /%s\n' "${name}" | docker build -t "localhost:5000/test/${name}:1" -f - .
-            docker push "localhost:5000/test/${name}:1"
+          for name in test/signed test/unsigned other/unsigned; do
+            printf 'FROM scratch\nCOPY keys/README.md /%s\n' "${name#*/}" | docker build -t "localhost:5000/${name}:1" -f - .
+            docker push "localhost:5000/${name}:1"
           done
 
-          CTX="${work}/ctx" ROOT="${work}/root" SCOPE=localhost:5000/test \
-            PUB="${work}/root/etc/pki/containers/pinniped-os.pub" bash build_files/signing.sh
+          export CTX="${work}/ctx" ROOT="${work}/root" SCOPE=localhost:5000/test \
+            PUB="${work}/root/etc/pki/containers/pinniped-os.pub"
+          bash build_files/signing.sh
           cat "${work}/root/etc/containers/policy.json"
+          # The image build runs the same check (build_files/checks.sh).
+          python3 build_files/check-signing.py
 
           digest="$(skopeo inspect --tls-verify=false --format '{{.Digest}}' docker://localhost:5000/test/signed:1)"
           cosign sign --yes --tlog-upload=false --allow-insecure-registry \
@@ -105,15 +109,44 @@ jobs:
             skopeo copy --src-tls-verify=false \
               --policy "${work}/root/etc/containers/policy.json" \
               --registries.d "${work}/root/etc/containers/registries.d" \
-              "docker://localhost:5000/test/$1:1" "dir:${work}/out-$1"
+              "docker://localhost:5000/$1:1" "dir:${work}/out-${1//\//-}"
           }
-          pull signed
+          pull test/signed
           echo "Signed image accepted"
-          if pull unsigned; then
+          if pull test/unsigned; then
             echo "::error::An unsigned image was accepted"
             exit 1
           fi
           echo "Unsigned image rejected"
+          pull other/unsigned
+          echo "Unsigned image outside ${SCOPE} accepted"
+
+      # factory#199: the policy an image ships, with the committed key,
+      # accepts the published signed Monk. The destination doesn't exist,
+      # so skopeo stops right after the policy check instead of pulling
+      # the whole image: an accepted image fails on the destination, a
+      # rejected one with "Source image rejected".
+      - name: Shipped policy accepts the published image
+        run: |
+          set -euo pipefail
+          work="$(mktemp -d)"
+          mkdir -p "${work}/ctx" "${work}/root/etc/containers"
+          cp -r keys "${work}/ctx/keys"
+          echo '{"default":[{"type":"insecureAcceptAnything"}]}' > "${work}/root/etc/containers/policy.json"
+          export CTX="${work}/ctx" ROOT="${work}/root" \
+            PUB="${work}/root/etc/pki/containers/pinniped-os.pub"
+          bash build_files/signing.sh
+          python3 build_files/check-signing.py
+          ref=ghcr.io/pinniped-os/monk:45
+          out="$(skopeo copy --policy "${work}/root/etc/containers/policy.json" \
+            --registries.d "${work}/root/etc/containers/registries.d" \
+            --dest-tls-verify=false "docker://${ref}" docker://127.0.0.1:9/probe:1 2>&1 || true)"
+          echo "${out}"
+          if [[ "${out}" == *"Source image rejected"* || "${out}" != *"127.0.0.1:9"* ]]; then
+            echo "::error::${ref} was not accepted under the shipped signature policy"
+            exit 1
+          fi
+          echo "${ref} accepted under the shipped signature policy"
 
       # factory#46: the catalog Selkie reads, signed the way the catalog job
       # signs it, then checked both ways Selkie can: with cosign, and offline

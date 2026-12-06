@@ -13,6 +13,14 @@ command -v flatpak >/dev/null || fail "flatpak is missing from the shared base"
 [[ -x /usr/libexec/pinniped-os/flathub-setup ]] || fail "no flathub-setup"
 systemctl is-enabled --quiet pinniped-flathub-setup.service || fail "pinniped-flathub-setup.service is not enabled"
 
+# Once images are signed, the image must check their signatures in a way
+# bootc switch --enforce-container-sigpolicy accepts.
+if [[ -f "${CTX:-/ctx}/keys/cosign.pub" ]]; then
+    python3 "${CTX:-/ctx}/build_files/check-signing.py"
+    cmp -s "${CTX:-/ctx}/keys/cosign.pub" /etc/pki/containers/pinniped-os.pub \
+        || fail "/etc/pki/containers/pinniped-os.pub is not keys/cosign.pub"
+fi
+
 for tool in fd file gcc gh git jq make node npm python3 rg ssh unzip zstd; do
     command -v "${tool}" >/dev/null || fail "${tool} is missing from the shared base"
 done
