@@ -14,6 +14,8 @@ from pathlib import Path
 SCRIPT = Path(__file__).with_name("boot.sh")
 IMAGE = "localhost/monk:45"
 TARGET = "ghcr.io/pinniped-os/monk:45"
+SWITCH = "10.0.2.2:5000/monk:45"
+FIRST, NEW = "sha256:" + "1" * 64, "sha256:" + "2" * 64
 
 FAKES = {
     # Runs podman (the install) through the fake below, anything else as is.
@@ -23,29 +25,55 @@ echo "podman $*" >> "$CALLS"
 [ "$FAILURE" != install ] || { echo "install failed"; exit 1; }
 echo "Installation complete!"
 """,
-    # Stays up until "poweroff" arrives over the fake SSH.
+    # Stays up until "poweroff" arrives over the fake SSH (unless FAILURE is
+    # hang). Each start is a new boot, so a stale "poweroff" is cleared.
     "qemu-system-x86_64": r"""#!/bin/bash
 echo "qemu $*" >> "$CALLS"
 [ "$FAILURE" != qemu ] || exit 1
+rm -f "$POWEROFF"
 trap 'exit 0' TERM
 while [ ! -e "$POWEROFF" ]; do sleep 0.1; done
 """,
+    # bootc keeps its deployments in $STATE: booted, staged and rollback
+    # each hold "<image> <digest>". A power-off applies a staged switch or a
+    # queued rollback, as ostree does on the next boot.
     "ssh": r"""#!/bin/bash
 echo "ssh $*" >> "$CALLS"
+mkdir -p "$STATE"
+[ -e "$STATE/booted" ] || echo "$BOOTED $FIRST_DIGEST" > "$STATE/booted"
+slot() {
+  [ -s "$STATE/$1" ] || return 0
+  read -r image digest < "$STATE/$1"
+  printf ',"%s":{"image":{"image":{"image":"%s","transport":"registry"},"imageDigest":"%s"}}' "$1" "$image" "$digest"
+}
 case "$*" in
   *"root@127.0.0.1 true") [ "$FAILURE" != ssh ] && [ "$FAILURE" != qemu ] ;;
   *is-system-running*)
     if [ "$FAILURE" = systemd ]; then echo degraded; exit 1; fi
     echo running ;;
   *"bootc status"*)
-    printf '{"status":{"booted":{"image":{"image":{"image":"%s"}}}}}\n' "$BOOTED" ;;
+    printf '{"status":{"type":"bootcHost"%s%s%s}}\n' "$(slot booted)" "$(slot staged)" "$(slot rollback)" ;;
+  *"bootc switch"*)
+    [ "$FAILURE" != switch ] || exit 1
+    args="$*"; ref="${args##*bootc switch }"; ref="${ref//\'/}"
+    echo "$ref $NEW_DIGEST" > "$STATE/staged" ;;
+  *"bootc rollback"*) [ "$FAILURE" = rollback ] || touch "$STATE/queued" ;;
+  *registries.conf.d*) cat > "$STATE/registries.conf" ;;
   *useradd*) cat > /dev/null ;;
   *vmtest@*)
     [ "$FAILURE" = brew ] || echo "Homebrew 4.6.0"
     [ "$FAILURE" = flatpak ] || echo flathub ;;
   *"systemctl --failed"*) echo "0 loaded units listed." ;;
   *journalctl*) echo "a journal line" ;;
-  *poweroff*) touch "$POWEROFF" ;;
+  *poweroff*)
+    [ "$FAILURE" != hang ] || exit 0
+    if [ -s "$STATE/staged" ] && [ "$FAILURE" != finalize ]; then
+      mv "$STATE/booted" "$STATE/rollback"; mv "$STATE/staged" "$STATE/booted"
+    elif [ -e "$STATE/queued" ]; then
+      mv "$STATE/booted" "$STATE/old"; mv "$STATE/rollback" "$STATE/booted"
+      mv "$STATE/old" "$STATE/rollback"; rm "$STATE/queued"
+    fi
+    touch "$POWEROFF" ;;
 esac
 """,
 }
@@ -76,8 +104,18 @@ class BootHarness(unittest.TestCase):
             "CALLS": str(self.calls),
             "POWEROFF": str(self.root / "poweroff"),
             "BOOTED": TARGET,
+            "FIRST_DIGEST": FIRST,
+            "NEW_DIGEST": NEW,
+            "STATE": str(self.root / "state"),
             "FAILURE": "",
         }
+        for name in ("VM_SWITCH_TO", "VM_SWITCH_DIGEST", "VM_INSECURE_REGISTRY",
+                     "GITHUB_STEP_SUMMARY", "VM_PHASE", "VM_DISK", "VM_KEY"):
+            self.env.pop(name, None)
+
+    def reset(self):
+        self.calls.unlink(missing_ok=True)
+        subprocess.run(["rm", "-rf", str(self.root / "state"), str(self.logs)], check=True)
 
     def run_harness(self, **env):
         result = subprocess.run(
@@ -99,12 +137,65 @@ class BootHarness(unittest.TestCase):
         self.assertIn("poweroff", calls)
         self.assertIn("VM boot checks passed", result.stdout)
         self.assertIn("Installation complete!", (self.logs / "install.log").read_text())
+        self.assertEqual(calls.count("qemu "), 1)
+        self.assertNotIn("bootc switch", calls)
+        self.assertIn(f"| installed | booted | `{TARGET}` | `{FIRST}` |",
+                      (self.logs / "digests.md").read_text())
+
+    def test_switch_and_rollback(self):
+        summary = self.root / "summary.md"
+        result, calls = self.run_harness(
+            VM_SWITCH_TO=SWITCH, VM_SWITCH_DIGEST=NEW, VM_INSECURE_REGISTRY="10.0.2.2:5000",
+            GITHUB_STEP_SUMMARY=str(summary))
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        # Three boots: as installed, switched, rolled back.
+        self.assertEqual(calls.count("qemu "), 3)
+        self.assertLess(calls.index("bootc switch"), calls.index("bootc rollback"))
+        self.assertIn(f"bootc switch '{SWITCH}'", calls)
+        self.assertEqual(calls.count("vmtest@127.0.0.1"), 3)
+        conf = (self.root / "state" / "registries.conf").read_text()
+        self.assertIn('location = "10.0.2.2:5000"', conf)
+        self.assertIn("insecure = true", conf)
+        self.assertTrue((self.logs / "serial-1.log").exists())
+        self.assertTrue((self.logs / "serial-2.log").exists())
+        rows = summary.read_text()
+        self.assertEqual(rows, (self.logs / "digests.md").read_text())
+        for row in (f"| installed | booted | `{TARGET}` | `{FIRST}` |",
+                    f"| switch | booted | `{TARGET}` | `{FIRST}` |",
+                    f"| switch | staged | `{SWITCH}` | `{NEW}` |",
+                    f"| switched | booted | `{SWITCH}` | `{NEW}` |",
+                    f"| switched | rollback | `{TARGET}` | `{FIRST}` |",
+                    f"| rolled-back | booted | `{TARGET}` | `{FIRST}` |",
+                    f"| rolled-back | rollback | `{SWITCH}` | `{NEW}` |"):
+            self.assertIn(row, rows)
+        self.assertIn("through 10.0.2.2:5000/monk:45 and back", result.stdout)
+
+    def test_switch_failures(self):
+        switch = {"VM_SWITCH_TO": SWITCH, "VM_INSECURE_REGISTRY": "10.0.2.2:5000"}
+        for failure, env, message in (
+                ("switch", {}, ""),
+                ("", {"VM_SWITCH_DIGEST": "sha256:" + "3" * 64}, "not sha256:333"),
+                ("finalize", {}, f"not {SWITCH} (switched)"),
+                ("rollback", {}, f"not {TARGET} (rolled-back)"),
+                ("hang", {"BOOT_TIMEOUT": "2"}, "did not power off")):
+            with self.subTest(failure=failure or env):
+                self.reset()
+                result, calls = self.run_harness(FAILURE=failure, **switch, **env)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn(message, result.stderr)
+                self.assertIn("journalctl -b", calls)
+                self.assertNotIn("VM boot checks passed", result.stdout)
+
+    def test_final_power_off_only_warns(self):
+        result, _ = self.run_harness(FAILURE="hang", BOOT_TIMEOUT="2")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("::warning::The VM did not power off", result.stdout)
 
     def test_failures_collect_diagnostics(self):
         for failure, booted in (("systemd", TARGET), ("image", "ghcr.io/other/monk:45"),
                                 ("brew", TARGET), ("flatpak", TARGET)):
             with self.subTest(failure=failure):
-                self.calls.unlink(missing_ok=True)
+                self.reset()
                 result, calls = self.run_harness(FAILURE=failure, BOOTED=booted)
                 self.assertNotEqual(result.returncode, 0)
                 self.assertIn("systemctl --failed", calls)
@@ -115,7 +206,7 @@ class BootHarness(unittest.TestCase):
     def test_failures_before_ssh(self):
         for failure in ("install", "qemu", "ssh"):
             with self.subTest(failure=failure):
-                self.calls.unlink(missing_ok=True)
+                self.reset()
                 result, calls = self.run_harness(FAILURE=failure, BOOT_TIMEOUT="2")
                 self.assertNotEqual(result.returncode, 0)
                 self.assertNotIn("journalctl", calls)
