@@ -11,6 +11,16 @@
         "base_image = \"(?<depName>[^\"]+)\"\\nrelease = \"(?<currentValue>[^\"]+)\"\\nbase_digest = \"(?<currentDigest>sha256:[a-f0-9]+)\""
       ],
       "datasourceTemplate": "docker"
+    },
+    {
+      "customType": "regex",
+      "description": "The Homebrew release the images' seed is built from: tag plus its commit",
+      "managerFilePatterns": ["/^build_files/shared/30-homebrew\\.sh$/"],
+      "matchStrings": [
+        "brew_version=(?<currentValue>\\S+)\\nbrew_commit=(?<currentDigest>[a-f0-9]{40})"
+      ],
+      "depNameTemplate": "Homebrew/brew",
+      "datasourceTemplate": "github-tags"
     }
   ],
   "packageRules": [
@@ -24,6 +34,11 @@
       "matchDepNames": ["quay.io/fedora/fedora-bootc"],
       "groupName": "Fedora bootc base",
       "minimumReleaseAge": null
+    },
+    {
+      "description": "Homebrew releases every few days, each bump is a new seed for every system to download, and brew updates itself anyway: weekly is enough",
+      "matchDepNames": ["Homebrew/brew"],
+      "schedule": ["* 0-3 * * 1"]
     }
   ]
 }
