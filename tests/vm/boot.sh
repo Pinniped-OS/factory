@@ -24,7 +24,11 @@
 # on the digest it started with. Each reboot is a clean power-off (so
 # ostree finalizes the staged deployment) and a fresh QEMU on the same disk.
 # The booted, staged and rollback digests at each step go to digests.md and,
-# in GitHub Actions, the job summary.
+# in GitHub Actions, the job summary. TARGET is then the published image, so
+# its first boot's systemd and user checks only warn (a regression already
+# shipped mustn't block the change that fixes it); the switched boot must
+# pass them, and the rolled-back boot must do as well as the first. The
+# image, digest and power-off checks always fail the run.
 #
 # Environment:
 #   VM_WORK      logs (default ./vm-logs): install.log, serial.log,
@@ -163,6 +167,21 @@ firmware() {
 boots=0
 timeout=""
 port=""
+# With soft set, the systemd and user checks warn instead of failing and
+# set soft_failed. Image, digest and power-off checks always fail.
+soft=""
+soft_failed=""
+
+fail() {
+    if [[ -n "${soft}" ]]; then
+        echo "::warning::$*"
+        soft_failed=1
+        guest root@127.0.0.1 'systemctl --failed --no-pager' 2>&1 || true
+        return 0
+    fi
+    echo "$*" >&2
+    exit 1
+}
 
 # Starts QEMU on the disk and waits for SSH and for systemd to settle.
 # Each boot after the first keeps the previous serial log as
@@ -208,8 +227,7 @@ start_vm() {
         'systemctl is-system-running --wait' || true)"
     echo "Boot ${boots}: systemd ${state:-no answer} $((SECONDS - start))s after power-on"
     if [[ "${state}" != running ]]; then
-        echo "systemd did not reach running (boot ${boots})" >&2
-        exit 1
+        fail "systemd did not reach running (boot ${boots})"
     fi
 }
 
@@ -298,15 +316,19 @@ check_user() {
     local out
     out="$(guest vmtest@127.0.0.1 "bash -ic 'brew --version && flatpak remotes --columns=name'" 2>&1)"
     echo "${out}"
-    grep -q '^Homebrew ' <<< "${out}" || { echo "brew --version failed for vmtest" >&2; exit 1; }
-    grep -qx flathub <<< "${out}" || { echo "Flathub is not a Flatpak remote for vmtest" >&2; exit 1; }
+    grep -q '^Homebrew ' <<< "${out}" || fail "brew --version failed for vmtest"
+    grep -qx flathub <<< "${out}" || fail "Flathub is not a Flatpak remote for vmtest"
 }
 
 # #184: switch to VM_SWITCH_TO, reboot and check; roll back, reboot and
-# check that TARGET is back on the digest it started with.
+# check that TARGET is back on the digest it started with. The first boot
+# (TARGET, already published) ran with soft checks: the switched boot must
+# pass them all, and the rolled-back boot must do as well as the first.
 switch_and_rollback() {
     local switch_to="${VM_SWITCH_TO}" want="${VM_SWITCH_DIGEST:-}"
-    local first_digest="${booted_digest}" staged staged_digest file
+    local first_digest="${booted_digest}" first_failed="${soft_failed}"
+    local staged staged_digest file
+    soft=""
     if [[ -n "${VM_INSECURE_REGISTRY:-}" ]]; then
         # Test-only: lets the guest pull over plain HTTP from the registry
         # on the runner. Transport config, not signature policy.
@@ -354,6 +376,7 @@ TOML
     echo "Rolling back to ${target}"
     guest root@127.0.0.1 'bootc rollback'
     stop_vm strict
+    soft="${first_failed}"
     start_vm
     check_booted rolled-back "${target}"
     if [[ "${booted_digest}" != "${first_digest}" ]]; then
@@ -381,6 +404,9 @@ boot_and_check() {
         -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null
         -o ConnectTimeout=5 -o ServerAliveInterval=10 -o LogLevel=ERROR)
 
+    # Before a switch, TARGET is the published image: a regression already
+    # shipped there warns, so it can't block the change that fixes it.
+    [[ -z "${VM_SWITCH_TO:-}" ]] || soft=1
     start_vm
     check_booted installed "${target}"
     check_user

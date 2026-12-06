@@ -639,14 +639,22 @@ jobs:
             sudo udevadm control --reload-rules
             sudo udevadm trigger --name-match=kvm
           fi
-          target="$(python3 .github/scripts/matrix.py | sed -n 's/^build=//p' |
-            jq -r '.include[] | select(.id == "monk" and .arch == "x86_64") | "\(.registry)/\(.image):\(.tag)"')"
+          monk="$(python3 .github/scripts/matrix.py | sed -n 's/^build=//p' |
+            jq -c '.include[] | select(.id == "monk" and .arch == "x86_64")')"
+          target="$(jq -r '"\(.registry)/\(.image):\(.tag)"' <<< "${monk}")"
+          # A pull request that moves to a new release builds a tag that
+          # isn't published yet: start from the base alias (monk:fedora),
+          # the release users are on, instead.
+          if ! skopeo inspect --retry-times 3 --raw "docker://${target}" > /dev/null; then
+            target="$(jq -r '"\(.registry)/\(.image):\(.alias)"' <<< "${monk}")"
+            echo "::notice::Not published yet; starting from ${target}"
+          fi
           # The guest reaches the runner's 127.0.0.1 as 10.0.2.2.
           docker run -d --name registry -p 5000:5000 registry:2
           skopeo copy --retry-times 3 --dest-tls-verify=false \
-            "oci-archive:${RUNNER_TEMP}/vm-image/vm-image.tar" docker://localhost:5000/monk:45
+            "oci-archive:${RUNNER_TEMP}/vm-image/vm-image.tar" docker://localhost:5000/monk:new
           rm -rf "${RUNNER_TEMP}/vm-image"
-          digest="$(skopeo inspect --tls-verify=false --format '{{.Digest}}' docker://localhost:5000/monk:45)"
+          digest="$(skopeo inspect --tls-verify=false --format '{{.Digest}}' docker://localhost:5000/monk:new)"
           sudo skopeo copy --retry-times 3 "docker://${target}" "containers-storage:${target}"
           {
             echo "target=${target}"
@@ -658,14 +666,14 @@ jobs:
         env:
           VM_WORK: ${{ runner.temp }}/vm-switch
           TARGET: ${{ steps.setup.outputs.target }}
-          VM_SWITCH_TO: 10.0.2.2:5000/monk:45
+          VM_SWITCH_TO: 10.0.2.2:5000/monk:new
           VM_SWITCH_DIGEST: ${{ steps.setup.outputs.digest }}
           VM_INSECURE_REGISTRY: 10.0.2.2:5000
           # Room for two deployments; the disk is sparse.
           VM_DISK_SIZE: 24G
           # Seconds per boot for SSH, then for systemd, and for each
-          # power-off. Three boots and the pull fit the job's 60 minutes
-          # even on TCG, so a hang fails with the logs.
+          # power-off. With KVM a hang fails with the logs well inside the
+          # job's 60 minutes; without KVM (TCG) the job may time out.
           BOOT_TIMEOUT: "600"
         run: tests/vm/boot.sh "${TARGET}" "${TARGET}"
 

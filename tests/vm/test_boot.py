@@ -61,7 +61,14 @@ case "$*" in
   *registries.conf.d*) cat > "$STATE/registries.conf" ;;
   *useradd*) cat > /dev/null ;;
   *vmtest@*)
-    [ "$FAILURE" = brew ] || echo "Homebrew 4.6.0"
+    read -r image _ < "$STATE/booted"
+    case "$FAILURE:$image" in
+      brew:*|"brew-old:$BOOTED") ;;
+      brew-new:"$BOOTED") echo "Homebrew 4.6.0" ;;
+      brew-new:*) ;;
+      "brew-rolled-back:$BOOTED") [ -s "$STATE/rollback" ] || echo "Homebrew 4.6.0" ;;
+      *) echo "Homebrew 4.6.0" ;;
+    esac
     [ "$FAILURE" = flatpak ] || echo flathub ;;
   *"systemctl --failed"*) echo "0 loaded units listed." ;;
   *journalctl*) echo "a journal line" ;;
@@ -185,6 +192,28 @@ class BootHarness(unittest.TestCase):
                 self.assertIn(message, result.stderr)
                 self.assertIn("journalctl -b", calls)
                 self.assertNotIn("VM boot checks passed", result.stdout)
+
+    def test_published_image_checks_only_warn(self):
+        switch = {"VM_SWITCH_TO": SWITCH, "VM_SWITCH_DIGEST": NEW}
+        # The published image fails a check: a warning, as long as the new
+        # build passes and the rollback does no worse.
+        result, _ = self.run_harness(FAILURE="brew-old", **switch)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("::warning::brew --version failed", result.stdout)
+        # The new build fails it: the run fails.
+        self.reset()
+        result, _ = self.run_harness(FAILURE="brew-new", **switch)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("brew --version failed", result.stderr)
+        # The published image passes at first but not after the rollback.
+        self.reset()
+        result, _ = self.run_harness(FAILURE="brew-rolled-back", **switch)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("brew --version failed", result.stderr)
+        # Without a switch the image is the new build: no softening.
+        self.reset()
+        result, _ = self.run_harness(FAILURE="brew-old")
+        self.assertNotEqual(result.returncode, 0)
 
     def test_final_power_off_only_warns(self):
         result, _ = self.run_harness(FAILURE="hang", BOOT_TIMEOUT="2")
