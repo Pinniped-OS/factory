@@ -10,8 +10,8 @@ and the build_files/ directory (default: the id). `platform` adds a platform
 overlay: build_files/platforms/<platform>/ runs after the image's own layer,
 and the tag gets a suffix, so [images.monk-droidc] with repo = "monk" and
 platform = "droidc" publishes monk:45-droidc. tags.py names every tag
-(docs/tags.md): the release tag, the dated tag and the base alias
-(monk:fedora-droidc).
+(docs/tags.md): the release tag, the dated tag, the base alias
+(monk:fedora-droidc) and the testing tag (monk:45-droidc-testing).
 
 `publish = false` keeps an entry in CI (built, linted and checked on every
 pull request) without pushing it to the registry or the catalog, for images
@@ -55,6 +55,7 @@ def main(path: str = "images.toml") -> None:
         try:
             tag = tags.release_tag(base, release, overlay)
             alias = tags.alias_tag(base, release, overlay)
+            testing = tags.testing_tag(base, release, overlay)
         except tags.TagError as e:
             sys.exit(f"{name}: {e}")
         common = {
@@ -64,6 +65,9 @@ def main(path: str = "images.toml") -> None:
             "tag": tag,
             # Floating tag for the current release of this base (tags.py).
             "alias": alias,
+            # Where builds publish before promotion moves tag and alias
+            # (factory#31, promote.py).
+            "testing": testing,
             "base": base,
             "pretty_name": cfg.get("pretty_name", repo.capitalize()),
             "description": cfg.get("description", ""),
@@ -79,7 +83,7 @@ def main(path: str = "images.toml") -> None:
         }
         if not isinstance(common["publish"], bool):
             sys.exit(f"{name}: publish must be true or false")
-        for t in (tag, alias):
+        for t in (tag, alias, testing):
             if (repo, t) in seen:
                 sys.exit(f"{name}: {repo}:{t} is already built by another entry")
             seen.add((repo, t))

@@ -7,6 +7,8 @@
 # Tag rule (docs/tags.md, .github/scripts/tags.py):
 #   <image>:<release>[-<platform>]   harbor:45, monk:45-droidc, hooded:45-sdm845
 #   <image>:<base>[-<platform>]      harbor:fedora, monk:fedora-droidc (alias)
+#   <image>:<release>[-<platform>]-testing  harbor:45-testing: builds land here, then
+#                                    promotion moves the two tags above (factory#31)
 #   <release> is the base's own release word: Fedora 45, Debian forky.
 #   No suffix is the generic UEFI image, multi-arch (x86_64 + aarch64).
 #

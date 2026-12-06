@@ -1,0 +1,84 @@
+name: Promote or roll back
+
+# factory#31: points one image's stable tags, the release tag and its base
+# alias (hooded:45-sdm845 and hooded:fedora-sdm845), at an index already in
+# the same repository:
+#
+# - its testing tag (hooded:45-sdm845-testing), to promote by hand while
+#   automatic promotion is held;
+# - a dated tag (hooded:45-sdm845-20261201) or an index digest, to roll
+#   back after a bad build got through.
+#
+# A retag, never a rebuild: the digest keeps its signatures and
+# attestations. promote.py refuses an index that isn't signed with
+# keys/cosign.pub, that belongs to another stream of the repository (the
+# platforms and version labels must match) or, for a rollback, a target that
+# PROMOTE_HOLD doesn't hold, since the next build would otherwise promote
+# testing straight back. The runbook is in docs/tags.md.
+
+on:
+  workflow_dispatch:
+    inputs:
+      target:
+        description: "Stable tag to move, as <image>:<tag> (hooded:45-sdm845, harbor:45)"
+        required: true
+        type: string
+      source:
+        description: "Where to point it: the testing tag (45-sdm845-testing), a dated tag (45-sdm845-20261201) or a digest (sha256:...)"
+        required: true
+        type: string
+      confirm:
+        description: "Type the target again to confirm"
+        required: true
+        type: string
+      dry_run:
+        description: "Check everything and show the plan, move nothing"
+        type: boolean
+        default: false
+
+permissions: {}
+
+jobs:
+  promote:
+    name: Point ${{ inputs.target }} at ${{ inputs.source }}
+    # The workflow and promote.py as they are on main, never a branch's copy.
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      packages: write
+    # The same group as build.yml's promote job for this tag, so the two
+    # never move it at the same time.
+    concurrency:
+      group: stable-${{ inputs.target }}
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      - uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3.7.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - uses: sigstore/cosign-installer@398d4b0eeef1380460a10c8013a76f728fb906ac # v3.9.1
+        with:
+          cosign-release: v2.6.3
+
+      - name: Move the stable tags
+        env:
+          TARGET: ${{ inputs.target }}
+          SOURCE: ${{ inputs.source }}
+          CONFIRM: ${{ inputs.confirm }}
+          DRY_RUN: ${{ inputs.dry_run }}
+          PROMOTE_HOLD: ${{ vars.PROMOTE_HOLD }}
+        run: |
+          set -euo pipefail
+          args=(--target "${TARGET}" --source "${SOURCE}" --confirm "${CONFIRM}" --hold "${PROMOTE_HOLD}" --rollback)
+          if [[ "${DRY_RUN}" == true ]]; then args+=(--dry-run); fi
+          python3 .github/scripts/promote.py run "${args[@]}"
+          if [[ "${DRY_RUN}" != true ]]; then
+            echo "::notice::The image catalog still names the old digest until the next Build images run on main publishes it again."
+          fi

@@ -13,7 +13,10 @@ publish from `main` (pushes, the daily rebuild and manual runs):
 - https://github.com/Pinniped-OS/factory/releases/download/catalog/catalog.json.bundle
 
 No sign-in is needed. The catalog job only runs after every tag has been
-published and signed, so a failed build leaves the last good catalog in place.
+published, signed and promoted, so a failed build leaves the last good
+catalog in place. It lists the stable tags and their digests, never testing
+tags ([tags.md](tags.md#testing-and-stable)); while promotion is held, it
+keeps naming the held digest.
 
 ## What is in it
 
