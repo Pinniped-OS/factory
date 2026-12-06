@@ -115,8 +115,8 @@ that, `brew update` keeps Homebrew itself current.
 ## Bring-up toolbox
 
 `ghcr.io/pinniped-os/bringup:45` is a toolbox image for porting devices:
-cross toolchains, `dtbs_check`, Android boot tools, fastboot, QEMU arm64 and
-pmbootstrap. It is built and signed here but isn't an OS image. See
+arm64 toolchains, `dtbs_check`, Android boot tools, fastboot, QEMU arm64 and
+pmbootstrap, for x86_64 and aarch64 hosts. It is built and signed here but isn't an OS image. See
 [toolbox/bringup/README.md](toolbox/bringup/README.md).
 
 ## How it is built

@@ -10,9 +10,8 @@ set -euo pipefail
 ctx=/ctx
 
 packages=(
-    # Kernel builds: arm64 cross GCC, LLVM (perpetua builds with LLVM=1),
+    # Kernel builds: LLVM (perpetua builds with LLVM=1),
     # Rust for Rust drivers, and the host tools Kbuild needs.
-    gcc-aarch64-linux-gnu binutils-aarch64-linux-gnu
     clang lld llvm
     rust rust-src bindgen-cli
     gcc gcc-c++ make bc bison flex perl perl-FindBin dwarves
@@ -34,7 +33,7 @@ packages=(
     # Reading Nura and postmarketOS device packages.
     pmbootstrap
     # QEMU for arm64 boot tests, with UEFI firmware.
-    qemu-system-aarch64-core qemu-img edk2-aarch64 qemu-user-static-aarch64
+    qemu-system-aarch64-core qemu-img edk2-aarch64
     # bootc images: building, inspecting, signing.
     bootc ostree podman buildah skopeo cosign
     # Disks, partitions and filesystems for flashable images.
@@ -45,6 +44,25 @@ packages=(
     git gh jq just ripgrep fd-find ShellCheck tmux vim-enhanced file unzip
     nodejs nodejs-npm python3-pip pipx
 )
+
+# What differs by the machine the image is built for. The kernel target is
+# always arm64: an x86_64 box cross compiles with GCC and runs arm64 user
+# space tools under qemu-user; an aarch64 box builds natively (the native
+# gcc is already above) and runs x86_64 tools under qemu-user instead.
+# Names checked against the Fedora 45 repos for both arches; note that the
+# x86 qemu-user subpackage is qemu-user-static-x86, not -x86_64.
+case "$(uname -m)" in
+    x86_64)
+        packages+=(gcc-aarch64-linux-gnu binutils-aarch64-linux-gnu qemu-user-static-aarch64)
+        ;;
+    aarch64)
+        packages+=(qemu-user-static-x86)
+        ;;
+    *)
+        echo "Unsupported architecture $(uname -m): the toolbox is built for x86_64 and aarch64" >&2
+        exit 1
+        ;;
+esac
 
 dnf -y install --skip-unavailable "${packages[@]}"
 
