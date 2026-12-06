@@ -43,6 +43,12 @@ use GDM.
 - `monk:45-rpi` and `harbor:45-rpi` are aarch64 Raspberry Pi 4 and 5
   overlays. They are built but not published until both boards have been
   boot-tested.
+- `harbor:45-surface` and `ringed:45-surface` are x86_64 Microsoft Surface
+  overlays with the linux-surface kernel, iptsd and libwacom from the Fedora
+  Mobility SIG's Copr. They need Secure Boot off and are built but not
+  published until one has booted on a Surface. See
+  [docs/surface.md](docs/surface.md), and
+  [docs/hardware.md](docs/hardware.md) for which Surfaces need them.
 - Every publish also gets a dated tag, such as `harbor:45-20261128`. Dated
   tags last 90 days, and the newest 7 of each tag are always kept
   ([docs/tags.md](docs/tags.md#how-long-tags-last)).
