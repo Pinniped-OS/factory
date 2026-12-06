@@ -278,8 +278,11 @@ class Command(unittest.TestCase):
         local["status"]["booted"]["image"]["image"]["transport"] = "containers-storage"
         self.assertEqual(self.run_guard("check", bootc=local).returncode, 1)
         self.assertFalse(self.calls.exists())
-        # A boot with bootc failing fails the unit, so it shows up.
-        self.assertNotEqual(self.run_guard("boot", BOOTC_FAIL="1").returncode, 0)
+        # A boot with bootc failing logs it but doesn't fail the unit, which
+        # would mark the whole boot degraded.
+        failed = self.run_guard("boot", BOOTC_FAIL="1")
+        self.assertEqual(failed.returncode, 0)
+        self.assertIn("could not record this boot", failed.stdout + failed.stderr)
         for args in ((), ("nope",), ("check", "--registry-digest"), ("status", "x")):
             with self.subTest(args=args):
                 self.assertEqual(self.run_guard(*args).returncode, 2)

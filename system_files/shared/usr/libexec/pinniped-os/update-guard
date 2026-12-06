@@ -313,6 +313,15 @@ def main(argv):
     if command not in commands or args:
         print(usage, file=sys.stderr)
         return 2
+    if command == "boot":
+        try:
+            return cmd_boot()
+        except Exception as e:  # noqa: BLE001
+            # A failed unit would mark every boot "degraded". Missing one
+            # pause is the smaller harm, so log it and carry on.
+            log(f"The rollback guard could not record this boot ({e}); "
+                f"automatic updates are not paused by it")
+            return 0
     return commands[command]()
 
 
