@@ -49,7 +49,8 @@ tags. The full rules are in [docs/tags.md](docs/tags.md).
   Mobility SIG's Copr. They need Secure Boot off and are built but not
   published until one has booted on a Surface. See
   [docs/surface.md](docs/surface.md), and
-  [docs/hardware.md](docs/hardware.md) for which Surfaces need them.
+  [docs/hardware.md](docs/hardware.md) for which Surfaces need them, and
+  which other boards and devices are expected to boot.
 - Every build from `main` is published to a testing tag first, the
   release tag with `-testing` after it: `harbor:45-testing`,
   `hooded:45-sdm845-testing`. Stable is the release tag itself, which is
@@ -237,8 +238,10 @@ Each published image also carries, on every architecture's digest:
   the same key as the image. It lists packages, not every file.
 - a build provenance attestation from GitHub Actions, naming the workflow
   run and commit that built it. The multi-arch tag's index has one too.
+  GitHub keeps these; they aren't stored in the registry, where they would
+  stop `cosign verify --key` from finding the image's signature.
 
-Both attach to digests, so a retag of the same digest keeps them. The SBOM
+Both are recorded against digests, so a retag of the same digest keeps them. The SBOM
 belongs to one architecture, so look up that architecture's digest first,
 then check the signature and print the SBOM:
 
