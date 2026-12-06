@@ -46,6 +46,7 @@ jobs:
       - run: python3 -m unittest discover -s .github/scripts -p test_release_notes.py -v
       - run: python3 -m unittest discover -s .github/scripts -p test_scan_images.py -v
       - run: python3 -m unittest discover -s .github/scripts -p test_workflow_pins.py -v
+      - run: python3 -m unittest discover -s tests/vm -p test_boot.py -v
       - run: python3 -m unittest discover -s .github/scripts -p test_prune_images.py -v
       - run: python3 -m unittest discover -s .github/scripts -p test_build_failures.py -v
       - run: python3 .github/scripts/check_workflow_pins.py
@@ -425,6 +426,31 @@ jobs:
           sudo rm -rf "${RUNNER_TEMP}/gate"
           df -h /
 
+      # The VM boot gate (vm-boot below) boots the generic x86_64 Monk. Build
+      # it as an OCI archive for that job; the build below reuses the cache.
+      - name: Build for the VM boot gate
+        if: matrix.id == 'monk' && matrix.arch == 'x86_64'
+        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6.19.2
+        with:
+          context: .
+          file: Containerfile
+          target: ${{ env.BUILD_TARGET }}
+          platforms: ${{ matrix.platform }}
+          provenance: false
+          sbom: false
+          build-args: ${{ env.BUILD_ARGS }}
+          labels: ${{ env.BUILD_LABELS }}
+          outputs: type=oci,dest=${{ runner.temp }}/vm-image.tar
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: matrix.id == 'monk' && matrix.arch == 'x86_64'
+        with:
+          name: vm-image-monk-x86_64
+          path: ${{ runner.temp }}/vm-image.tar
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 1
+
       - name: Build${{ env.PUSH == 'true' && ' and push by digest' || '' }}
         id: build
         uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6.19.2
@@ -477,6 +503,66 @@ jobs:
           if-no-files-found: error
           retention-days: 1
 
+  # The VM boot gate (#29), first slice (#182): install the Monk the build
+  # job made to a disk, boot it under KVM with UEFI and check it over SSH
+  # (tests/vm/boot.sh). Not in publish's needs yet: #183 does that.
+  vm-boot:
+    name: Boot Monk (x86_64) in a VM
+    needs: [build]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - name: Free disk space
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc \
+            /usr/local/share/boost /opt/hostedtoolcache || true
+          df -h /
+
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: vm-image-monk-x86_64
+          path: ${{ runner.temp }}/vm-image
+
+      - name: Set up QEMU and import the image
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q --no-install-recommends qemu-system-x86 ovmf
+          if [[ -e /dev/kvm ]]; then
+            echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' |
+              sudo tee /etc/udev/rules.d/99-kvm4all.rules
+            sudo udevadm control --reload-rules
+            sudo udevadm trigger --name-match=kvm
+          fi
+          sudo skopeo copy "oci-archive:${RUNNER_TEMP}/vm-image/vm-image.tar" containers-storage:localhost/vm-boot:monk
+          rm -rf "${RUNNER_TEMP}/vm-image"
+          df -h /
+
+      - name: Install, boot and check
+        env:
+          VM_WORK: ${{ runner.temp }}/vm-boot
+          # Seconds for SSH, then for systemd. Fits the job's 30 minutes
+          # with the install even on TCG, so a hang fails with the logs
+          # rather than timing out without them.
+          BOOT_TIMEOUT: "600"
+        run: |
+          target="$(python3 .github/scripts/matrix.py | sed -n 's/^build=//p' |
+            jq -r '.include[] | select(.id == "monk" and .arch == "x86_64") | "\(.registry)/\(.image):\(.tag)"')"
+          tests/vm/boot.sh localhost/vm-boot:monk "${target}"
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: failure()
+        with:
+          name: vm-boot-monk-x86_64
+          path: ${{ runner.temp }}/vm-boot/
+          if-no-files-found: warn
+          retention-days: 7
+
   # The bring-up toolbox (toolbox/bringup): built and tested on every run,
   # published from main like the images. Its own workflow, called here so
   # "CI passed" covers it.
@@ -493,11 +579,11 @@ jobs:
     secrets: inherit
 
   # One check for the ruleset to require, since the build jobs' names come
-  # from images.toml. The droidc gate (#45) runs inside the build jobs. Add
-  # the VM boot gate (#29) to needs once it exists.
+  # from images.toml. The droidc gate (#45) runs inside the build jobs, the
+  # VM boot gate (#29) in vm-boot.
   passed:
     name: CI passed
-    needs: [matrix, signing, merge-order, tags, base, droidc, build, bringup]
+    needs: [matrix, signing, merge-order, tags, base, droidc, build, vm-boot, bringup]
     if: always()
     runs-on: ubuntu-24.04
     steps:

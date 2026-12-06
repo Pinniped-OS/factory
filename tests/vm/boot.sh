@@ -1,0 +1,250 @@
+#!/usr/bin/env bash
+# Boot gate (#29, #182): install a bootc image to a raw disk, boot it in
+# QEMU with UEFI and check it over SSH.
+#
+#   tests/vm/boot.sh IMAGE TARGET
+#
+# IMAGE is the image to install, in root's container storage (for example
+# localhost/monk:45). TARGET is the reference the installed system tracks
+# for updates and must report in `bootc status` (ghcr.io/pinniped-os/monk:45).
+#
+# The install runs `bootc install to-disk --via-loopback` from the image in a
+# privileged root podman container, with a key made for this run as root's
+# SSH key. The VM boots with KVM when /dev/kvm is usable and falls back to
+# TCG (slow) with longer timeouts. Then, over SSH:
+#   - `systemctl is-system-running --wait` must say running;
+#   - `bootc status` must show TARGET booted;
+#   - for the first user (uid 1000, made over SSH as Anaconda would make it
+#     at install), `brew --version` must work and `flatpak remotes` must
+#     list Flathub.
+#
+# Environment:
+#   VM_WORK      logs (default ./vm-logs): install.log, serial.log,
+#                status.json, and failed.log and journal.log on failure
+#   VM_PHASE     all (default), install or boot. install leaves the disk
+#                at VM_DISK and the key at VM_KEY; boot boots them. Both
+#                must be set for install and boot, so the two halves can
+#                run on different machines (an install host without KVM,
+#                say). With all they're temporary.
+#   VM_DISK_SIZE (12G) VM_CPUS (4) VM_MEMORY (4096, MiB)
+#   BOOT_TIMEOUT seconds for SSH and for systemd to settle
+#                (300 with KVM, 1800 with TCG)
+#   OVMF_CODE, OVMF_VARS  firmware, found under /usr/share if unset
+set -euo pipefail
+
+image="${1:?usage: boot.sh IMAGE TARGET}"
+target="${2:?usage: boot.sh IMAGE TARGET}"
+phase="${VM_PHASE:-all}"
+logs="${VM_WORK:-${PWD}/vm-logs}"
+mkdir -p "${logs}"
+logs="$(cd "${logs}" && pwd)"
+work="$(mktemp -d)"
+if ((EUID == 0)); then sudo=(); else sudo=(sudo); fi
+
+case "${phase}" in
+    all)
+        disk="${work}/disk.raw"
+        key="${work}/key"
+        ;;
+    install | boot)
+        disk="${VM_DISK:?VM_PHASE=${phase} needs VM_DISK}"
+        key="${VM_KEY:?VM_PHASE=${phase} needs VM_KEY}"
+        ;;
+    *)
+        echo "VM_PHASE must be all, install or boot, not ${phase}" >&2
+        exit 2
+        ;;
+esac
+
+qemu=""
+ssh_ready=0
+ssh_opts=()
+
+# The commands are meant to expand on the guest.
+# shellcheck disable=SC2029
+guest() {
+    ssh "${ssh_opts[@]}" "$@"
+}
+
+cleanup() {
+    if [[ -n "${qemu}" ]] && kill -0 "${qemu}" 2>/dev/null; then
+        kill "${qemu}" 2>/dev/null || true
+        wait "${qemu}" 2>/dev/null || true
+    fi
+    "${sudo[@]}" rm -rf "${work}"
+}
+
+diagnose() {
+    local rc=$?
+    if ((rc != 0)); then
+        echo "::error::VM boot test failed (exit ${rc}); logs in ${logs}"
+        if ((ssh_ready)); then
+            timeout 60 ssh "${ssh_opts[@]}" root@127.0.0.1 \
+                'systemctl --failed --no-pager' > "${logs}/failed.log" 2>&1 || true
+            timeout 120 ssh "${ssh_opts[@]}" root@127.0.0.1 \
+                'journalctl -b --no-pager' > "${logs}/journal.log" 2>&1 || true
+            echo "--- systemctl --failed"
+            cat "${logs}/failed.log"
+            echo "--- journal, warnings and worse (full journal in journal.log)"
+            timeout 60 ssh "${ssh_opts[@]}" root@127.0.0.1 \
+                'journalctl -b -p warning --no-pager' 2>&1 | tail -n 80 || true
+        fi
+        if [[ -s "${logs}/serial.log" ]]; then
+            echo "--- serial console (last 80 lines)"
+            tail -n 80 "${logs}/serial.log"
+        fi
+    fi
+    cleanup
+}
+trap diagnose EXIT
+
+install_disk() {
+    : > "${logs}/install.log"
+    mkdir -p "$(dirname "${disk}")" "$(dirname "${key}")"
+    rm -f "${key}" "${key}.pub" "${disk}"
+    ssh-keygen -q -t ed25519 -N '' -C "vm-boot-$$" -f "${key}"
+    truncate -s "${VM_DISK_SIZE:-12G}" "${disk}"
+    local start=${SECONDS}
+    # The image has no /usr/lib/bootc/install config, so it names no root
+    # filesystem: ext4, which every host kernel (GitHub's too) can mount.
+    # The fetch check would pull TARGET from the registry; the image under
+    # test isn't published yet.
+    "${sudo[@]}" podman run --rm --privileged --pid=host \
+        --security-opt label=type:unconfined_t \
+        -v /dev:/dev -v /var/lib/containers:/var/lib/containers \
+        -v "${disk}:/output/disk.raw" -v "${key}.pub:/output/key.pub:ro" \
+        "${image}" bootc install to-disk \
+        --via-loopback --generic-image --wipe \
+        --filesystem ext4 \
+        --target-imgref "${target}" --skip-fetch-check \
+        --root-ssh-authorized-keys /output/key.pub \
+        --karg console=ttyS0,115200 \
+        /output/disk.raw 2>&1 | tee -a "${logs}/install.log"
+    echo "Installed ${image} to ${disk} in $((SECONDS - start))s"
+}
+
+firmware() {
+    local code vars pair
+    for pair in \
+        /usr/share/OVMF/OVMF_CODE_4M.fd:/usr/share/OVMF/OVMF_VARS_4M.fd \
+        /usr/share/edk2/ovmf/OVMF_CODE.fd:/usr/share/edk2/ovmf/OVMF_VARS.fd \
+        /usr/share/OVMF/OVMF_CODE.fd:/usr/share/OVMF/OVMF_VARS.fd; do
+        code="${pair%%:*}"
+        vars="${pair#*:}"
+        if [[ -r "${code}" && -r "${vars}" ]]; then
+            OVMF_CODE="${OVMF_CODE:-${code}}"
+            OVMF_VARS="${OVMF_VARS:-${vars}}"
+            break
+        fi
+    done
+    if [[ ! -r "${OVMF_CODE:-}" || ! -r "${OVMF_VARS:-}" ]]; then
+        echo "No OVMF firmware found; set OVMF_CODE and OVMF_VARS" >&2
+        exit 1
+    fi
+    # The firmware writes its boot entries to the vars file: use a copy.
+    cp "${OVMF_VARS}" "${work}/vars.fd"
+}
+
+boot_and_check() {
+    [[ -f "${disk}" && -f "${key}" ]] || { echo "No disk at ${disk} or key at ${key}" >&2; exit 1; }
+    firmware
+    local accel timeout start
+    if [[ -r /dev/kvm && -w /dev/kvm ]]; then
+        accel=(-accel kvm -cpu host)
+        timeout="${BOOT_TIMEOUT:-300}"
+        echo "Booting with KVM"
+    else
+        accel=(-accel "tcg,thread=multi" -cpu max)
+        timeout="${BOOT_TIMEOUT:-1800}"
+        echo "::warning::No usable /dev/kvm: booting with TCG, which is slow"
+    fi
+    local port
+    port="$(python3 -c 'import socket; s = socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])')"
+    ssh_opts=(-i "${key}" -p "${port}" -o BatchMode=yes -o IdentitiesOnly=yes
+        -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null
+        -o ConnectTimeout=5 -o ServerAliveInterval=10 -o LogLevel=ERROR)
+
+    : > "${logs}/serial.log"
+    start=${SECONDS}
+    qemu-system-x86_64 \
+        -machine q35 "${accel[@]}" \
+        -smp "${VM_CPUS:-4}" -m "${VM_MEMORY:-4096}" \
+        -drive if=pflash,format=raw,unit=0,readonly=on,file="${OVMF_CODE}" \
+        -drive if=pflash,format=raw,unit=1,file="${work}/vars.fd" \
+        -drive if=virtio,format=raw,cache=unsafe,file="${disk}" \
+        -netdev "user,id=net0,hostfwd=tcp:127.0.0.1:${port}-:22" \
+        -device virtio-net-pci,netdev=net0 -device virtio-rng-pci \
+        -display none -monitor none -serial "file:${logs}/serial.log" \
+        -no-reboot &
+    qemu=$!
+
+    local deadline=$((SECONDS + timeout))
+    until guest root@127.0.0.1 true 2>/dev/null; do
+        if ! kill -0 "${qemu}" 2>/dev/null; then
+            echo "QEMU exited before SSH came up" >&2
+            exit 1
+        fi
+        if ((SECONDS >= deadline)); then
+            echo "SSH did not come up in ${timeout}s" >&2
+            exit 1
+        fi
+        sleep 5
+    done
+    ssh_ready=1
+    echo "SSH up $((SECONDS - start))s after power-on"
+
+    local state
+    state="$(timeout "${timeout}" ssh "${ssh_opts[@]}" root@127.0.0.1 \
+        'systemctl is-system-running --wait' || true)"
+    echo "systemd: ${state:-no answer} $((SECONDS - start))s after power-on"
+    if [[ "${state}" != running ]]; then
+        echo "systemd did not reach running" >&2
+        exit 1
+    fi
+
+    guest root@127.0.0.1 'bootc status --format=json' > "${logs}/status.json"
+    local booted
+    booted="$(jq -r '.status.booted.image.image.image // empty' "${logs}/status.json")"
+    echo "bootc: booted ${booted:-nothing}"
+    if [[ "${booted}" != "${target}" ]]; then
+        echo "bootc status shows ${booted:-no booted image}, not ${target}" >&2
+        exit 1
+    fi
+
+    # The image ships no user: Anaconda makes the first one at install, and
+    # brew-setup gives Homebrew to uid 1000. Make that user, with the key.
+    guest root@127.0.0.1 'useradd -m -u 1000 -p "*" vmtest &&
+        install -d -m 700 -o vmtest -g vmtest ~vmtest/.ssh &&
+        install -m 600 -o vmtest -g vmtest /dev/stdin ~vmtest/.ssh/authorized_keys &&
+        restorecon -R ~vmtest/.ssh' < "${key}.pub"
+    # An interactive shell, as a user would get, so profile.d puts brew on
+    # PATH. (Without a terminal bash warns about job control: harmless.)
+    local out
+    out="$(guest vmtest@127.0.0.1 "bash -ic 'brew --version && flatpak remotes --columns=name'" 2>&1)"
+    echo "${out}"
+    grep -q '^Homebrew ' <<< "${out}" || { echo "brew --version failed for vmtest" >&2; exit 1; }
+    grep -qx flathub <<< "${out}" || { echo "Flathub is not a Flatpak remote for vmtest" >&2; exit 1; }
+
+    guest root@127.0.0.1 'systemctl poweroff' || true
+    local i
+    for ((i = 0; i < 60; i++)); do
+        kill -0 "${qemu}" 2>/dev/null || break
+        sleep 2
+    done
+    if kill -0 "${qemu}" 2>/dev/null; then
+        echo "::warning::The VM did not power off in 120s"
+    else
+        wait "${qemu}" || true
+        qemu=""
+    fi
+    echo "VM boot checks passed for ${target} in $((SECONDS - start))s"
+}
+
+case "${phase}" in
+    all)
+        install_disk
+        boot_and_check
+        ;;
+    install) install_disk ;;
+    boot) boot_and_check ;;
+esac
