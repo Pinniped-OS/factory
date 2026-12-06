@@ -18,6 +18,18 @@
 #     at install), `brew --version` must work and `flatpak remotes` must
 #     list Flathub.
 #
+# With VM_SWITCH_TO set (#184), the boot then goes on to an update and back:
+# `bootc switch VM_SWITCH_TO`, reboot, the checks again with VM_SWITCH_TO
+# booted, `bootc rollback`, reboot, and the checks again with TARGET booted
+# on the digest it started with. Each reboot is a clean power-off (so
+# ostree finalizes the staged deployment) and a fresh QEMU on the same disk.
+# The booted, staged and rollback digests at each step go to digests.md and,
+# in GitHub Actions, the job summary. TARGET is then the published image, so
+# its first boot's systemd and user checks only warn (a regression already
+# shipped mustn't block the change that fixes it); the switched boot must
+# pass them, and the rolled-back boot must do as well as the first. The
+# image, digest and power-off checks always fail the run.
+#
 # Environment:
 #   VM_WORK      logs (default ./vm-logs): install.log, serial.log,
 #                status.json, and failed.log and journal.log on failure
@@ -27,8 +39,14 @@
 #                run on different machines (an install host without KVM,
 #                say). With all they're temporary.
 #   VM_DISK_SIZE (12G) VM_CPUS (4) VM_MEMORY (4096, MiB)
-#   BOOT_TIMEOUT seconds for SSH and for systemd to settle
-#                (300 with KVM, 1800 with TCG)
+#   BOOT_TIMEOUT seconds for SSH, for systemd to settle and for power-off
+#                (300 with KVM, 1800 with TCG), per boot
+#   VM_SWITCH_TO image reference to switch to after the first boot
+#   VM_SWITCH_DIGEST  digest VM_SWITCH_TO must resolve to (optional)
+#   VM_INSECURE_REGISTRY  a plain-HTTP registry (host:port) the guest may
+#                pull VM_SWITCH_TO from, such as a registry on the runner
+#                at 10.0.2.2:5000. Test-only transport config written into
+#                the guest; the signature policy is left as shipped.
 #   OVMF_CODE, OVMF_VARS  firmware, found under /usr/share if unset
 set -euo pipefail
 
@@ -59,6 +77,7 @@ esac
 qemu=""
 ssh_ready=0
 ssh_opts=()
+accel=()
 
 # The commands are meant to expand on the guest.
 # shellcheck disable=SC2029
@@ -145,26 +164,36 @@ firmware() {
     cp "${OVMF_VARS}" "${work}/vars.fd"
 }
 
-boot_and_check() {
-    [[ -f "${disk}" && -f "${key}" ]] || { echo "No disk at ${disk} or key at ${key}" >&2; exit 1; }
-    firmware
-    local accel timeout start
-    if [[ -r /dev/kvm && -w /dev/kvm ]]; then
-        accel=(-accel kvm -cpu host)
-        timeout="${BOOT_TIMEOUT:-300}"
-        echo "Booting with KVM"
-    else
-        accel=(-accel "tcg,thread=multi" -cpu max)
-        timeout="${BOOT_TIMEOUT:-1800}"
-        echo "::warning::No usable /dev/kvm: booting with TCG, which is slow"
-    fi
-    local port
-    port="$(python3 -c 'import socket; s = socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])')"
-    ssh_opts=(-i "${key}" -p "${port}" -o BatchMode=yes -o IdentitiesOnly=yes
-        -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null
-        -o ConnectTimeout=5 -o ServerAliveInterval=10 -o LogLevel=ERROR)
+boots=0
+timeout=""
+port=""
+# With soft set, the systemd and user checks warn instead of failing and
+# set soft_failed. Image, digest and power-off checks always fail.
+soft=""
+soft_failed=""
 
+fail() {
+    if [[ -n "${soft}" ]]; then
+        echo "::warning::$*"
+        soft_failed=1
+        guest root@127.0.0.1 'systemctl --failed --no-pager' 2>&1 || true
+        return 0
+    fi
+    echo "$*" >&2
+    exit 1
+}
+
+# Starts QEMU on the disk and waits for SSH and for systemd to settle.
+# Each boot after the first keeps the previous serial log as
+# serial-<boot>.log; serial.log is always the current boot's.
+start_vm() {
+    local start
+    boots=$((boots + 1))
+    if ((boots > 1)) && [[ -e "${logs}/serial.log" ]]; then
+        mv "${logs}/serial.log" "${logs}/serial-$((boots - 1)).log"
+    fi
     : > "${logs}/serial.log"
+    ssh_ready=0
     start=${SECONDS}
     qemu-system-x86_64 \
         -machine q35 "${accel[@]}" \
@@ -181,39 +210,104 @@ boot_and_check() {
     local deadline=$((SECONDS + timeout))
     until guest root@127.0.0.1 true 2>/dev/null; do
         if ! kill -0 "${qemu}" 2>/dev/null; then
-            echo "QEMU exited before SSH came up" >&2
+            echo "QEMU exited before SSH came up (boot ${boots})" >&2
             exit 1
         fi
         if ((SECONDS >= deadline)); then
-            echo "SSH did not come up in ${timeout}s" >&2
+            echo "SSH did not come up in ${timeout}s (boot ${boots})" >&2
             exit 1
         fi
         sleep 5
     done
     ssh_ready=1
-    echo "SSH up $((SECONDS - start))s after power-on"
+    echo "Boot ${boots}: SSH up $((SECONDS - start))s after power-on"
 
     local state
     state="$(timeout "${timeout}" ssh "${ssh_opts[@]}" root@127.0.0.1 \
         'systemctl is-system-running --wait' || true)"
-    echo "systemd: ${state:-no answer} $((SECONDS - start))s after power-on"
+    echo "Boot ${boots}: systemd ${state:-no answer} $((SECONDS - start))s after power-on"
     if [[ "${state}" != running ]]; then
-        echo "systemd did not reach running" >&2
+        fail "systemd did not reach running (boot ${boots})"
+    fi
+}
+
+# Powers the guest off and waits for QEMU to exit. With strict set, a
+# power-off that doesn't finish fails the run: a staged deployment is only
+# finalized on a clean shutdown.
+stop_vm() {
+    local strict="${1:-}" deadline
+    guest root@127.0.0.1 'systemctl poweroff' || true
+    deadline=$((SECONDS + timeout))
+    while kill -0 "${qemu}" 2>/dev/null && ((SECONDS < deadline)); do
+        sleep 2
+    done
+    if kill -0 "${qemu}" 2>/dev/null; then
+        if [[ -n "${strict}" ]]; then
+            echo "The VM did not power off in ${timeout}s (boot ${boots})" >&2
+            exit 1
+        fi
+        echo "::warning::The VM did not power off in ${timeout}s"
+        return
+    fi
+    wait "${qemu}" || true
+    qemu=""
+    ssh_ready=0
+}
+
+# Saves `bootc status` as status-<step>.json (and status.json) and fails
+# unless REF is booted. Sets booted_digest.
+booted_digest=""
+check_booted() {
+    local step="$1" ref="$2" file="${logs}/status-$1.json" booted
+    guest root@127.0.0.1 'bootc status --format=json' > "${file}"
+    cp "${file}" "${logs}/status.json"
+    booted="$(entry "${file}" booted image)"
+    booted_digest="$(entry "${file}" booted digest)"
+    report "${step}" "${file}"
+    echo "bootc: booted ${booted:-nothing} ${booted_digest}"
+    if [[ "${booted}" != "${ref}" ]]; then
+        echo "bootc status shows ${booted:-no booted image}, not ${ref} (${step})" >&2
         exit 1
     fi
-
-    guest root@127.0.0.1 'bootc status --format=json' > "${logs}/status.json"
-    local booted
-    booted="$(jq -r '.status.booted.image.image.image // empty' "${logs}/status.json")"
-    echo "bootc: booted ${booted:-nothing}"
-    if [[ "${booted}" != "${target}" ]]; then
-        echo "bootc status shows ${booted:-no booted image}, not ${target}" >&2
+    if [[ -z "${booted_digest}" ]]; then
+        echo "bootc status shows no digest for the booted image (${step})" >&2
         exit 1
     fi
+}
 
-    # The image ships no user: Anaconda makes the first one at install, and
-    # brew-setup gives Homebrew to uid 1000. Make that user, with the key.
-    guest root@127.0.0.1 'useradd -m -u 1000 -p "*" vmtest &&
+# entry FILE booted|staged|rollback image|digest
+entry() {
+    local field
+    case "$3" in
+        image) field='.image.image.image' ;;
+        digest) field='.image.imageDigest' ;;
+    esac
+    jq -r ".status.$2 // {} | ${field} // empty" "$1"
+}
+
+# One row per deployment of a step, to digests.md and the job summary.
+report() {
+    local step="$1" file="$2" slot rows=""
+    for slot in booted staged rollback; do
+        if [[ -n "$(entry "${file}" "${slot}" image)" ]]; then
+            rows+="| ${step} | ${slot} | \`$(entry "${file}" "${slot}" image)\` | \`$(entry "${file}" "${slot}" digest)\` |"$'\n'
+        fi
+    done
+    if [[ ! -s "${logs}/digests.md" ]]; then
+        local header
+        header="### VM boot: ${target}"$'\n\n'"| Step | Deployment | Image | Digest |"$'\n'"| --- | --- | --- | --- |"$'\n'
+        printf '%s' "${header}" > "${logs}/digests.md"
+        [[ -z "${GITHUB_STEP_SUMMARY:-}" ]] || printf '%s' "${header}" >> "${GITHUB_STEP_SUMMARY}"
+    fi
+    printf '%s' "${rows}" >> "${logs}/digests.md"
+    [[ -z "${GITHUB_STEP_SUMMARY:-}" ]] || printf '%s' "${rows}" >> "${GITHUB_STEP_SUMMARY}"
+}
+
+# The image ships no user: Anaconda makes the first one at install, and
+# brew-setup gives Homebrew to uid 1000. Make that user, with the key, once;
+# it lives in /etc and /var, so it carries over to the other deployments.
+check_user() {
+    guest root@127.0.0.1 '{ id vmtest >/dev/null 2>&1 || useradd -m -u 1000 -p "*" vmtest; } &&
         install -d -m 700 -o vmtest -g vmtest ~vmtest/.ssh &&
         install -m 600 -o vmtest -g vmtest /dev/stdin ~vmtest/.ssh/authorized_keys &&
         restorecon -R ~vmtest/.ssh' < "${key}.pub"
@@ -222,22 +316,105 @@ boot_and_check() {
     local out
     out="$(guest vmtest@127.0.0.1 "bash -ic 'brew --version && flatpak remotes --columns=name'" 2>&1)"
     echo "${out}"
-    grep -q '^Homebrew ' <<< "${out}" || { echo "brew --version failed for vmtest" >&2; exit 1; }
-    grep -qx flathub <<< "${out}" || { echo "Flathub is not a Flatpak remote for vmtest" >&2; exit 1; }
+    grep -q '^Homebrew ' <<< "${out}" || fail "brew --version failed for vmtest"
+    grep -qx flathub <<< "${out}" || fail "Flathub is not a Flatpak remote for vmtest"
+}
 
-    guest root@127.0.0.1 'systemctl poweroff' || true
-    local i
-    for ((i = 0; i < 60; i++)); do
-        kill -0 "${qemu}" 2>/dev/null || break
-        sleep 2
-    done
-    if kill -0 "${qemu}" 2>/dev/null; then
-        echo "::warning::The VM did not power off in 120s"
-    else
-        wait "${qemu}" || true
-        qemu=""
+# #184: switch to VM_SWITCH_TO, reboot and check; roll back, reboot and
+# check that TARGET is back on the digest it started with. The first boot
+# (TARGET, already published) ran with soft checks: the switched boot must
+# pass them all, and the rolled-back boot must do as well as the first.
+switch_and_rollback() {
+    local switch_to="${VM_SWITCH_TO}" want="${VM_SWITCH_DIGEST:-}"
+    local first_digest="${booted_digest}" first_failed="${soft_failed}"
+    local staged staged_digest file
+    soft=""
+    if [[ -n "${VM_INSECURE_REGISTRY:-}" ]]; then
+        # Test-only: lets the guest pull over plain HTTP from the registry
+        # on the runner. Transport config, not signature policy.
+        guest root@127.0.0.1 "mkdir -p /etc/containers/registries.conf.d &&
+            cat > /etc/containers/registries.conf.d/99-vm-boot-test.conf" <<TOML
+# Written by tests/vm/boot.sh for the VM boot gate only.
+[[registry]]
+location = "${VM_INSECURE_REGISTRY}"
+insecure = true
+TOML
     fi
-    echo "VM boot checks passed for ${target} in $((SECONDS - start))s"
+
+    echo "Switching to ${switch_to}"
+    guest root@127.0.0.1 "bootc switch '${switch_to}'"
+    file="${logs}/status-switch.json"
+    guest root@127.0.0.1 'bootc status --format=json' > "${file}"
+    report switch "${file}"
+    staged="$(entry "${file}" staged image)"
+    staged_digest="$(entry "${file}" staged digest)"
+    if [[ "${staged}" != "${switch_to}" || -z "${staged_digest}" ]]; then
+        echo "bootc switch staged ${staged:-nothing}, not ${switch_to}" >&2
+        exit 1
+    fi
+    if [[ -n "${want}" && "${staged_digest}" != "${want}" ]]; then
+        echo "bootc switch staged ${staged_digest}, not ${want}" >&2
+        exit 1
+    fi
+    if [[ "${staged_digest}" == "${first_digest}" ]]; then
+        echo "::warning::${switch_to} has the same digest as ${target} (${first_digest})"
+    fi
+
+    stop_vm strict
+    start_vm
+    check_booted switched "${switch_to}"
+    if [[ "${booted_digest}" != "${staged_digest}" ]]; then
+        echo "Booted ${booted_digest} after the switch, not the staged ${staged_digest}" >&2
+        exit 1
+    fi
+    if [[ "$(entry "${logs}/status-switched.json" rollback image)" != "${target}" ]]; then
+        echo "${target} is not the rollback deployment after the switch" >&2
+        exit 1
+    fi
+    check_user
+
+    echo "Rolling back to ${target}"
+    guest root@127.0.0.1 'bootc rollback'
+    stop_vm strict
+    soft="${first_failed}"
+    start_vm
+    check_booted rolled-back "${target}"
+    if [[ "${booted_digest}" != "${first_digest}" ]]; then
+        echo "Booted ${booted_digest} after the rollback, not ${first_digest}" >&2
+        exit 1
+    fi
+    check_user
+}
+
+boot_and_check() {
+    [[ -f "${disk}" && -f "${key}" ]] || { echo "No disk at ${disk} or key at ${key}" >&2; exit 1; }
+    firmware
+    local start=${SECONDS}
+    if [[ -r /dev/kvm && -w /dev/kvm ]]; then
+        accel=(-accel kvm -cpu host)
+        timeout="${BOOT_TIMEOUT:-300}"
+        echo "Booting with KVM"
+    else
+        accel=(-accel "tcg,thread=multi" -cpu max)
+        timeout="${BOOT_TIMEOUT:-1800}"
+        echo "::warning::No usable /dev/kvm: booting with TCG, which is slow"
+    fi
+    port="$(python3 -c 'import socket; s = socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])')"
+    ssh_opts=(-i "${key}" -p "${port}" -o BatchMode=yes -o IdentitiesOnly=yes
+        -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null
+        -o ConnectTimeout=5 -o ServerAliveInterval=10 -o LogLevel=ERROR)
+
+    # Before a switch, TARGET is the published image: a regression already
+    # shipped there warns, so it can't block the change that fixes it.
+    [[ -z "${VM_SWITCH_TO:-}" ]] || soft=1
+    start_vm
+    check_booted installed "${target}"
+    check_user
+    if [[ -n "${VM_SWITCH_TO:-}" ]]; then
+        switch_and_rollback
+    fi
+    stop_vm
+    echo "VM boot checks passed for ${target}${VM_SWITCH_TO:+, through ${VM_SWITCH_TO} and back,} in $((SECONDS - start))s"
 }
 
 case "${phase}" in
