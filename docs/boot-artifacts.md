@@ -57,7 +57,7 @@ entries itself, and they have no device tree. Checked:
   `version`, `linux`, `initrd`, `options` and `sort-key`, in that order
   ([`bls_config.rs:57`](https://github.com/bootc-dev/bootc/blob/fb3813dc138cf1273763760755fdf3cb61647785/crates/lib/src/parsers/bls_config.rs#L57),
   printed at lines 129-174).
-- bootc copies only the kernel and initramfs to `/boot`
+- bootc sets only these fields
   ([`boot.rs:995-1006`](https://github.com/bootc-dev/bootc/blob/fb3813dc138cf1273763760755fdf3cb61647785/crates/lib/src/bootc_composefs/boot.rs#L995-L1006)),
   and copies only `vmlinuz` and `initrd` into `/boot/composefs-<id>/`
   (`write_bls_boot_entries_to_disk`, line 731).
