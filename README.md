@@ -1,3 +1,8 @@
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/Pinniped-OS/branding/v0.1.0/logo/lockup.svg">
+  <img alt="Pinniped OS" src="https://raw.githubusercontent.com/Pinniped-OS/branding/v0.1.0/logo/lockup-on-light.svg" width="360">
+</picture>
+
 # Pinniped OS factory
 
 The factory builds every Pinniped OS image: a family of cloud native
@@ -6,14 +11,14 @@ shell, published as OCI images you can install or `bootc switch` to.
 
 | Image | What it is | Tag |
 | --- | --- | --- |
-| Monk | Terminal only, no desktop | `ghcr.io/pinniped-os/monk:45` |
-| Harbor | GNOME desktop | `ghcr.io/pinniped-os/harbor:45` |
-| Ribbon | GNOME Mobile, GNOME Shell for phones and tablets | `ghcr.io/pinniped-os/ribbon:45` |
-| Ringed | KDE Plasma desktop | `ghcr.io/pinniped-os/ringed:45` |
-| Hooded | Phosh mobile shell for phones and tablets | `ghcr.io/pinniped-os/hooded:45` |
-| Harp | Plasma Mobile for phones and tablets | `ghcr.io/pinniped-os/harp:45` |
-| Elephant | Plasma Bigscreen for TVs | `ghcr.io/pinniped-os/elephant:45` |
-| Leopard | Steam game mode on gamescope, for handhelds and TVs | `ghcr.io/pinniped-os/leopard:45` |
+| ![Monk][badge-monk] | Terminal only, no desktop | `ghcr.io/pinniped-os/monk:45` |
+| ![Harbor][badge-harbor] | GNOME desktop | `ghcr.io/pinniped-os/harbor:45` |
+| ![Ribbon][badge-ribbon] | GNOME Mobile, GNOME Shell for phones and tablets | `ghcr.io/pinniped-os/ribbon:45` |
+| ![Ringed][badge-ringed] | KDE Plasma desktop | `ghcr.io/pinniped-os/ringed:45` |
+| ![Hooded][badge-hooded] | Phosh mobile shell for phones and tablets | `ghcr.io/pinniped-os/hooded:45` |
+| ![Harp][badge-harp] | Plasma Mobile for phones and tablets | `ghcr.io/pinniped-os/harp:45` |
+| ![Elephant][badge-elephant] | Plasma Bigscreen for TVs | `ghcr.io/pinniped-os/elephant:45` |
+| ![Leopard][badge-leopard] | Steam game mode on gamescope, for handhelds and TVs | `ghcr.io/pinniped-os/leopard:45` |
 
 All are multi-arch, one tag covering x86_64 and aarch64 generic UEFI
 machines. On aarch64, Leopard runs the x86 Steam client under FEX. See
@@ -21,6 +26,20 @@ machines. On aarch64, Leopard runs the x86 Steam client under FEX. See
 Hooded uses greetd with the Phosh-styled phrog login screen, supporting
 multiple users with Phosh as the only desktop session. Harbor, Ribbon and
 Leopard use GDM.
+
+[badge-monk]: https://raw.githubusercontent.com/Pinniped-OS/branding/v0.1.0/badges/monk.svg
+[badge-harbor]: https://raw.githubusercontent.com/Pinniped-OS/branding/v0.1.0/badges/harbor.svg
+[badge-ribbon]: https://raw.githubusercontent.com/Pinniped-OS/branding/v0.1.0/badges/ribbon.svg
+[badge-ringed]: https://raw.githubusercontent.com/Pinniped-OS/branding/v0.1.0/badges/ringed.svg
+[badge-hooded]: https://raw.githubusercontent.com/Pinniped-OS/branding/v0.1.0/badges/hooded.svg
+[badge-harp]: https://raw.githubusercontent.com/Pinniped-OS/branding/v0.1.0/badges/harp.svg
+[badge-elephant]: https://raw.githubusercontent.com/Pinniped-OS/branding/v0.1.0/badges/elephant.svg
+[badge-leopard]: https://raw.githubusercontent.com/Pinniped-OS/branding/v0.1.0/badges/leopard.svg
+
+The lockup and badges come from the
+[Pinniped OS branding](https://github.com/Pinniped-OS/branding) repo, release
+v0.1.0. Its [guidelines](https://github.com/Pinniped-OS/branding/blob/v0.1.0/GUIDELINES.md)
+say how to use them.
 
 ## Tags
 
