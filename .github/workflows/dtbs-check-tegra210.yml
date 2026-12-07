@@ -1,0 +1,88 @@
+name: Tegra210 dtbs_check
+
+# Runs `make dtbs_check` on the three mainline Tegra210 boards we care about:
+# the Jetson Nano (p3450-0000), the Pixel C (smaug) and the 2017 Shield TV
+# (p2894-0050-a08, "darcy"). It builds the DTBs from a pinned mainline kernel
+# tag and compares the schema warnings with the baseline in
+# tests/dtbs-baseline/tegra210, so only a new warning fails the job
+# (factory#284, part of #263). See docs/tegra210.md.
+#
+# To move to a newer kernel: change KERNEL_TAG, run the job by hand with
+# a kernel_ref of the new tag, read the new and gone warnings in the log, then
+# regenerate the baseline with tests/dtbs-check.sh (UPDATE=1).
+
+on:
+  pull_request:
+    paths:
+      - ".github/workflows/dtbs-check-tegra210.yml"
+      - "tests/dtbs-check.sh"
+      - "tests/dtbs-baseline/tegra210/**"
+      - "docs/tegra210.md"
+  workflow_dispatch:
+    inputs:
+      kernel_ref:
+        description: Kernel tag or branch to check instead of the pinned tag (the baseline may then differ)
+        type: string
+        default: ""
+
+permissions: {}
+
+jobs:
+  dtbs-check:
+    name: dtbs_check (Jetson Nano, Pixel C, Shield TV)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    env:
+      KERNEL_TAG: v7.3
+      DTSCHEMA_VERSION: "2026.9"
+      INPUT_KERNEL_REF: ${{ inputs.kernel_ref }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      - name: Install tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends flex bison python3-venv
+          python3 -m venv "${RUNNER_TEMP}/dts"
+          "${RUNNER_TEMP}/dts/bin/pip" install --quiet "dtschema==${DTSCHEMA_VERSION}"
+          echo "${RUNNER_TEMP}/dts/bin" >> "$GITHUB_PATH"
+
+      # A shallow, blobless clone with a sparse checkout: only the Makefiles,
+      # headers, Kconfig files, the bindings and the Tegra DTS directory.
+      - name: Fetch the kernel tree
+        run: |
+          ref=${INPUT_KERNEL_REF:-$KERNEL_TAG}
+          case "$ref" in
+            *[!A-Za-z0-9._/-]*) echo "bad kernel ref: $ref" >&2; exit 1 ;;
+          esac
+          git clone --depth 1 --filter=blob:none --no-checkout --branch "$ref" \
+            https://github.com/torvalds/linux "${RUNNER_TEMP}/linux"
+          cd "${RUNNER_TEMP}/linux"
+          git sparse-checkout init --no-cone
+          git sparse-checkout set '/Makefile' '/Kconfig' '/scripts/' '/include/' \
+            '/arch/arm64/' '!/arch/arm64/boot/dts/*/' '/arch/arm64/boot/dts/nvidia/' \
+            '/arch/*/Kconfig*' '**/Kconfig*' '/Documentation/devicetree/bindings/' \
+            '/tools/include/'
+          git checkout -q
+          git log --oneline -1
+          make ARCH=arm64 defconfig
+          grep -q '^CONFIG_ARCH_TEGRA_210_SOC=y' .config
+
+      - name: dtbs_check
+        run: |
+          tests/dtbs-check.sh "${RUNNER_TEMP}/linux" tests/dtbs-baseline/tegra210 \
+            "${RUNNER_TEMP}/dtbs-out" \
+            nvidia/tegra210-p3450-0000.dtb \
+            nvidia/tegra210-smaug.dtb \
+            nvidia/tegra210-p2894-0050-a08.dtb
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: always()
+        with:
+          name: dtbs-check-tegra210
+          path: ${{ runner.temp }}/dtbs-out
+          if-no-files-found: ignore

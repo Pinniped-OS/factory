@@ -1,0 +1,11 @@
+tegra210-p2894-0050-a08.dtb: /pcie@1003000: failed to match any schema with compatible: ['nvidia,tegra210-pcie']
+tegra210-p2894-0050-a08.dtb: cpu@0 (arm,cortex-a57): 'operating-points' is a dependency of 'clock-latency'
+tegra210-p2894-0050-a08.dtb: cpu@0 (arm,cortex-a57): Unevaluated properties are not allowed ('clock-latency' was unexpected)
+tegra210-p2894-0050-a08.dtb: pci@1,0: nvidia,num-lanes: b'\x00\x00\x00\x04' is not of type 'object', 'integer', 'array', 'boolean', 'null'
+tegra210-p2894-0050-a08.dtb: pci@2,0: nvidia,num-lanes: b'\x00\x00\x00\x01' is not of type 'object', 'integer', 'array', 'boolean', 'null'
+tegra210-p2894-0050-a08.dtb: pmic@3c (maxim,max77620): 'max77620-hog' does not match any of the regexes: '^pinctrl-[0-9]+$'
+tegra210-p2894-0050-a08.dtb: pmic@3c (maxim,max77620): fps: '#address-cells', '#size-cells' do not match any of the regexes: '^fps[0-2]$', '^pinctrl-[0-9]+$'
+tegra210-p2894-0050-a08.dtb: pmic@3c (maxim,max77620): fps:fps0: 'reg' does not match any of the regexes: '^pinctrl-[0-9]+$'
+tegra210-p2894-0050-a08.dtb: pmic@3c (maxim,max77620): fps:fps1: 'reg' does not match any of the regexes: '^pinctrl-[0-9]+$'
+tegra210-p2894-0050-a08.dtb: pmic@3c (maxim,max77620): fps:fps2: 'reg' does not match any of the regexes: '^pinctrl-[0-9]+$'
+tegra210-p2894-0050-a08.dtb: thermal-zones: mem-thermal:cooling-maps: 'dram-active', 'dram-passive' do not match any of the regexes: '^map[-a-zA-Z0-9]*$', '^pinctrl-[0-9]+$'
