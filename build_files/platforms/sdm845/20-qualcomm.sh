@@ -65,3 +65,6 @@ systemctl enable "q6voiced@$(systemd-escape oneplus,enchilada).service"
 # The UCM profiles set the mixer; a saved ALSA state from another boot would
 # fight them.
 systemctl mask alsa-state.service alsa-restore.service
+
+# The RTC can't be set, so keep the clock as an offset from it in /var.
+systemctl enable pinniped-sdm845-clock.service pinniped-sdm845-clock-save.timer

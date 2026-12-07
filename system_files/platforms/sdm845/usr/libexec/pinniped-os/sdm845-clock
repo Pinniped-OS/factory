@@ -1,0 +1,34 @@
+#!/usr/bin/sh
+# The PM8998 RTC on these phones can't be set from Linux: it counts from
+# whenever the PMIC last lost power, so every boot starts around 1970 until
+# NTP answers. Keep the difference between the real time and the RTC in
+# /var and add it back at boot, the way postmarketOS's swclock-offset does.
+#
+#   sdm845-clock save     record now - RTC
+#   sdm845-clock restore  set the clock to RTC + the saved offset
+set -eu
+
+rtc=/sys/class/rtc/rtc0/since_epoch
+state=/var/lib/pinniped-os/rtc-offset
+
+[ -r "${rtc}" ] || exit 0
+
+case "${1:-}" in
+save)
+    mkdir -p "${state%/*}"
+    echo "$(( $(date +%s) - $(cat "${rtc}") ))" > "${state}.new"
+    mv "${state}.new" "${state}"
+    ;;
+restore)
+    [ -r "${state}" ] || exit 0
+    t=$(( $(cat "${rtc}") + $(cat "${state}") ))
+    # Never move the clock backwards.
+    if [ "${t}" -gt "$(date +%s)" ]; then
+        date -s "@${t}" >/dev/null
+    fi
+    ;;
+*)
+    echo "usage: $0 save|restore" >&2
+    exit 2
+    ;;
+esac
