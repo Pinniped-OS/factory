@@ -10,13 +10,13 @@
 # BLS), not the board: not the SPL, not the PL6 revision pick, not the
 # firmware offset. TCG is used when there is no KVM.
 #
-#   TIMEOUT   seconds to wait for the menu (default 900)
+#   TIMEOUT   seconds to wait for the menu (default 600)
 set -euo pipefail
 
 disk="${1:?usage: boot-test.sh DISK QEMU-ARM64-U-BOOT-BIN [LOG]}"
 uboot="${2:?usage: boot-test.sh DISK QEMU-ARM64-U-BOOT-BIN [LOG]}"
 log="${3:-boot-test.log}"
-timeout="${TIMEOUT:-900}"
+timeout="${TIMEOUT:-600}"
 
 : > "${log}"
 accel=(-accel tcg)
@@ -51,10 +51,10 @@ qemu=$!
 
 # What each stage prints. -a: the log has terminal escapes in it.
 want=(
-    'U-Boot 20'                                                  # firmware started
-    'Found EFI removable media binary|Booting /EFI/BOOT/BOOTAA64.EFI|Booting /efi.boot.bootaa64.efi' # distro boot found the ESP binary
-    'GNU GRUB'                                                   # the bootloader is running
-    'ostree:[0-9]'                                               # ... and it read the BLS entry bootc wrote
+    'U-Boot 20'                    # firmware started
+    'Booting: Label: virtio'       # U-Boot's EFI boot manager found the ESP binary and ran it
+    'GRUB version'                 # the bootloader is running (shim, then GRUB)
+    'Booting `.*ostree:[0-9]'      # ... and read the BLS entry bootc wrote, and booted it
 )
 next=0
 start=${SECONDS}
@@ -78,4 +78,4 @@ done
 echo "--- serial log (last 60 lines)"
 tr -d '\r' < "${log}" | tail -n 60 | cat -v
 ((next == ${#want[@]})) || exit 1
-echo "The bootloader menu was reached through U-Boot's EFI"
+echo "U-Boot's EFI ran the bootloader, which booted the BLS entry"
