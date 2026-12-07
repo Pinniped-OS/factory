@@ -71,11 +71,14 @@ deployment's own kernel. The DTB name is configuration (`dtb`).
   mounted where `deployment_root` points. **Nothing mounts it yet**, so on
   composefs an update's DTB is not found and the script refuses. That
   mount step is open work for #259.
+  One lead, not tried: bootc passes `bootc internals cfs ...` through to
+  composefs's `cfsctl` (bootc `crates/lib/src/cli.rs`).
 
 ## Safety
 
 - Files go into `<partition>/lk2nd/<hash>/`, where `<hash>` is a short
-  sha256 of the kernel, initramfs and DTB. They are written to a temporary
+  sha256 of the kernel, initramfs and DTB. Deployments with the same
+  kernel share a set; their labels differ by command line. They are written to a temporary
   directory, fsynced, and renamed into place.
 - extlinux.conf is written as `extlinux.conf.tmp`, fsynced, read back with
   lk2nd's parsing rules, and renamed over the old file. That rename is the

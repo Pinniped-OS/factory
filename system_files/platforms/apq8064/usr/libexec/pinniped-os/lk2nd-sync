@@ -27,7 +27,8 @@ label:
   3. Check the set against lk2nd's boot memory window (lk2nd/boot/
      extlinux.c choose_addrs()), and refuse if it does not fit.
   4. Copy the three files to <extlinux_dir>/<sets_dir>/<hash>/, where <hash>
-     is a short sha256 of their contents. Files are written to a temporary
+     is a short sha256 of their contents, so deployments with the same
+     kernel share a set. The label is named after the set and the options. Files are written to a temporary
      directory, fsynced, and the directory is renamed into place.
   5. Write extlinux.conf.tmp, fsync it, check that it resolves the way lk2nd
      will read it, and rename it over extlinux.conf. That rename is the
@@ -521,7 +522,10 @@ def sync(config, dry_run=False):
     name = set_hash([kernel, initrd, dtb])
 
     sets_dir = config["sets_dir"]
-    new_label = {"label": f"{config['label']}-{name}"}
+    # Deployments can share a kernel, initramfs and DTB (bootc dedupes
+    # them) and differ only in options, so the label is named after both.
+    label_id = hashlib.sha256(f"{name}\0{options}".encode()).hexdigest()[:16]
+    new_label = {"label": f"{config['label']}-{label_id}"}
     new_label["linux"] = f"/{sets_dir}/{name}/vmlinuz"
     if initrd:
         new_label["initrd"] = f"/{sets_dir}/{name}/initramfs"
@@ -539,10 +543,11 @@ def sync(config, dry_run=False):
         live_default, live_labels = lk2nd_parse(conf.read_text(errors="replace"))
 
     # Keep what lk2nd boots today as the second label, unless it is the
-    # same set; then keep the second label that is there already.
+    # new label itself; then keep the second label that is there already.
     previous = None
     for candidate in [live_default, *live_labels]:
-        if candidate and set_of(candidate, sets_dir) not in (None, name) \
+        if candidate and candidate["label"] != new_label["label"] \
+                and set_of(candidate, sets_dir) is not None \
                 and label_is_bootable(candidate, root):
             previous = dict(candidate)
             break

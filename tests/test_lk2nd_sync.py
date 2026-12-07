@@ -227,6 +227,36 @@ class Composefs(Case):
         self.assertEqual(sync.set_of(labels[1], "lk2nd"), set_a[0])
         self.assertEqual(len(self.sets()), 2)
 
+    def test_upgrade_with_the_same_kernel_keeps_both_labels(self):
+        # bootc reuses one kernel dir when vmlinuz and initrd are identical
+        # (boot.rs find_vmlinuz_initrd_duplicate); only options differ.
+        self.composefs(A, booted=True)
+        self.installed(A)
+        self.assertEqual(self.run_sync(), 0)
+        kernel = (self.boot / f"bootc_composefs-{A}/vmlinuz").read_bytes()
+        KVER[B] = KVER[A]
+        self.addCleanup(KVER.__setitem__, B, "7.3.7-1-armmp")
+        self.deployment_tree(self.deploy / B, B, kernel)
+        shared = lambda d, v, k: composefs_entry(d, v, k).replace(
+            f"bootc_composefs-{d}/", f"bootc_composefs-{A}/")
+        self.entries({"bootc_debian-bb-1.conf": shared(B, "bb", "bootc-debian-0"),
+                      "bootc_debian-aa-0.conf": shared(A, "aa", "bootc-debian-1")})
+        self.assertEqual(self.run_sync(), 0, self.log)
+        default, labels, _ = self.boots()
+        self.assertEqual(len(self.sets()), 1)
+        self.assertEqual(len(labels), 2)
+        self.assertIn(f"v1-sha512-12:{B}", default["append"])
+        self.assertIn(f"v1-sha512-12:{A}", labels[1]["append"])
+
+        # Rollback swaps them.
+        self.entries({"bootc_debian-aa-1.conf": shared(A, "aa", "bootc-debian-0"),
+                      "bootc_debian-bb-0.conf": shared(B, "bb", "bootc-debian-1")})
+        self.assertEqual(self.run_sync(), 0, self.log)
+        default, labels, _ = self.boots()
+        self.assertIn(f"v1-sha512-12:{A}", default["append"])
+        self.assertIn(f"v1-sha512-12:{B}", labels[1]["append"])
+        self.assertEqual(len(self.sets()), 1)
+
     def test_missing_dtb_leaves_the_boot_entry_alone(self):
         self.composefs(A, booted=True)
         self.installed(A)
