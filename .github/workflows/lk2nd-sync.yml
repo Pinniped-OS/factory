@@ -1,0 +1,33 @@
+name: lk2nd sync
+
+# Parser and renderer tests for the lk2nd extlinux sync (#257). Kept out of
+# build.yml so it runs in seconds and only when these files change.
+
+on:
+  pull_request:
+    paths:
+      - system_files/platforms/apq8064/**
+      - tests/test_lk2nd_sync.py
+      - .github/workflows/lk2nd-sync.yml
+  push:
+    branches: [main]
+    paths:
+      - system_files/platforms/apq8064/**
+      - tests/test_lk2nd_sync.py
+      - .github/workflows/lk2nd-sync.yml
+  # merge_group takes no paths filter, so batches always run it.
+  merge_group:
+
+permissions: {}
+
+jobs:
+  test:
+    name: lk2nd sync tests
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - run: python3 -m unittest discover -s tests -p test_lk2nd_sync.py -v
