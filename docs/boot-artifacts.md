@@ -304,3 +304,10 @@ side for SDM845 at build time, but not the disk. On a disk, the check should:
 
 Run it after install, after `bootc upgrade` and after `bootc rollback`, so
 both kernels are present.
+
+An emulator can't stand in for the DTB itself. QEMU's `virt` machine builds
+its own device tree and ignores a board's DTB, so it can't show that a board
+DTB is right. For the DTB files, the gate is `dtbs_check` at kernel build time.
+Two upstream projects could change that later, and are watch items, not
+dependencies: QEMU's unmerged `arm-generic-fdt` series, and Renode's
+`dts2repl`. Neither was checked for this page.
