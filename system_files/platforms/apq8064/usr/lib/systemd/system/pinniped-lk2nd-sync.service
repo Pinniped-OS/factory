@@ -1,0 +1,28 @@
+# Keep lk2nd's extlinux.conf in step with bootc's default boot entry
+# (factory#257). See docs/lk2nd.md.
+#
+# Runs at boot (to repair an interrupted run) and again at every shutdown,
+# after bootc-finalize-staged.service and ostree-finalize-staged.service
+# have made a staged update the default. Units stop in the reverse order
+# they start, so Before= those units makes this ExecStop run after theirs.
+# A rollback rewrites the entries at once; it reaches lk2nd at the next
+# shutdown or boot. Not enabled in any image yet (#259).
+[Unit]
+Description=Render bootc's boot entry into lk2nd's extlinux.conf
+DefaultDependencies=no
+RequiresMountsFor=/boot
+After=local-fs.target systemd-journal-flush.service
+Before=basic.target final.target
+Before=bootc-finalize-staged.service ostree-finalize-staged.service
+Conflicts=final.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+# "-": a refusal at boot must not stop the unit, or ExecStop never runs.
+ExecStart=-/usr/libexec/pinniped-os/lk2nd-sync
+ExecStop=/usr/libexec/pinniped-os/lk2nd-sync
+TimeoutStopSec=5m
+
+[Install]
+WantedBy=multi-user.target
