@@ -24,9 +24,17 @@ done
 json="$(sfdisk --json "${disk}")"
 esp_type=C12A7328-F81F-11D2-BA4B-00A0C93EC93B
 esp_off="$(jq -r --arg t "${esp_type}" '.partitiontable.partitions[] | select(.type | ascii_upcase == $t) | .start * 512' <<<"${json}" | head -n 1)"
-boot_off="$(jq -r '.partitiontable.partitions[] | select(.name == "boot") | .start * 512' <<<"${json}" | head -n 1)"
+# bootc's generic disk has an ESP and a root partition, with /boot a directory
+# on root; a layout with a separate partition named "boot" is handled too.
+boot_off="$(jq -r '[.partitiontable.partitions[] | select(.name == "boot")][0].start // empty' <<<"${json}")"
+boot_dir=""
+if [[ -z "${boot_off}" ]]; then
+    boot_off="$(jq -r '[.partitiontable.partitions[] | select(.name == "root" or (.type | ascii_upcase == "B921B045-1DF0-41C3-AF44-4C6F280D3FAE"))][0].start // empty' <<<"${json}")"
+    boot_dir=/boot
+fi
 [[ -n "${esp_off}" ]] || { echo "check-bls: no ESP in ${disk}" >&2; exit 1; }
-[[ -n "${boot_off}" ]] || { echo "check-bls: no partition named boot in ${disk}" >&2; exit 1; }
+[[ -n "${boot_off}" ]] || { echo "check-bls: no boot or root partition in ${disk}" >&2; exit 1; }
+boot_off=$((boot_off * 512))
 
 echo "== ESP"
 mdir -/ -b -i "${disk}@@${esp_off}" ::EFI | sort
@@ -37,12 +45,18 @@ fi
 
 echo "== /boot"
 fs="${disk}?offset=${boot_off}"
-entries="$(debugfs -R 'ls -p /loader/entries' "${fs}" 2>/dev/null | awk -F/ '$6 ~ /\.conf$/ {print $6}')"
-[[ -n "${entries}" ]] || { echo "check-bls: no boot entries in /boot/loader/entries" >&2; exit 1; }
+# ostree makes loader a symlink to loader.N; try the path debugfs can follow,
+# then the targets.
+entries=""
+for d in "${boot_dir}/loader" "${boot_dir}/loader.0" "${boot_dir}/loader.1"; do
+    entries="$(debugfs -R "ls -p ${d}/entries" "${fs}" 2>/dev/null | awk -F/ '$6 ~ /\.conf$/ {print $6}')"
+    if [[ -n "${entries}" ]]; then loader="${d}"; break; fi
+done
+[[ -n "${entries}" ]] || { echo "check-bls: no boot entries under ${boot_dir}/loader" >&2; debugfs -R "ls -p ${boot_dir:-/}" "${fs}" >&2 || true; exit 1; }
 status=0
 for e in ${entries}; do
     echo "--- ${e}"
-    conf="$(debugfs -R "cat /loader/entries/${e}" "${fs}" 2>/dev/null)"
+    conf="$(debugfs -R "cat ${loader}/entries/${e}" "${fs}" 2>/dev/null)"
     echo "${conf}"
     grep -q '^linux ' <<<"${conf}" || { echo "check-bls: ${e} has no linux line" >&2; status=1; }
     grep -q '^initrd ' <<<"${conf}" || { echo "check-bls: ${e} has no initrd line" >&2; status=1; }

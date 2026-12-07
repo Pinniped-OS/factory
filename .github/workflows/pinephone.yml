@@ -33,8 +33,8 @@ env:
   LINUX_TAG: v7.3
 
 jobs:
-  firmware-writer:
-    name: write-firmware.sh unit test
+  unit-tests:
+    name: Unit tests of write-firmware.sh and check-bls.sh
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
@@ -44,8 +44,9 @@ jobs:
       - name: Test
         run: |
           sudo apt-get update -q
-          sudo apt-get install -y -q --no-install-recommends fdisk dosfstools jq
+          sudo apt-get install -y -q --no-install-recommends fdisk dosfstools jq e2fsprogs mtools
           spikes/pinephone/test-write-firmware.sh
+          spikes/pinephone/test-check-bls.sh
 
   dtbs-check:
     name: dtbs_check on sun50i-a64-pinephone-1.0, 1.1 and 1.2
@@ -124,7 +125,9 @@ jobs:
           sfdisk --dump "${RUNNER_TEMP}/pinephone.raw"
 
       - name: Boot entries, devicetree lines and the ESP
-        run: spikes/pinephone/check-bls.sh "${RUNNER_TEMP}/pinephone.raw" | tee "${RUNNER_TEMP}/bls.txt"
+        run: |
+          set -o pipefail
+          spikes/pinephone/check-bls.sh "${RUNNER_TEMP}/pinephone.raw" 2>&1 | tee "${RUNNER_TEMP}/bls.txt"
 
       - name: Boot on QEMU with U-Boot's qemu_arm64
         run: |

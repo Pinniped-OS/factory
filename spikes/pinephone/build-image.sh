@@ -12,8 +12,8 @@
 # without a registry's localhost prefix).
 #
 # The disk is the same one the VM boot gate (tests/vm/boot.sh) makes, bootc's
-# own layout with an ext4 root: GPT, a 512 MiB ESP at 1 MiB, a /boot
-# partition, root. Nothing here touches a phone; the output is a file.
+# own layout with an ext4 root: GPT, a 512 MiB ESP at 1 MiB and a root
+# partition with /boot on it. Nothing here touches a phone; the output is a file.
 #
 #   DISK_SIZE   size of the image (default 8G)
 #   CONSOLE     kernel console (default ttyS0,115200, the PinePhone's uart0

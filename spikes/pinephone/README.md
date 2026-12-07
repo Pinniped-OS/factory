@@ -8,7 +8,7 @@ hands-on runbook, not something CI does.
 ## What the image is
 
 The generic aarch64 disk image of `monk:45`, exactly what `bootc install
-to-disk --generic-image` makes (GPT, a 512 MiB ESP at 1 MiB, `/boot`, root),
+to-disk --generic-image` makes (GPT, a 512 MiB ESP at 1 MiB and a root partition with `/boot` on it),
 plus Fedora's `pinephone/u-boot-sunxi-with-spl.bin` written at **128 KiB**
 (sector 256) in the gap before the first partition. Nothing else changes.
 
@@ -37,7 +37,7 @@ plus Fedora's `pinephone/u-boot-sunxi-with-spl.bin` written at **128 KiB**
 | `check-bls.sh DISK` | Lists the ESP, requires `EFI/BOOT/BOOTAA64.EFI`, prints each boot entry, fails on a `devicetree` line | mtools, e2fsprogs, sfdisk |
 | `boot-test.sh DISK QEMU-U-BOOT [LOG]` | Boots the disk on QEMU `virt` with U-Boot's `qemu_arm64`: U-Boot, the ESP binary, GRUB, the BLS entry | qemu-system-aarch64 |
 | `dtbs-check.sh LINUX-TREE [DTB-DIR]` | `make CHECK_DTBS=y` on the three PinePhone device trees, and the same schemas against the image's shipped DTBs | dtschema, a C toolchain |
-| `test-write-firmware.sh` | Unit test of the writer on synthetic disks | sfdisk, jq, mkfs.fat |
+| `test-write-firmware.sh`, `test-check-bls.sh` | Unit tests of the writer and of the boot entry check, on synthetic disks | sfdisk, jq, mkfs.fat, mke2fs, mtools |
 
 `write-firmware.sh` refuses to run unless the disk is GPT with 512-byte
 sectors, the firmware has the `eGON.BT0` header, ends before the first
