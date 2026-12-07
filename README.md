@@ -174,6 +174,16 @@ pmbootstrap, for x86_64 and aarch64 hosts. It is built and signed here but isn't
 - `.github/workflows/build.yml` builds each arch on a native runner
   (`ubuntu-24.04` and `ubuntu-24.04-arm`), pushes by digest, then joins the
   two into one multi-arch tag. Pull requests build without publishing.
+- Before pushing, each bootc image is rechunked with
+  [chunkah](https://github.com/coreos/chunkah) into up to 100 layers grouped
+  by RPM, with big files in layers of their own
+  (`.github/scripts/rechunk.sh`). An update then downloads the layers whose
+  contents changed instead of one big layer: about 130 MB instead of 560 MB
+  between two ordinary days. The first update after this lands is the
+  whole image, about 1.6 GB, because the new layers share nothing with the
+  old ones. Signatures, SBOMs,
+  provenance and the VM boot gate all use the rechunked digest. droidc tags
+  stay one flat layer.
 - Pull requests land through a merge queue that batches them by priority,
   risk and complexity. Turn on auto-merge and the **Merge order** status
   says when it's a pull request's turn. See
