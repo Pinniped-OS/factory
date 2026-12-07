@@ -9,16 +9,16 @@ The factory builds every Pinniped OS image: a family of cloud native
 [bootc](https://bootc-dev.github.io/) images on Fedora, one per desktop or
 shell, published as OCI images you can install or `bootc switch` to.
 
-| Badge | Image | What it is | Tag |
-| --- | --- | --- | --- |
-| ![][badge-monk] | Monk | Terminal only, no desktop | `ghcr.io/pinniped-os/monk:45` |
-| ![][badge-harbor] | Harbor | GNOME desktop | `ghcr.io/pinniped-os/harbor:45` |
-| ![][badge-ribbon] | Ribbon | GNOME Mobile, GNOME Shell for phones and tablets | `ghcr.io/pinniped-os/ribbon:45` |
-| ![][badge-ringed] | Ringed | KDE Plasma desktop | `ghcr.io/pinniped-os/ringed:45` |
-| ![][badge-hooded] | Hooded | Phosh mobile shell for phones and tablets | `ghcr.io/pinniped-os/hooded:45` |
-| ![][badge-harp] | Harp | Plasma Mobile for phones and tablets | `ghcr.io/pinniped-os/harp:45` |
-| ![][badge-elephant] | Elephant | Plasma Bigscreen for TVs | `ghcr.io/pinniped-os/elephant:45` |
-| ![][badge-leopard] | Leopard | Steam game mode on gamescope, for handhelds and TVs | `ghcr.io/pinniped-os/leopard:45` |
+| Image | What it is | Tag |
+| --- | --- | --- |
+| ![Monk][badge-monk] | Terminal only, no desktop | `ghcr.io/pinniped-os/monk:45` |
+| ![Harbor][badge-harbor] | GNOME desktop | `ghcr.io/pinniped-os/harbor:45` |
+| ![Ribbon][badge-ribbon] | GNOME Mobile, GNOME Shell for phones and tablets | `ghcr.io/pinniped-os/ribbon:45` |
+| ![Ringed][badge-ringed] | KDE Plasma desktop | `ghcr.io/pinniped-os/ringed:45` |
+| ![Hooded][badge-hooded] | Phosh mobile shell for phones and tablets | `ghcr.io/pinniped-os/hooded:45` |
+| ![Harp][badge-harp] | Plasma Mobile for phones and tablets | `ghcr.io/pinniped-os/harp:45` |
+| ![Elephant][badge-elephant] | Plasma Bigscreen for TVs | `ghcr.io/pinniped-os/elephant:45` |
+| ![Leopard][badge-leopard] | Steam game mode on gamescope, for handhelds and TVs | `ghcr.io/pinniped-os/leopard:45` |
 
 All are multi-arch, one tag covering x86_64 and aarch64 generic UEFI
 machines. On aarch64, Leopard runs the x86 Steam client under FEX. See
