@@ -33,6 +33,12 @@ booting from a card.
    revision text, and note the position of the six switches (all of this with
    the phone off and unplugged).
 2. Say what you read. That is the revision U-Boot's answer is compared against.
+3. If the board has no printing (Kepler's phone has none under the battery),
+   do not hunt for it. Use what the purchase says (edition, order, box), and
+   otherwise the revision is read in Step 4 from U-Boot's own output and from
+   the kernel's `/proc/device-tree/model` once the card image boots. That
+   compares U-Boot's pick with nothing, so a wrong pick would not show; the
+   check that matters is that the board's peripherals work on the chosen tree.
 
 ## Step 2: get the image onto the microSD card (on the computer)
 
