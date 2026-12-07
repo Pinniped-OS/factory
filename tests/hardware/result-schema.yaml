@@ -24,12 +24,12 @@
       "pattern": "^[a-z0-9][a-z0-9_-]{1,62}$"
     },
     "substrate": {
-      "description": "What the image ran on, copied from the catalogue entry for catalogued units. Only hardware records count toward a hardware tag's publish gate.",
-      "enum": ["hardware", "qemu-virt", "qemu-soc"]
+      "description": "What the image ran on, copied from the catalogue entry for catalogued units. Only hardware records count toward a hardware tag's publish gate. mock is a software stand-in for a flasher (mock_tools.py), never a device.",
+      "enum": ["hardware", "qemu-virt", "qemu-soc", "mock"]
     },
     "runner": {
-      "description": "manual: a person followed the checklist (#42). qemu: the VM boot gate. emulator: another emulator. lab: an automated harness on real hardware.",
-      "enum": ["manual", "qemu", "emulator", "lab"]
+      "description": "manual: a person followed the checklist (#42). qemu: the VM boot gate. emulator: another emulator. lab: an automated harness on real hardware. mock: the fake fastboot and EDL peers.",
+      "enum": ["manual", "qemu", "emulator", "lab", "mock"]
     },
     "nonce": {
       "description": "The 128-bit nonce the test host made for this run, as 32 lower-case hex digits.",
