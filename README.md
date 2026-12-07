@@ -59,7 +59,9 @@ say how to use them.
   `monk:fedora-droidc` and so on). See [docs/droidc.md](docs/droidc.md).
 - `hooded:45-sdm845` boots Hooded natively on SDM845 phones (OnePlus 6, 6T,
   Poco F1). It has booted on a OnePlus 6; the 6T and Poco F1 are untested.
-  See [docs/sdm845.md](docs/sdm845.md).
+  See [docs/sdm845.md](docs/sdm845.md), and
+  [docs/boot-artifacts.md](docs/boot-artifacts.md) for where each boot chain
+  gets its device tree.
 - `monk:45-rpi` and `harbor:45-rpi` are aarch64 Raspberry Pi 4 and 5
   overlays. They are built but not published until both boards have been
   boot-tested.
