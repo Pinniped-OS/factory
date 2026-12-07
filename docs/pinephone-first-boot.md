@@ -21,7 +21,7 @@ booting from a card.
 | Item | Why | Notes |
 |---|---|---|
 | The PinePhone's revision (1.0, 1.1 or 1.2) | U-Boot picks the 1.1 or 1.2 tree from GPIO PL6; the check afterwards compares against it | Printed on the mainboard, under the back cover and battery. Take a photo. Not verified from here: look for the text on the board itself. |
-| A **spare microSD card**, 8 GB or larger | Holds the test image. Nothing on it is kept. | Not the card with anything you want. |
+| A **spare microSD card**, 16 GB or larger | Holds the test image, which is 8 GiB: an "8 GB" card is too small. Nothing on it is kept. | Not the card with anything you want. |
 | A **3.3 V serial adapter and the PinePhone's headphone-jack serial cable** | The only console before the display works | 115200 8N1. The UART is on the headphone jack and is switched on with the mainboard's headphone/UART switch (the last of the six); the Pine64 wiki documents the switch and the jack's wiring, which I could not read from here: follow it, not me. Never a 5 V adapter. |
 | A second computer with a microSD slot | Writes the card, runs the serial terminal | Linux commands below. |
 | A charged battery | The phone has been charging with a dead battery | Not verified whether it boots on USB power alone; let it charge first. |
