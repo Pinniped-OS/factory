@@ -7,6 +7,8 @@ Which tag to use on a given device, where it isn't simply the generic
 - [Who updates the firmware](#who-updates-the-firmware)
 - [Arm boards and other devices](#arm-boards-and-other-devices) (research
   findings, nothing boot-tested)
+- [Hardware boot tests](hardware-testing.md): the device catalogue,
+  results ledger, nonce line and flash guard (factory#255)
 
 ## Microsoft Surface
 

@@ -1,0 +1,60 @@
+name: Hardware contract
+
+# The hardware boot-test contract in tests/hardware: the device catalogue,
+# the results ledger, the nonce line, the flash wrapper and the flash script
+# lint. See docs/hardware-testing.md. Not a required check.
+#
+# The path filter covers shell scripts by extension, Justfiles, anything
+# under bin or libexec, and workflows. A shebang script elsewhere with no
+# extension is still linted, but only when one of those paths changes too.
+# merge_group takes no path filter, so batches always run it; it takes well
+# under a minute.
+
+on:
+  pull_request:
+    paths:
+      - "tests/hardware/**"
+      - "**/*.sh"
+      - "**/*.bash"
+      - "**/*.just"
+      - "**/Justfile"
+      - "**/justfile"
+      - "**/bin/**"
+      - "**/libexec/**"
+      - ".github/workflows/**"
+  push:
+    branches: [main]
+    paths:
+      - "tests/hardware/**"
+      - "**/*.sh"
+      - "**/*.bash"
+      - "**/*.just"
+      - "**/Justfile"
+      - "**/justfile"
+      - "**/bin/**"
+      - "**/libexec/**"
+      - ".github/workflows/**"
+  merge_group:
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  contract:
+    name: Hardware contract
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - name: Unit tests
+        env:
+          PYTHONDONTWRITEBYTECODE: "1"
+        run: python3 -m unittest discover -s tests/hardware -p 'test_*.py' -v
+      - name: Check the example catalogue
+        run: python3 tests/hardware/catalogue.py check tests/hardware/devices
+      - name: Lint flash scripts
+        run: python3 tests/hardware/flash_lint.py
