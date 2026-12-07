@@ -4,6 +4,7 @@ Which tag to use on a given device, where it isn't simply the generic
 `<image>:45`.
 
 - [Microsoft Surface](#microsoft-surface)
+- [Who updates the firmware](#who-updates-the-firmware)
 - [Arm boards and other devices](#arm-boards-and-other-devices) (research
   findings, nothing boot-tested)
 
@@ -36,6 +37,32 @@ read on 2026-11-29 (factory#86). "Generic" means the normal x86_64 tags
 Cameras: the Pro 4 to 6, Book 1 and 2 and Go 1 and 2 need libcamera, which
 the `-surface` images include, and the Pro 4 to 6 need kernel 6.14 or newer.
 The Pro 7 and newer have no working camera on Linux.
+
+## Who updates the firmware
+
+A bootc update replaces the OS, not the firmware under it. Each layer of the
+boot chain has its own owner.
+
+| Layer | Where it lives | Who updates it | When |
+| --- | --- | --- | --- |
+| Shim and GRUB | `EFI/` on the ESP | bootupd | When bootupd runs. bootc does not run it after install. |
+| Pi firmware, device trees and overlays, U-Boot, `config.txt` | The ESP root | Our sync unit, `pinniped-rpi-esp-sync` | At each boot, once Linux is up |
+| Pi EEPROM | The board's own flash | You, with Raspberry Pi's own tools | Whenever you choose |
+| U-Boot at a disk offset or on SPI (PinePhone, SDM845 phones) | Outside the ESP | You | Once, by hand |
+
+The sync unit only needs to run when the image changes. It stamps the ESP
+when a sync finishes. If power is cut part way, the stamp is missing and the
+next boot finishes the copy. It skips the run, and logs why, if the ESP is
+read-only or too full. This only helps if the Pi still boots. Keep a full
+copy of the card (see the README).
+
+bootupd only manages `EFI/`, so it ignores the Pi's files at the ESP root.
+Upstream work to change that
+([coreos/bootupd#1073](https://github.com/coreos/bootupd/pull/1073)) is not
+merged. If it lands, it may replace the sync unit.
+
+Nothing here has been tested on a real Pi. See
+[factory#14](https://github.com/Pinniped-OS/factory/issues/14).
 
 ## Arm boards and other devices
 
