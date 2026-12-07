@@ -60,6 +60,14 @@ def check_record(record, schema=None) -> list[str]:
         errors.append(f"$.substrate: a {record['runner']} run can't be hardware")
     if record["runner"] == "lab" and record["substrate"] != "hardware":
         errors.append("$.substrate: a lab run is on hardware")
+    if (record["runner"] == "mock") != (record["substrate"] == "mock"):
+        errors.append("$.substrate: runner and substrate are both mock or neither is")
+    if record["runner"] == "mock":
+        # A mock peer can answer a flasher. It boots nothing and prints no nonce.
+        if record["target_level"] != "L0":
+            errors.append("$.target_level: a mock run can aim no higher than L0")
+        if record["nonce_seen_on"]:
+            errors.append("$.nonce_seen_on: a mock run has no console to read a nonce from")
 
     levels = record["levels"]
     target = LEVELS.index(record["target_level"])
@@ -184,8 +192,8 @@ def append(directory, record: dict, catalogue_dir=None) -> Path:
 def counts_for_hardware_gate(record: dict) -> bool:
     """True if this record may count toward a hardware tag's publish gate.
 
-    Emulator runs use the same nonce and record format, but they never
-    count: only a passing run on a physical unit does. Runs on the
+    Emulator and mock runs use the same nonce and record format, but they
+    never count: only a passing run on a physical unit does. Runs on the
     placeholder example entries never count either.
     """
     return (record.get("substrate") == "hardware"

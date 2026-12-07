@@ -1,8 +1,8 @@
 name: Hardware contract
 
 # The hardware boot-test contract in tests/hardware: the device catalogue,
-# the results ledger, the nonce line, the flash wrapper and the flash script
-# lint. See docs/hardware-testing.md. Not a required check.
+# the results ledger, the nonce line, the flash wrapper, the flash script
+# lint and the mock fastboot and EDL peers they are tested against. See docs/hardware-testing.md. Not a required check.
 #
 # The path filter covers shell scripts by extension, Justfiles, anything
 # under bin or libexec, and workflows. A shebang script elsewhere with no

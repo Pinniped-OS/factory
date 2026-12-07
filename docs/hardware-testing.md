@@ -21,6 +21,8 @@ Everything lives in `tests/hardware`:
 | `partitions.py` | The forbidden partition list, shared by everything below |
 | `flash.py` | The `fastboot` and `qdl` wrapper |
 | `flash_lint.py` | The lint for flash commands in this repo's scripts |
+| `mock_fastboot.py`, `mock_edl.py` | Fake fastboot and EDL peers on loopback, and the fake `fastboot` and `qdl` commands that talk to them |
+| `mock_tools.py` | Runs the wrapper and the repo's flash scripts against the peers; the mock ledger record |
 | `schemalite.py` | A small JSON Schema checker, so nothing needs PyYAML |
 
 Run the tests with:
@@ -163,8 +165,8 @@ A record (`result-schema.yaml`):
 | `image_digest` | `sha256:<64 hex>`, the image under test and the ledger key |
 | `image_ref` | Optional, e.g. `ghcr.io/pinniped-os/monk:45` |
 | `device_id` | A catalogue id for `manual` and `lab` runs, or a machine name like `qemu-x86_64` |
-| `substrate` | `hardware`, `qemu-virt` or `qemu-soc`; must match the catalogue entry when there is one |
-| `runner` | `manual` (#42), `qemu`, `emulator` or `lab` |
+| `substrate` | `hardware`, `qemu-virt`, `qemu-soc` or `mock`; must match the catalogue entry when there is one |
+| `runner` | `manual` (#42), `qemu`, `emulator`, `lab` or `mock` |
 | `nonce`, `nonce_seen_on` | This run's nonce and the channels where it was confirmed |
 | `started_at`, `finished_at` | UTC, `YYYY-MM-DDTHH:MM:SSZ` |
 | `target_level`, `levels` | The level the run aimed for, and `pass`, `fail` or `skip` for L0 to L6 |
@@ -187,6 +189,9 @@ format gets exercised without a device. They never stand in for hardware:
 
 - a `qemu` or `emulator` run can't claim `substrate: hardware`, and a
   `lab` run must be `hardware`;
+- a `mock` run (the fake flasher peers, below) has `substrate: mock`, and
+  only a `mock` run may have it. It can aim no higher than L0 and has no
+  nonce, since nothing boots;
 - `ledger.counts_for_hardware_gate()` is true only for a passing `manual`
   or `lab` run with `substrate: hardware`, and `ledger.hardware_passes()`
   returns only those records for a digest. A future publish gate for a
@@ -196,8 +201,7 @@ Emulator jobs hold no registry or signing credentials. QEMU's TCG mode is
 not a security boundary, so code inside the guest must be assumed able to
 reach anything the job can.
 
-Emulated flashers (fastboot over TCP, a Qualcomm EDL Sahara and Firehose
-mock) are possible future work, not part of this contract.
+The fake flasher peers are described under "Mock fastboot and EDL peers".
 
 ## Flash wrapper
 
@@ -250,10 +254,85 @@ way. Markdown, Python scripts and `tests/hardware` itself are not scanned.
 On 2026-12-06 it scanned 86 files and flagged nothing: no script in the
 repo writes to a device yet.
 
+## Mock fastboot and EDL peers
+
+The wrapper and the lint are checked against software fakes of the other
+end of the cable (factory#270). They are pure Python on the standard
+library, they listen on `127.0.0.1` only, and nothing in them opens a USB
+device.
+
+- `mock_fastboot.FastbootPeer` speaks fastboot over TCP (the `FB01`
+  handshake and length-prefixed packets). It answers `getvar`, `download`,
+  `flash`, `erase`, `reboot`, `continue` and `boot`, and records every
+  command it receives, with the size and sha256 of each image. Its
+  partition table is a default Qualcomm-style list plus every plain name in
+  the catalogue entry. It accepts a write to `xbl` or `tz` on purpose: if a
+  forbidden write ever gets past the wrapper, it shows up in the record.
+- `mock_edl.EdlPeer` plays Sahara hello, hello response, read-data, end of
+  image and done, then answers Firehose XML (`configure`, `program`,
+  `erase`, `patch`, `power`) with ACK, and reads the raw payload of a
+  `program` entry. The programmer is a placeholder written by
+  `make_programmer`. The peer and the fake `qdl` both refuse any other
+  file, so a vendor loader can't be used here by mistake.
+- `mock_tools.MockLab` starts both peers and puts a fake `fastboot` and
+  `qdl` first on a minimal `PATH`. The fakes read the peer address from
+  `MOCK_FASTBOOT_ADDR` and `MOCK_EDL_ADDR`, exit with an error if it is
+  missing, and refuse any host that is not loopback.
+
+`test_mock_peers.py` tests the peers and fakes. `test_mock_flash.py` runs
+the wrapper with a runner that really executes the command, and checks:
+
+- a dry run, the default, sends nothing;
+- allowlisted partitions reach the peer;
+- `xbl*`, `abl`, `tz`, `persist`, `modemst*`, `fsg`, `fsc`, the partition
+  table, whole LUNs, partitions off the allowlist, unlocks, `oem`,
+  `flashall` and `update` are refused with nothing sent, for `fastboot` and
+  for `qdl` XML.
+
+**Flash scripts.** `mock_tools.check_scripts()` finds every tracked shell
+script that sends a writing `fastboot` or any `qdl` command, runs each with
+no arguments against the peers, and fails if the peers received a command
+outside the allowlist or the script failed. A script that also uses `dd` or
+`bmaptool` is left to the lint, since the fakes can't stand in for those.
+A script can add `# hw-mock: device=<catalogue id>` to be checked against
+that entry's own allowlist too (ids from `tests/hardware/devices`).
+Unlike the lint, this sees the partition a variable holds at run time. A
+deliberately bad script is part of the tests.
+
+No flash script exists yet, so today the check finds none. The SDM845
+script (#80) and the razr+ one (#136) are picked up as soon as they are in
+the tree, and must run to the end with no arguments against the mocks.
+
+**Mock records.** `mock_tools.ledger_record()` makes a normal ledger record
+with `substrate: mock` and `runner: mock`. `ledger.py` rejects a mock
+record that aims above L0, claims a nonce, or mixes `mock` with another
+runner or substrate, and `counts_for_hardware_gate()` is false for it. A
+mock result can't satisfy a hardware tag's publish gate. Nothing writes
+these records in CI yet; the tests only show they are valid and ignored by
+the gate.
+
+**What is not checked.** The peers are written from the protocol
+descriptions, not compared with a real device or a real `fastboot` or
+`qdl`. The Sahara field layouts in particular are from memory of the public
+description and only have to agree between the peer and the fake. The fake
+`fastboot` is simpler than the real one: `format` sends only the erase, `-w`
+erases `userdata` and `cache`, and a missing image is replaced by 16 bytes.
+
+**FEL and RCM.** Not built. Allwinner FEL and Tegra RCM are USB device
+protocols with no TCP form, so a peer would have to be a Linux USB gadget
+(`dummy_hcd` with a gadget framework, or Raw Gadget) and a client that
+talks to it through libusb. That needs kernel modules and root on the
+runner. Whether a GitHub-hosted runner or a rootless container can load
+them is unverified. The fallback is a QEMU VM with the modules. No Allwinner or Tegra flash path
+exists, so the cost is not worth paying now. Revisit when one does, and
+build it as a gadget peer with the same record-and-audit shape as the two
+above.
+
 ## CI
 
-`.github/workflows/hardware-contract.yml` runs the unit tests, checks the
-example catalogue and runs the lint. It runs on pull requests and pushes
+`.github/workflows/hardware-contract.yml` runs the unit tests (which now
+include the mock peer tests and the flash script check), checks the example
+catalogue and runs the lint. It runs on pull requests and pushes
 to `main` that touch `tests/hardware`, workflows, `*.sh`, `*.bash`,
 Justfiles, or anything under a `bin` or `libexec` directory, and on every
 merge queue batch. A shebang script elsewhere with no extension is still
