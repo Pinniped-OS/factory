@@ -1,4 +1,11 @@
 #!/usr/bin/env bash
+# Copy the Pi firmware payload to the ESP.
+#
+# The copy is not atomic, so a power cut can leave the ESP half updated. To
+# make that self-healing, the copy runs in a fixed order and a stamp file is
+# written last. The stamp holds a hash of the payload. If it is missing or
+# different, the next run does the whole sync again. If it matches, the run
+# stops early.
 set -euo pipefail
 
 source_dir="${1:-/usr/lib/pinniped-rpi/firmware}"
@@ -13,17 +20,91 @@ if [[ $# -eq 0 ]] && ! mountpoint -q "${esp}"; then
 fi
 [[ -d "${source_dir}" && -d "${esp}" ]] || { echo "Missing firmware directory or ESP" >&2; exit 1; }
 
-temp=
-trap '[[ -z "${temp}" ]] || rm -f -- "${temp}"' EXIT
-while IFS= read -r -d '' source; do
-    relative="${source#"${source_dir}"/}"
-    target="${esp}/${relative}"
-    if [[ -f "${target}" ]] && cmp -s "${source}" "${target}"; then
+log() { echo "rpi-esp-sync: $*"; }
+skip() { log "skipping: $*"; exit 0; }
+
+stamp="${esp}/.pinniped-rpi-sync-stamp"
+backup_root="${esp}/.pinniped-rpi-previous"
+
+# Copy order: device trees, overlays and other files first, then the firmware
+# pair (and bootcode), then U-Boot last. Pieces that must match are least
+# likely to be left mixed.
+rank() {
+    case "$1" in
+        rpi-u-boot.bin) echo 2 ;;
+        start*.elf | fixup*.dat | bootcode.bin) echo 1 ;;
+        *) echo 0 ;;
+    esac
+}
+
+mapfile -d '' -t sources < <(cd "${source_dir}" && find . -type f -print0 | LC_ALL=C sort -z)
+ordered=()
+for want in 0 1 2; do
+    for source in "${sources[@]}"; do
+        relative="${source#./}"
+        [[ "$(rank "${relative}")" == "${want}" ]] && ordered+=("${relative}")
+    done
+done
+
+payload_hash="$(
+    cd "${source_dir}"
+    for relative in "${ordered[@]}"; do
+        printf '%s  %s\n' "$(sha256sum < "${relative}" | cut -d' ' -f1)" "${relative}"
+    done | LC_ALL=C sort -k2 | sha256sum | cut -d' ' -f1
+)"
+
+if [[ -f "${stamp}" && "$(<"${stamp}")" == "${payload_hash}" ]]; then
+    log "stamp matches, nothing to do"
+    exit 0
+fi
+
+# From here on the ESP must be written to. Skip safely when it cannot be.
+options="$(findmnt -n -o OPTIONS -T "${esp}" 2>/dev/null || true)"
+[[ ",${options}," != *,ro,* ]] || skip "ESP is mounted read-only"
+if probe="$(mktemp "${esp}/.pinniped-rpi-probe.XXXXXX" 2>/dev/null)"; then
+    rm -f -- "${probe}"
+else
+    skip "ESP is not writable"
+fi
+
+changed=()
+total=0
+for relative in "${ordered[@]}"; do
+    if [[ -f "${esp}/${relative}" ]] && cmp -s "${source_dir}/${relative}" "${esp}/${relative}"; then
         continue
     fi
+    changed+=("${relative}")
+    total=$((total + $(stat -c %s "${source_dir}/${relative}")))
+done
+# Each changed file needs room for the new copy and for the backup of the old
+# one. Add 1 MiB for the stamp and directory entries.
+need_kib=$(((2 * total + 1023) / 1024 + 1024))
+avail_kib="$(df -Pk -- "${esp}" 2>/dev/null | awk 'NR==2 {print $4}')"
+if [[ "${avail_kib}" =~ ^[0-9]+$ ]] && ((avail_kib < need_kib)); then
+    skip "ESP has ${avail_kib} KiB free, the sync needs ${need_kib} KiB"
+fi
+
+temp=
+trap '[[ -z "${temp}" ]] || rm -f -- "${temp}"' EXIT
+
+# An older run that was killed can leave temporary files behind.
+for relative in "${ordered[@]}"; do
+    rm -f -- "${esp}/${relative}".tmp.* "${backup_root}/${relative}".tmp.* "${stamp}".tmp.*
+done
+
+# Invalidate the stamp before touching anything, so a half-done sync never
+# looks finished.
+if [[ -e "${stamp}" ]]; then
+    rm -f -- "${stamp}"
+    sync -f "${esp}"
+fi
+
+for relative in "${changed[@]}"; do
+    source="${source_dir}/${relative}"
+    target="${esp}/${relative}"
     mkdir -p "$(dirname "${target}")"
     if [[ -f "${target}" ]]; then
-        backup="${esp}/.pinniped-rpi-previous/${relative}"
+        backup="${backup_root}/${relative}"
         mkdir -p "$(dirname "${backup}")"
         temp="$(mktemp "${backup}.tmp.XXXXXX")"
         cp -- "${target}" "${temp}"
@@ -38,4 +119,13 @@ while IFS= read -r -d '' source; do
     mv -f -- "${temp}" "${target}"
     temp=
     sync -f "$(dirname "${target}")"
-done < <(find "${source_dir}" -type f -print0)
+done
+
+# The stamp goes last.
+temp="$(mktemp "${stamp}.tmp.XXXXXX")"
+printf '%s\n' "${payload_hash}" > "${temp}"
+sync -f "${temp}"
+mv -f -- "${temp}" "${stamp}"
+temp=
+sync -f "${esp}"
+log "synced ${#changed[@]} file(s)"

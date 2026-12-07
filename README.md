@@ -71,9 +71,14 @@ sudo podman run --rm -v /path/to/mounted-esp:/target:rw \
 Unmount the ESP cleanly before booting. The service synchronizes the Fedora
 firmware, DTBs, overlays, U-Boot and Fedora's `config.txt` from the booted
 deployment to `/boot/efi` on each boot. Changed files are replaced individually
-using temporary files and the preceding versions are retained under
-`.pinniped-rpi-previous` on the ESP; this is not an atomic update of the entire
-firmware set. Each backup is the last version of that file that was replaced,
+using temporary files, in a fixed order: device trees and overlays, then the
+`start*.elf` and `fixup*.dat` firmware, then `rpi-u-boot.bin` last. The
+preceding versions are retained under `.pinniped-rpi-previous` on the ESP.
+A stamp file, `.pinniped-rpi-sync-stamp`, is written after the last file. If it
+is missing or does not match the image, for example after a power cut during
+the copy, the next boot repeats the sync; if it matches, the run does nothing.
+The sync is skipped, with a log line, when the ESP is read-only or too full.
+This is still not an atomic update of the entire firmware set. Each backup is the last version of that file that was replaced,
 so the directory can contain files from different releases and does not record
 newly added files. It is not a complete rollback snapshot. Keep a separate
 backup of the entire ESP, including local `config.txt` changes, which the sync
