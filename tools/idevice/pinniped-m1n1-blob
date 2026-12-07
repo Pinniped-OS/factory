@@ -1,0 +1,714 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: MIT
+"""Build an m1n1 boot blob from a bootc deployment (factory#277).
+
+A7 to A11 iPhones, iPads and Apple TVs have no GRUB or systemd-boot. The host
+pushes one blob each boot: an m1n1 image with Linux appended to it. This
+script assembles that blob from one deployment's kernel, initramfs, device
+trees and kernel command line, and writes a JSON manifest that records what
+went in.
+
+It takes an m1n1 binary that you built or obtained yourself, as a path. It
+does not fetch, build or contain m1n1, and it reads no Apple file. See
+docs/idevice-m1n1-blob.md for the layout and the reasons behind each check.
+
+Layout written (no padding between parts; m1n1 parses them back to back):
+
+    m1n1 image | chosen.bootargs=<cmdline>\\n | DTB ... | kernel (gzip)
+    | initramfs (one gzip stream of cpio archives) | 4 zero bytes
+
+Only the Python standard library is used. zstd input (Fedora's kernel and
+initramfs) needs Python 3.14's compression.zstd or the zstd command.
+"""
+
+import argparse
+import gzip
+import hashlib
+import json
+import lzma
+import os
+import shutil
+import struct
+import subprocess
+import sys
+import zlib
+
+TOOL_VERSION = "1"
+
+# Format facts, read (not copied) from m1n1's src/payload.c and m1n1.ld:
+# AsahiLinux/m1n1 1c6e5d89 and HoolockLinux/m1n1 idevice d5a10ac5.
+M1N1_ALIGN = 0x4000  # Hoolock's m1n1.ld aligns _file_end to 16 KiB
+MAX_PAYLOAD = 64 * 1024 * 1024  # _max_payload_size in m1n1.ld
+MAX_DECOMPRESSED = 1 << 30  # m1n1 gives each decompression 1 GiB
+MAX_VAR_NAME = 64
+MAX_VAR_VALUE = 1024
+TERMINATOR = b"\0\0\0\0"  # m1n1 stops at four zero bytes
+
+GZIP_MAGIC = b"\x1f\x8b"
+XZ_MAGIC = b"\xfd7zXZ\x00"
+ZSTD_MAGIC = b"\x28\xb5\x2f\xfd"
+FDT_MAGIC = b"\xd0\x0d\xfe\xed"
+CPIO_MAGIC = b"07070"
+ARM64_MAGIC = b"ARM\x64"  # at offset 0x38 of an arm64 Image
+PAGE_SIZES = {0: "unspecified", 1: "4k", 2: "16k", 3: "64k"}
+
+
+class BlobError(Exception):
+    """A problem with the inputs. The message says what to fix."""
+
+
+def sha256(data):
+    return hashlib.sha256(data).hexdigest()
+
+
+def read(path):
+    try:
+        with open(path, "rb") as f:
+            return f.read()
+    except OSError as e:
+        raise BlobError(f"cannot read {path}: {e.strerror}") from e
+
+
+# --- decompression -------------------------------------------------------
+
+
+def zstd_frame_length(data, off=0):
+    """Length of the zstd frame at data[off:], walking block headers.
+
+    Needed because an initramfs can hold a zstd frame followed by other
+    archives, and the zstd command will not stop at the frame's end.
+    Format: RFC 8878 section 3.1.1.
+    """
+    p = off
+    if data[p : p + 4] != ZSTD_MAGIC:
+        raise BlobError("not a zstd frame")
+    p += 4
+    fhd = data[p]
+    p += 1
+    fcs_flag = fhd >> 6
+    single_segment = (fhd >> 5) & 1
+    has_checksum = (fhd >> 2) & 1
+    dict_flag = fhd & 3
+    if not single_segment:
+        p += 1  # window descriptor
+    p += (0, 1, 2, 4)[dict_flag]
+    if fcs_flag == 0:
+        p += 1 if single_segment else 0
+    else:
+        p += (0, 2, 4, 8)[fcs_flag]
+    while True:
+        if p + 3 > len(data):
+            raise BlobError("truncated zstd frame")
+        hdr = data[p] | data[p + 1] << 8 | data[p + 2] << 16
+        p += 3
+        last = hdr & 1
+        btype = (hdr >> 1) & 3
+        bsize = hdr >> 3
+        if btype == 3:
+            raise BlobError("corrupt zstd frame (reserved block type)")
+        p += 1 if btype == 1 else bsize
+        if last:
+            break
+    if has_checksum:
+        p += 4
+    if p > len(data):
+        raise BlobError("truncated zstd frame")
+    return p - off
+
+
+def zstd_decompress_frame(frame):
+    try:
+        from compression import zstd  # Python 3.14 and later
+    except ImportError:
+        zstd = None
+    if zstd is not None:
+        try:
+            d = zstd.ZstdDecompressor()
+            out = d.decompress(frame, max_length=MAX_DECOMPRESSED + 1)
+        except zstd.ZstdError as e:
+            raise BlobError(f"zstd: {e}") from e
+        return out
+    tool = shutil.which("zstd")
+    if not tool:
+        raise BlobError(
+            "input is zstd-compressed: needs Python 3.14 or the zstd command"
+        )
+    r = subprocess.run(
+        [tool, "-q", "-d", "-c"], input=frame, capture_output=True, check=False
+    )
+    if r.returncode != 0:
+        raise BlobError(f"zstd failed: {r.stderr.decode(errors='replace')}")
+    return r.stdout
+
+
+def decompress_one(data, off):
+    """Decompress one stream at data[off:]. Returns (raw bytes, end offset)."""
+    head = data[off : off + 6]
+    if head.startswith(GZIP_MAGIC):
+        d = zlib.decompressobj(wbits=31)
+        out = d.decompress(data[off:], MAX_DECOMPRESSED + 1)
+        if not d.eof:
+            raise BlobError("truncated or oversized gzip stream")
+        return out, len(data) - len(d.unused_data)
+    if head.startswith(XZ_MAGIC):
+        d = lzma.LZMADecompressor(format=lzma.FORMAT_XZ)
+        out = d.decompress(data[off:], MAX_DECOMPRESSED + 1)
+        if not d.eof:
+            raise BlobError("truncated or oversized xz stream")
+        return out, len(data) - len(d.unused_data)
+    if head.startswith(ZSTD_MAGIC):
+        n = zstd_frame_length(data, off)
+        return zstd_decompress_frame(data[off : off + n]), off + n
+    raise BlobError(f"unknown compression (magic {head[:4].hex()})")
+
+
+def check_size(raw, what):
+    if len(raw) > MAX_DECOMPRESSED:
+        raise BlobError(f"{what} is over 1 GiB uncompressed; m1n1 cannot unpack it")
+
+
+# --- kernel -------------------------------------------------------------
+
+
+def unpack_kernel(data):
+    """Return (raw arm64 Image, description of the input format).
+
+    Accepts a raw Image, a gzip, xz or zstd Image, or an EFI zboot image
+    (Fedora's vmlinuz). zboot header: "MZ" at 0, "zimg" at 4, payload offset
+    and size as u32 at 8 and 12, compression name at 24. Format from Linux
+    drivers/firmware/efi/libstub/zboot-header.S.
+    """
+    if data[:2] == b"MZ" and data[4:8] == b"zimg":
+        off, size = struct.unpack_from("<II", data, 8)
+        comp = data[24:56].split(b"\0", 1)[0].decode("ascii", "replace")
+        payload = data[off : off + size]
+        if len(payload) != size:
+            raise BlobError("EFI zboot payload runs past the end of the file")
+        if comp not in ("gzip", "xz", "zstd"):
+            raise BlobError(f"EFI zboot compression {comp!r} is not supported")
+        raw, _ = decompress_one(payload, 0)
+        fmt = f"efi-zboot+{comp}"
+    elif data[0x38:0x3C] == ARM64_MAGIC:
+        raw, fmt = data, "image"
+    else:
+        raw, _ = decompress_one(data, 0)
+        fmt = {GZIP_MAGIC[0]: "gzip", XZ_MAGIC[0]: "xz", ZSTD_MAGIC[0]: "zstd"}.get(
+            data[0], "compressed"
+        )
+    check_size(raw, "the kernel")
+    if raw[0x38:0x3C] != ARM64_MAGIC:
+        raise BlobError("kernel is not an arm64 Image (no ARM\\x64 magic at 0x38)")
+    return raw, fmt
+
+
+def kernel_header(raw):
+    text_offset, image_size, flags = struct.unpack_from("<QQQ", raw, 8)
+    return {
+        "image_size": image_size,
+        "text_offset": text_offset,
+        "page_size": PAGE_SIZES[(flags >> 1) & 3],
+        "big_endian": bool(flags & 1),
+    }
+
+
+# --- initramfs ----------------------------------------------------------
+
+
+def cpio_length(data, off):
+    """Walk newc cpio headers from off to the TRAILER!!! entry.
+
+    Returns (length, number of entries). Format: cpio(5), "New ASCII".
+    """
+    p = off
+    entries = 0
+    while True:
+        hdr = data[p : p + 110]
+        if len(hdr) < 110 or hdr[:5] != CPIO_MAGIC or hdr[5:6] not in b"12":
+            raise BlobError(f"bad cpio header at offset {p - off}")
+        try:
+            filesize = int(hdr[54:62], 16)
+            namesize = int(hdr[94:102], 16)
+        except ValueError as e:
+            raise BlobError(f"bad cpio header at offset {p - off}") from e
+        name = data[p + 110 : p + 110 + namesize - 1]
+        p += (110 + namesize + 3) & ~3
+        p += (filesize + 3) & ~3
+        if p > len(data):
+            raise BlobError("cpio archive is truncated")
+        if name == b"TRAILER!!!":
+            return p - off, entries
+        entries += 1
+
+
+def unpack_initramfs(data):
+    """Split an initramfs into its archives and return them uncompressed.
+
+    The kernel accepts a run of cpio archives, each raw or compressed, with
+    zero padding between them (Linux Documentation/driver-api/
+    early-userspace/buffer-format.rst). Fedora's dracut output is a zstd
+    archive followed by more data, so every part is decoded here.
+    """
+    raws, parts = [], []
+    p = 0
+    while p < len(data):
+        if data[p] == 0:
+            p += 1
+            continue
+        if data[p : p + 5] == CPIO_MAGIC:
+            n, count = cpio_length(data, p)
+            raws.append(data[p : p + n])
+            parts.append({"format": "cpio", "entries": count})
+            p += n
+            continue
+        raw, end = decompress_one(data, p)
+        fmt = {GZIP_MAGIC[0]: "gzip", XZ_MAGIC[0]: "xz", ZSTD_MAGIC[0]: "zstd"}[data[p]]
+        q, count = 0, 0
+        while q < len(raw):
+            if raw[q] == 0:
+                q += 1
+                continue
+            n, c = cpio_length(raw, q)
+            q += n
+            count += c
+        raws.append(raw)
+        parts.append({"format": fmt + "+cpio", "entries": count})
+        p = end
+    if not raws:
+        raise BlobError("initramfs is empty")
+    return raws, parts
+
+
+def gzip_once(raw):
+    """One deterministic gzip member: no name, mtime 0, level 9."""
+    return gzip.compress(raw, compresslevel=9, mtime=0)
+
+
+# --- device trees -------------------------------------------------------
+
+
+def fdt_root_compatible(data):
+    """Return the root node's compatible strings from a flattened DT."""
+    (off_struct, off_strings) = struct.unpack_from(">II", data, 8)
+    p = off_struct
+    depth = 0
+    while p + 4 <= len(data):
+        (token,) = struct.unpack_from(">I", data, p)
+        p += 4
+        if token == 1:  # FDT_BEGIN_NODE
+            end = data.index(b"\0", p)
+            p = (end + 1 + 3) & ~3
+            depth += 1
+            if depth > 1:
+                return []
+        elif token == 3:  # FDT_PROP
+            length, nameoff = struct.unpack_from(">II", data, p)
+            p += 8
+            value = data[p : p + length]
+            p = (p + length + 3) & ~3
+            nstart = off_strings + nameoff
+            name = data[nstart : data.index(b"\0", nstart)]
+            if name == b"compatible" and depth == 1:
+                return [s.decode("ascii", "replace") for s in value.split(b"\0") if s]
+        elif token in (2, 9):  # FDT_END_NODE, FDT_END
+            return []
+        elif token != 4:  # FDT_NOP
+            raise BlobError("bad device tree structure block")
+    return []
+
+
+def check_dtb(data, name):
+    if data[:4] != FDT_MAGIC:
+        raise BlobError(f"{name} is not a flattened device tree (bad magic)")
+    (totalsize,) = struct.unpack_from(">I", data, 4)
+    if totalsize != len(data):
+        # m1n1 finds the next part by totalsize, so a mismatch shifts
+        # everything after it.
+        raise BlobError(
+            f"{name}: header says {totalsize} bytes, file is {len(data)} bytes"
+        )
+    try:
+        return fdt_root_compatible(data)
+    except (struct.error, ValueError, IndexError, KeyError) as e:
+        raise BlobError(f"{name}: cannot read root compatible") from e
+
+
+def collect_dtbs(paths, pattern):
+    """Expand files and directories into a sorted list of DTB paths."""
+    import fnmatch
+
+    out = []
+    for path in paths:
+        if os.path.isdir(path):
+            found = []
+            for root, dirs, files in os.walk(path):
+                dirs.sort()
+                for f in files:
+                    full = os.path.join(root, f)
+                    rel = os.path.relpath(full, path)
+                    if fnmatch.fnmatch(rel, pattern):
+                        found.append(full)
+            if not found:
+                raise BlobError(f"no DTB matching {pattern!r} under {path}")
+            out.extend(sorted(found))
+        else:
+            out.append(path)
+    return out
+
+
+# --- BLS entries and ostree ---------------------------------------------
+
+
+def parse_bls(path):
+    entry = {}
+    for line in read(path).decode("utf-8", "replace").splitlines():
+        line = line.strip()
+        if not line or line.startswith("#"):
+            continue
+        key, _, value = line.partition(" ")
+        entry.setdefault(key, value.strip())
+    for key in ("linux", "options"):
+        if key not in entry:
+            raise BlobError(f"{path}: BLS entry has no {key!r} line")
+    return entry
+
+
+def resolve_boot_path(boot_dir, path):
+    """Find a BLS path on disk.
+
+    bootc turns on ostree's sysroot.bootprefix, so entries name files as
+    /boot/ostree/...; with a separate /boot partition the file is at
+    <partition>/ostree/... instead. Try both.
+    """
+    rel = path.lstrip("/")
+    candidates = [os.path.join(boot_dir, rel)]
+    if rel.startswith("boot/"):
+        candidates.append(os.path.join(boot_dir, rel[len("boot/") :]))
+    for c in candidates:
+        if os.path.exists(c):
+            return c
+    raise BlobError(f"{path} not found under {boot_dir}")
+
+
+def ostree_karg(cmdline):
+    """Split ostree=/ostree/boot.N/<os>/<bootcsum>/<serial> into parts."""
+    for arg in cmdline.split():
+        if arg.startswith("ostree="):
+            parts = arg[len("ostree=") :].strip("/").split("/")
+            if len(parts) == 5 and parts[0] == "ostree":
+                return {
+                    "karg": arg,
+                    "bootversion": parts[1],
+                    "osname": parts[2],
+                    "bootcsum": parts[3],
+                    "serial": parts[4],
+                }
+            raise BlobError(f"cannot parse {arg}")
+    return None
+
+
+def ostree_bootcsum(kernel_path, initrd_path, dt_path):
+    """Recompute ostree's boot checksum.
+
+    ostree hashes vmlinuz, then the initramfs, then either the devicetree
+    file or every file under dtb/ in byte order of names, recursing into
+    directories (ostree-sysroot-deploy.c, get_kernel_from_tree_usrlib_modules
+    and checksum_dir_recurse, at 91a4ea84).
+    """
+    h = hashlib.sha256()
+
+    def add_file(p):
+        with open(p, "rb") as f:
+            for chunk in iter(lambda: f.read(1 << 20), b""):
+                h.update(chunk)
+
+    def add_dir(d):
+        for name in sorted(os.listdir(os.fsencode(d))):
+            full = os.path.join(os.fsencode(d), name)
+            if os.path.isdir(full) and not os.path.islink(full):
+                add_dir(full)
+            elif os.path.exists(full):
+                add_file(full)
+
+    add_file(kernel_path)
+    if initrd_path:
+        add_file(initrd_path)
+    if dt_path:
+        if os.path.isdir(dt_path):
+            add_dir(dt_path)
+        else:
+            add_file(dt_path)
+    return h.hexdigest()
+
+
+# --- assembly -----------------------------------------------------------
+
+
+def bootargs_var(cmdline):
+    if "\n" in cmdline or "\0" in cmdline:
+        raise BlobError("kernel command line must be one line")
+    raw = cmdline.encode("ascii", "strict") if cmdline.isascii() else None
+    if raw is None or any(b < 0x20 or b > 0x7E for b in raw):
+        raise BlobError("kernel command line must be printable ASCII")
+    if len(raw) > MAX_VAR_VALUE:
+        raise BlobError(
+            f"kernel command line is {len(raw)} bytes; m1n1 reads at most "
+            f"{MAX_VAR_VALUE}"
+        )
+    name = b"chosen.bootargs"
+    assert len(name) < MAX_VAR_NAME
+    return name + b"=" + raw + b"\n"
+
+
+def build(opts):
+    """Assemble the blob. Returns (blob bytes, manifest dict)."""
+    m1n1 = read(opts.m1n1)
+    if not m1n1:
+        raise BlobError(f"{opts.m1n1} is empty")
+    if len(m1n1) % opts.m1n1_align:
+        raise BlobError(
+            f"{opts.m1n1} is {len(m1n1)} bytes, not a multiple of "
+            f"{opts.m1n1_align:#x}. A plain m1n1 build ends on that boundary; "
+            "this file may already have a payload appended."
+        )
+
+    manifest = {"schema": 1, "tool_version": TOOL_VERSION}
+    ostree = None
+    dt_for_csum = None
+
+    if opts.bls_entry:
+        entry = parse_bls(opts.bls_entry)
+        kernel_path = resolve_boot_path(opts.boot_dir, entry["linux"])
+        initrd_path = (
+            resolve_boot_path(opts.boot_dir, entry["initrd"])
+            if "initrd" in entry
+            else None
+        )
+        cmdline = entry["options"]
+        dtb_inputs = list(opts.dtb)
+        if "devicetree" in entry:
+            dt_for_csum = resolve_boot_path(opts.boot_dir, entry["devicetree"])
+            if not dtb_inputs:
+                dtb_inputs = [dt_for_csum]
+        elif "fdtdir" in entry:
+            dt_for_csum = resolve_boot_path(opts.boot_dir, entry["fdtdir"])
+            if not dtb_inputs:
+                dtb_inputs = [dt_for_csum]
+        manifest["source"] = {
+            "kind": "bls-entry",
+            "entry": os.path.basename(opts.bls_entry),
+            "title": entry.get("title"),
+            "version": entry.get("version"),
+        }
+        ostree = ostree_karg(cmdline)
+    elif opts.modules_dir:
+        kernel_path = os.path.join(opts.modules_dir, "vmlinuz")
+        initrd_path = os.path.join(opts.modules_dir, "initramfs.img")
+        if not os.path.exists(initrd_path):
+            initrd_path = None
+        cmdline = opts.cmdline
+        dtb_inputs = list(opts.dtb)
+        if not dtb_inputs:
+            dtb_dir = os.path.join(opts.modules_dir, "dtb")
+            if os.path.isdir(dtb_dir):
+                dtb_inputs = [dtb_dir]
+        manifest["source"] = {
+            "kind": "modules-dir",
+            "kver": os.path.basename(os.path.normpath(opts.modules_dir)),
+        }
+    else:
+        kernel_path, initrd_path = opts.kernel, opts.initramfs
+        cmdline = opts.cmdline
+        dtb_inputs = list(opts.dtb)
+        manifest["source"] = {"kind": "files"}
+
+    if initrd_path is None and not opts.extra_cpio:
+        raise BlobError("no initramfs: m1n1 needs one to boot this kernel")
+    if opts.append_cmdline:
+        cmdline = (cmdline + " " + opts.append_cmdline).strip()
+    if not dtb_inputs:
+        raise BlobError("no device tree given: m1n1 will not boot without one")
+
+    if ostree and opts.verify_bootcsum:
+        got = ostree_bootcsum(kernel_path, initrd_path, dt_for_csum)
+        if got != ostree["bootcsum"]:
+            raise BlobError(
+                "kernel, initramfs and device trees do not match the ostree= "
+                f"boot checksum (entry {ostree['bootcsum']}, files {got}). "
+                "The files and the entry come from different deployments."
+            )
+        ostree["bootcsum_verified"] = True
+    elif ostree:
+        ostree["bootcsum_verified"] = False
+    if ostree:
+        manifest["ostree"] = ostree
+
+    # Kernel
+    kraw, kfmt = unpack_kernel(read(kernel_path))
+    khdr = kernel_header(kraw)
+    if opts.page_size and khdr["page_size"] != opts.page_size:
+        raise BlobError(
+            f"kernel is built for {khdr['page_size']} pages, "
+            f"--page-size asks for {opts.page_size}"
+        )
+    if khdr["big_endian"]:
+        raise BlobError("kernel is big-endian")
+    kseg = gzip_once(kraw)
+
+    # Initramfs plus extra archives, as one gzip stream. m1n1 keeps only the
+    # last cpio payload it sees, so they cannot be separate parts.
+    raws, parts = [], []
+    if initrd_path:
+        r, p = unpack_initramfs(read(initrd_path))
+        raws += r
+        parts += [dict(x, source="initramfs") for x in p]
+    for extra in opts.extra_cpio:
+        r, p = unpack_initramfs(read(extra))
+        raws += r
+        parts += [dict(x, source=os.path.basename(extra)) for x in p]
+    iraw = b"".join(x + b"\0" * (-len(x) % 4) for x in raws)
+    check_size(iraw, "the initramfs")
+    iseg = gzip_once(iraw)
+
+    # Device trees
+    dtbs = []
+    for path in collect_dtbs(dtb_inputs, opts.dtb_glob):
+        data = read(path)
+        compat = check_dtb(data, path)
+        dtbs.append((path, data, compat))
+    if not any(c.startswith("apple,") for _, _, cs in dtbs for c in cs):
+        print(
+            "warning: no device tree has an apple,* root compatible",
+            file=sys.stderr,
+        )
+
+    var = bootargs_var(cmdline)
+
+    segments = [("m1n1", "m1n1", m1n1, opts.m1n1)]
+    segments.append(("bootargs", "variable", var, None))
+    for path, data, _ in dtbs:
+        segments.append((os.path.basename(path), "dtb", data, path))
+    segments.append(("kernel", "kernel-gzip", kseg, kernel_path))
+    segments.append(("initramfs", "initramfs-gzip", iseg, initrd_path))
+    segments.append(("end", "terminator", TERMINATOR, None))
+
+    blob = bytearray()
+    seg_info = []
+    for name, kind, data, src in segments:
+        seg_info.append(
+            {
+                "name": name,
+                "kind": kind,
+                "offset": len(blob),
+                "size": len(data),
+                "sha256": sha256(data),
+            }
+        )
+        blob += data
+    payload = len(blob) - len(m1n1)
+    if payload > opts.max_payload:
+        detail = ", ".join(
+            f"{s['name']} {s['size']}" for s in seg_info if s["kind"] != "m1n1"
+        )
+        raise BlobError(
+            f"payload is {payload} bytes; m1n1 loads at most {opts.max_payload}. "
+            f"Parts: {detail}. A smaller initramfs is the usual fix."
+        )
+
+    manifest.update(
+        {
+            "cmdline": cmdline,
+            "kernel": dict(khdr, format=kfmt, sha256=sha256(read(kernel_path))),
+            "initramfs": {
+                "archives": parts,
+                "uncompressed_size": len(iraw),
+                "sha256": sha256(read(initrd_path)) if initrd_path else None,
+            },
+            "dtbs": [
+                {"name": os.path.basename(p), "compatible": c} for p, _, c in dtbs
+            ],
+            "segments": seg_info,
+            "m1n1": {"size": len(m1n1), "sha256": sha256(m1n1)},
+            "blob": {
+                "size": len(blob),
+                "payload_size": payload,
+                "sha256": sha256(bytes(blob)),
+            },
+        }
+    )
+    return bytes(blob), manifest
+
+
+def parse_args(argv):
+    ap = argparse.ArgumentParser(
+        prog="pinniped-m1n1-blob",
+        description="Build an m1n1 boot blob from a bootc deployment.",
+    )
+    ap.add_argument("--m1n1", required=True, help="m1n1.bin or m1n1-idevice.macho you built")
+    ap.add_argument("-o", "--output", required=True, help="blob to write")
+    ap.add_argument("--manifest", help="JSON manifest (default: OUTPUT.json)")
+    src = ap.add_mutually_exclusive_group(required=True)
+    src.add_argument("--bls-entry", help="BLS entry under loader/entries (ostree backend)")
+    src.add_argument("--modules-dir", help="a deployment's /usr/lib/modules/<kver>")
+    src.add_argument("--kernel", help="kernel image (with --initramfs and --cmdline)")
+    ap.add_argument(
+        "--boot-dir",
+        help="the /boot partition, or the root that holds /boot (with --bls-entry)",
+    )
+    ap.add_argument("--initramfs", help="initramfs (with --kernel)")
+    ap.add_argument("--cmdline", help="kernel command line (not with --bls-entry)")
+    ap.add_argument("--append-cmdline", default="", help="extra kernel arguments")
+    ap.add_argument(
+        "--dtb", action="append", default=[],
+        help="DTB file or directory; repeatable. Overrides the entry's DTBs.",
+    )
+    ap.add_argument(
+        "--dtb-glob", default="apple/*.dtb",
+        help="files to take from a DTB directory (default: apple/*.dtb)",
+    )
+    ap.add_argument(
+        "--extra-cpio", action="append", default=[],
+        help="cpio archive to add after the initramfs (raw or compressed); repeatable",
+    )
+    ap.add_argument("--page-size", choices=["4k", "16k"], help="fail unless the kernel uses this page size")
+    ap.add_argument("--no-verify-bootcsum", dest="verify_bootcsum", action="store_false")
+    ap.add_argument("--max-payload", type=int, default=MAX_PAYLOAD)
+    ap.add_argument("--m1n1-align", type=lambda s: int(s, 0), default=M1N1_ALIGN)
+    opts = ap.parse_args(argv)
+    if opts.bls_entry:
+        if not opts.boot_dir:
+            ap.error("--bls-entry needs --boot-dir")
+        if opts.cmdline:
+            ap.error("--cmdline comes from the BLS entry; use --append-cmdline")
+    else:
+        if opts.cmdline is None:
+            ap.error("--cmdline is required without --bls-entry")
+    if opts.kernel and not opts.initramfs and not opts.extra_cpio:
+        ap.error("--kernel needs --initramfs")
+    return opts
+
+
+def main(argv=None):
+    opts = parse_args(sys.argv[1:] if argv is None else argv)
+    try:
+        blob, manifest = build(opts)
+    except BlobError as e:
+        print(f"pinniped-m1n1-blob: {e}", file=sys.stderr)
+        return 1
+    tmp = opts.output + ".tmp"
+    with open(tmp, "wb") as f:
+        f.write(blob)
+    os.replace(tmp, opts.output)
+    with open(opts.manifest or opts.output + ".json", "w", encoding="utf-8") as f:
+        json.dump(manifest, f, indent=2, sort_keys=True)
+        f.write("\n")
+    b = manifest["blob"]
+    print(f"{b['sha256']}  {opts.output}")
+    print(
+        f"{b['size']} bytes, payload {b['payload_size']} of {opts.max_payload}",
+        file=sys.stderr,
+    )
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
