@@ -1,0 +1,145 @@
+name: idevice bootc install without a bootloader
+
+# factory#277. Runs `bootc install to-disk --bootloader none` on a native
+# arm64 runner into a loopback disk, once on the ostree backend and once on
+# the composefs backend, records what /boot holds, and builds an m1n1 blob
+# from the ostree entry with tools/idevice/pinniped-m1n1-blob and a fake
+# m1n1 (filler bytes). Nothing boots, and nothing is published: the only
+# output is the job summary and a log artifact.
+#
+# Manual only. It has not been run yet. Native arm64 replaces the QEMU VM the
+# ticket names: the install does not boot the disk, it only needs an arm64
+# kernel for the loop device, and bootc cannot run under QEMU user emulation
+# (#111). From bootc's source (fb3813dc) the composefs run is expected to
+# fail: validate_bootloader refuses "none" unless the image has an aboot
+# artifact.
+
+on:
+  workflow_dispatch:
+    inputs:
+      image:
+        description: bootc image to install (aarch64)
+        type: string
+        default: quay.io/fedora/fedora-bootc:45
+
+permissions: {}
+
+jobs:
+  install:
+    name: Install with --bootloader none and build a blob
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 60
+    permissions:
+      contents: read
+    env:
+      IMAGE: ${{ inputs.image }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      - name: Pull the image into root's container storage
+        run: |
+          set -euo pipefail
+          sudo podman pull "${IMAGE}"
+          sudo podman run --rm "${IMAGE}" sh -c 'bootc --version; ls /usr/lib/modules/*/'
+
+      - name: Install on the ostree backend
+        run: |
+          set -euo pipefail
+          mkdir -p out
+          truncate -s 10G out/ostree.raw
+          sudo podman run --rm --privileged --pid=host \
+            --security-opt label=type:unconfined_t \
+            -v /dev:/dev -v /var/lib/containers:/var/lib/containers \
+            -v "${PWD}/out:/output" \
+            "${IMAGE}" \
+            bootc install to-disk --bootloader none \
+              --filesystem xfs --via-loopback --generic-image --wipe \
+              /output/ostree.raw 2>&1 | tee out/ostree-install.log
+          sfdisk -l out/ostree.raw | tee -a out/ostree-install.log
+
+      - name: Record /boot and build the blob
+        run: |
+          set -euo pipefail
+          dev=$(sudo losetup --find --show --read-only -P out/ostree.raw)
+          trap 'sudo umount -R mnt/* 2>/dev/null || true; sudo losetup -d "${dev}"' EXIT
+          python3 -c "open('out/m1n1-fake.bin','wb').write(b'\x5a' * 0x4000)"
+          {
+            echo "## ostree backend, --bootloader none"
+            echo
+            echo '```'
+            lsblk -o NAME,SIZE,FSTYPE,PARTLABEL "${dev}"
+            echo '```'
+          } >> "${GITHUB_STEP_SUMMARY}"
+          for part in "${dev}"p*; do
+            name=$(basename "${part}")
+            mkdir -p "mnt/${name}"
+            sudo mount -o ro "${part}" "mnt/${name}" || continue
+            for boot in "mnt/${name}" "mnt/${name}/boot"; do
+              [ -d "${boot}/loader/entries" ] || continue
+              {
+                echo "### ${name}: ${boot#mnt/"${name}"}"
+                echo '```'
+                sudo find "${boot}" -maxdepth 4 -not -path '*/dtb/*' -printf '%M %10s %P\n' | sort -k3
+                echo '```'
+                for e in "${boot}"/loader/entries/*.conf; do
+                  echo "#### $(basename "${e}")"
+                  echo '```'
+                  sudo cat "${e}"
+                  echo '```'
+                done
+              } >> "${GITHUB_STEP_SUMMARY}"
+              for e in "${boot}"/loader/entries/*.conf; do
+                for limit in default 1073741824; do
+                  args=()
+                  [ "${limit}" = default ] || args=(--max-payload "${limit}")
+                  status=0
+                  log=$(sudo python3 tools/idevice/pinniped-m1n1-blob \
+                    --m1n1 out/m1n1-fake.bin --bls-entry "${e}" --boot-dir "${boot}" \
+                    --dtb-glob 'apple/t8015-*.dtb' "${args[@]}" \
+                    -o out/blob.bin --manifest "out/blob-${limit}.json" 2>&1) || status=$?
+                  printf '%s\n' "${log}" > "out/blob-${limit}.log"
+                  {
+                    echo "#### blob, payload limit ${limit}: exit ${status}"
+                    echo '```'
+                    cat "out/blob-${limit}.log"
+                    echo '```'
+                  } >> "${GITHUB_STEP_SUMMARY}"
+                done
+              done
+            done
+          done
+          sudo rm -f out/blob.bin
+
+      - name: Install on the composefs backend (expected to fail)
+        run: |
+          set -euo pipefail
+          truncate -s 10G out/composefs.raw
+          status=0
+          log=$(sudo podman run --rm --privileged --pid=host \
+            --security-opt label=type:unconfined_t \
+            -v /dev:/dev -v /var/lib/containers:/var/lib/containers \
+            -v "${PWD}/out:/output" \
+            "${IMAGE}" \
+            bootc install to-disk --composefs-backend --bootloader none \
+              --filesystem ext4 --via-loopback --generic-image --wipe \
+              /output/composefs.raw 2>&1) || status=$?
+          printf '%s\n' "${log}" > out/composefs-install.log
+          {
+            echo "## composefs backend, --bootloader none: exit ${status}"
+            echo '```'
+            tail -n 20 out/composefs-install.log
+            echo '```'
+          } >> "${GITHUB_STEP_SUMMARY}"
+          rm -f out/composefs.raw
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: always()
+        with:
+          name: idevice-bootc-none-logs
+          path: |
+            out/*.log
+            out/*.json
+          if-no-files-found: ignore
+          retention-days: 14
