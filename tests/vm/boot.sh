@@ -388,7 +388,7 @@ TOML
         exit 1
     fi
     check_user
-    check_paused "${staged_digest}"
+    check_paused "${staged_digest}" "${first_digest}"
 }
 
 # #235, on the switched boot, which always has the guard: its boot unit
@@ -420,11 +420,16 @@ check_guard_queued() {
 # refuses to stage the image rolled back from (FROM). The rolled-back boot
 # runs TARGET, the published image, so this only applies once TARGET ships
 # the guard. The registry is stood in for, so a publish during the run
-# can't change the answer.
+# can't change the answer. Rolling back to the same digest (BACK) isn't a
+# rollback to the guard, so nothing is paused then.
 check_paused() {
-    local from="$1" guard=/usr/libexec/pinniped-os/update-guard out rc
+    local from="$1" back="$2" guard=/usr/libexec/pinniped-os/update-guard out rc
     if ! guest root@127.0.0.1 "test -x ${guard}"; then
         echo "::notice::${target} has no ${guard} yet; not checking the update pause"
+        return
+    fi
+    if [[ "${from}" == "${back}" ]]; then
+        echo "::notice::the new build has the published digest; not checking the update pause"
         return
     fi
     out="$(guest root@127.0.0.1 "cat /var/lib/pinniped-os/updates-paused.json" || true)"

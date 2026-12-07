@@ -230,6 +230,16 @@ class BootHarness(unittest.TestCase):
                 self.assertIn(message, result.stderr)
                 self.assertIn("journalctl -b", calls)
 
+    def test_rollback_to_same_digest(self):
+        # A build with the published digest: the guard sees no rollback and
+        # pauses nothing, so the pause isn't checked.
+        switch = {"VM_SWITCH_TO": SWITCH, "VM_SWITCH_DIGEST": FIRST,
+                  "NEW_DIGEST": FIRST, "GUARD": "1", "FAILURE": "no-pause"}
+        result, calls = self.run_harness(**switch)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("not checking the update pause", result.stdout)
+        self.assertNotIn("update-guard check --registry-digest", calls)
+
     def test_switch_failures(self):
         switch = {"VM_SWITCH_TO": SWITCH, "VM_INSECURE_REGISTRY": "10.0.2.2:5000"}
         for failure, env, message in (
