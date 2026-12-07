@@ -1,0 +1,83 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/Pinniped-OS/factory/tests/hardware/result-schema.yaml",
+  "title": "Pinniped hardware boot-test result",
+  "$comment": "One line of the results ledger. YAML in its JSON subset, checked by ledger.py with schemalite.py. ledger.py adds the rules a schema can't express: levels are monotonic, result agrees with levels, L4 needs the nonce, times are in order.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema", "image_digest", "device_id", "substrate", "runner", "nonce",
+    "nonce_seen_on", "started_at", "finished_at", "target_level",
+    "levels", "result"
+  ],
+  "properties": {
+    "schema": {"const": "pinniped-hw-result/1"},
+    "image_digest": {
+      "description": "The digest of the image under test, the ledger key.",
+      "type": "string",
+      "pattern": "^sha256:[0-9a-f]{64}$"
+    },
+    "image_ref": {"type": "string", "minLength": 1},
+    "device_id": {
+      "description": "A catalogue id for manual and lab runs, or a machine name such as qemu-x86_64 for qemu and emulator runs.",
+      "type": "string",
+      "pattern": "^[a-z0-9][a-z0-9_-]{1,62}$"
+    },
+    "substrate": {
+      "description": "What the image ran on, copied from the catalogue entry for catalogued units. Only hardware records count toward a hardware tag's publish gate.",
+      "enum": ["hardware", "qemu-virt", "qemu-soc"]
+    },
+    "runner": {
+      "description": "manual: a person followed the checklist (#42). qemu: the VM boot gate. emulator: another emulator. lab: an automated harness on real hardware.",
+      "enum": ["manual", "qemu", "emulator", "lab"]
+    },
+    "nonce": {
+      "description": "The 128-bit nonce the test host made for this run, as 32 lower-case hex digits.",
+      "type": "string",
+      "pattern": "^[0-9a-f]{32}$"
+    },
+    "nonce_seen_on": {
+      "description": "The channels where the nonce line was read with the right nonce and digest.",
+      "type": "array",
+      "uniqueItems": true,
+      "items": {"enum": ["serial", "kmsg", "tty1"]}
+    },
+    "started_at": {"$ref": "#/$defs/time"},
+    "finished_at": {"$ref": "#/$defs/time"},
+    "target_level": {"$ref": "#/$defs/level"},
+    "levels": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["L0", "L1", "L2", "L3", "L4", "L5", "L6"],
+      "properties": {
+        "L0": {"$ref": "#/$defs/outcome"},
+        "L1": {"$ref": "#/$defs/outcome"},
+        "L2": {"$ref": "#/$defs/outcome"},
+        "L3": {"$ref": "#/$defs/outcome"},
+        "L4": {"$ref": "#/$defs/outcome"},
+        "L5": {"$ref": "#/$defs/outcome"},
+        "L6": {"$ref": "#/$defs/outcome"}
+      }
+    },
+    "result": {
+      "description": "pass: every level up to the target passed or was skipped, and the target passed. fail: a level up to the target failed. error: the harness broke, which says nothing about the image.",
+      "enum": ["pass", "fail", "error"]
+    },
+    "evidence": {
+      "description": "Where the logs, photos or recordings are kept.",
+      "type": "array",
+      "items": {"type": "string", "minLength": 1}
+    },
+    "notes": {"type": "string"},
+    "prev": {
+      "description": "Set by ledger.py: sha256 of the previous line in the same file, or null on the first line.",
+      "type": ["string", "null"],
+      "pattern": "^sha256:[0-9a-f]{64}$"
+    }
+  },
+  "$defs": {
+    "time": {"type": "string", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$"},
+    "level": {"enum": ["L0", "L1", "L2", "L3", "L4", "L5", "L6"]},
+    "outcome": {"enum": ["pass", "fail", "skip"]}
+  }
+}
