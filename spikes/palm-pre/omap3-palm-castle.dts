@@ -1,0 +1,453 @@
+/*
+ * DRAFT. NEVER BOOTED. Do not flash or boot this on a device without
+ * reading spikes/palm-pre/README.md first.
+ *
+ * Device tree for the Palm Pre ("castle", OMAP3430), written from scratch
+ * for Pinniped-OS/factory#288. The facts in it (bus addresses, GPIO
+ * numbers, rail voltages, key layout) were read from Palm's webOS 1.4.0
+ * kernel patch on top of Linux 2.6.24 (arch/arm/mach-omap3pe/
+ * board-sirloin-3430*.c and the headers they include). No text was copied
+ * from those files or from other device trees. Source and licence notes
+ * are in the README.
+ *
+ * Licence: not decided yet (see the README). An upstream submission would
+ * normally carry "SPDX-License-Identifier: GPL-2.0-only OR MIT".
+ *
+ * Every guess is marked "UNSURE:" so that `grep UNSURE` lists them.
+ * Linux GPIO numbers from the board file are given in comments as
+ * "gpio N"; the cell is bank (N / 32) + 1, line N % 32.
+ *
+ * Only parts with a mainline binding are described here. Parts without
+ * one (touch screen, panel, camera sensor, keyboard backlight, proximity
+ * and light sensors, modem and Bluetooth control lines, fuel gauge) are
+ * listed in the README instead.
+ */
+
+/dts-v1/;
+
+#include "omap34xx.dtsi"
+#include <dt-bindings/input/input.h>
+
+/ {
+	model = "Palm Pre";
+	/* UNSURE: "palm" is not in vendor-prefixes.yaml yet; name proposed. */
+	compatible = "palm,omap3-castle", "ti,omap3430", "ti,omap3";
+
+	chosen {
+		/*
+		 * UNSURE: console on UART3 (serial2). Palm muxes UART3 either
+		 * to balls H20/H21 or onto the USB data pins; which one the
+		 * bootloader leaves active was not checked.
+		 */
+		stdout-path = "serial2:115200n8";
+	};
+
+	memory@80000000 {
+		device_type = "memory";
+		/*
+		 * UNSURE: 256 MB for the Pre. The Pre Plus has 512 MB. The
+		 * bootloader's ATAG_MEM should win if the kernel has
+		 * ARM_ATAG_DTB_COMPAT.
+		 */
+		reg = <0x80000000 0x10000000>;
+	};
+
+	cpus {
+		cpu@0 {
+			cpu0-supply = <&vcc>;
+		};
+	};
+
+	gpio-keys {
+		compatible = "gpio-keys";
+		pinctrl-names = "default";
+		pinctrl-0 = <&gpio_keys_pins>;
+
+		key-volume-up {
+			label = "Volume Up";
+			linux,code = <KEY_VOLUMEUP>;
+			gpios = <&gpio1 24 GPIO_ACTIVE_LOW>;	/* gpio 24 */
+			debounce-interval = <20>;
+		};
+
+		key-volume-down {
+			label = "Volume Down";
+			linux,code = <KEY_VOLUMEDOWN>;
+			gpios = <&gpio1 25 GPIO_ACTIVE_LOW>;	/* gpio 25 */
+			debounce-interval = <20>;
+		};
+
+		key-center {
+			label = "Center";
+			/* UNSURE: Palm used its own KEY_CENTER (232). */
+			linux,code = <KEY_HOMEPAGE>;
+			gpios = <&gpio1 17 GPIO_ACTIVE_LOW>;	/* gpio 17 */
+			debounce-interval = <20>;
+		};
+
+		key-power {
+			label = "Power";
+			/* UNSURE: Palm reported KEY_END for this button. */
+			linux,code = <KEY_POWER>;
+			gpios = <&gpio1 29 GPIO_ACTIVE_LOW>;	/* gpio 29 */
+			debounce-interval = <20>;
+			wakeup-source;
+		};
+
+		switch-slider {
+			label = "Slider";
+			/* Palm SW_SLIDER, "set = slider open"; mapped to SW_KEYPAD_SLIDE. */
+			linux,input-type = <EV_SW>;
+			linux,code = <SW_KEYPAD_SLIDE>;
+			gpios = <&gpio1 27 GPIO_ACTIVE_LOW>;	/* gpio 27 */
+			debounce-interval = <20>;
+			wakeup-source;
+		};
+
+		switch-ringer {
+			label = "Ringer";
+			/*
+			 * UNSURE: Palm SW_RINGER mapped to SW_MUTE_DEVICE. The
+			 * sense may be inverted ("set" meant ringer on for Palm,
+			 * device muted for mainline).
+			 */
+			linux,input-type = <EV_SW>;
+			linux,code = <SW_MUTE_DEVICE>;
+			gpios = <&gpio1 28 GPIO_ACTIVE_LOW>;	/* gpio 28 */
+			debounce-interval = <20>;
+			wakeup-source;
+		};
+	};
+
+	/* The eMMC (moviNAND) supply is fixed at 1.8 V per Palm's MMC code. */
+	vemmc: regulator-vemmc {
+		compatible = "regulator-fixed";
+		/* UNSURE: the board file does not name this rail or its source. */
+		regulator-name = "VEMMC_1V8";
+		regulator-min-microvolt = <1800000>;
+		regulator-max-microvolt = <1800000>;
+		regulator-always-on;
+	};
+
+	wifi_pwrseq: wifi-pwrseq {
+		compatible = "mmc-pwrseq-simple";
+		pinctrl-names = "default";
+		pinctrl-0 = <&wifi_pins>;
+		/* WL_RST_nPWD. UNSURE: active low is read from the "n" in the name. */
+		reset-gpios = <&gpio5 11 GPIO_ACTIVE_LOW>;	/* gpio 139 */
+	};
+};
+
+&omap3_pmx_core {
+	uart3_pins: uart3-pins {
+		pinctrl-single,pins = <
+			OMAP3_CORE1_IOPAD(0x219e, PIN_INPUT_PULLUP | MUX_MODE0)	/* H20 uart3_rx_irrx */
+			OMAP3_CORE1_IOPAD(0x21a0, PIN_OUTPUT | MUX_MODE0)	/* H21 uart3_tx_irtx */
+		>;
+	};
+
+	wifi_pins: wifi-pins {
+		pinctrl-single,pins = <
+			OMAP3_CORE1_IOPAD(0x216a, PIN_OUTPUT | MUX_MODE4)	/* AE3 gpio_139 */
+		>;
+	};
+};
+
+/* On the OMAP3430 the ETK pads (gpio 12 to 29) sit in the core2 block. */
+&omap3_pmx_core2 {
+	keypad_pins: keypad-pins {
+		pinctrl-single,pins = <
+			OMAP3430_CORE2_IOPAD(0x25da, PIN_INPUT_PULLUP | PIN_OFF_WAKEUPENABLE | MUX_MODE4) /* AE10 gpio_13 */
+		>;
+	};
+
+	gpio_keys_pins: gpio-keys-pins {
+		pinctrl-single,pins = <
+			OMAP3430_CORE2_IOPAD(0x25e2, PIN_INPUT_PULLUP | MUX_MODE4)	/* AE13 gpio_17 */
+			OMAP3430_CORE2_IOPAD(0x25f0, PIN_INPUT_PULLUP | MUX_MODE4)	/* AE7 gpio_24 */
+			OMAP3430_CORE2_IOPAD(0x25f2, PIN_INPUT_PULLUP | MUX_MODE4)	/* AF7 gpio_25 */
+			OMAP3430_CORE2_IOPAD(0x25f6, PIN_INPUT_PULLUP | PIN_OFF_WAKEUPENABLE | MUX_MODE4) /* AH7 gpio_27 */
+			/* gpio 28 and 29 have external pull-ups per Palm's mux table. */
+			OMAP3430_CORE2_IOPAD(0x25f8, PIN_INPUT | PIN_OFF_WAKEUPENABLE | MUX_MODE4)	/* AG8 gpio_28 */
+			OMAP3430_CORE2_IOPAD(0x25fa, PIN_INPUT | PIN_OFF_WAKEUPENABLE | MUX_MODE4)	/* AH8 gpio_29 */
+		>;
+	};
+
+	msecure_pins: msecure-pins {
+		pinctrl-single,pins = <
+			OMAP3430_CORE2_IOPAD(0x25ec, PIN_OUTPUT | MUX_MODE4)	/* AF9 gpio_22 */
+		>;
+	};
+};
+
+&gpio1 {
+	pinctrl-names = "default";
+	pinctrl-0 = <&msecure_pins>;
+
+	/*
+	 * UNSURE: Palm's RTC setup drives MSECURE (gpio 22) high so the
+	 * TWL4030 RTC registers can be written. A hog keeps it high always.
+	 */
+	msecure-hog {
+		gpio-hog;
+		gpios = <22 GPIO_ACTIVE_HIGH>;
+		output-high;
+		line-name = "twl4030-msecure";
+	};
+};
+
+&i2c1 {
+	/* Palm's defconfig: CONFIG_I2C_OMAP34XX_HS_BUS1=400 */
+	clock-frequency = <400000>;
+
+	twl: pmic@48 {
+		reg = <0x48>;
+		interrupts = <7>;	/* SYS_NIRQ */
+		interrupt-parent = <&intc>;
+	};
+};
+
+#include "twl4030.dtsi"
+#include "twl4030_omap3.dtsi"
+
+/*
+ * TWL4030 rails, as Palm's power code sets them. The names say what the
+ * board file says each rail feeds. Palm's vaux2 and vaux4 helpers are
+ * called "_30_" but set 2.8 V; the values below follow the code.
+ */
+&vaux1 {
+	/* UNSURE: one rail for both "BT-3.0-VCC" and "WL-3.0-VCC". */
+	regulator-name = "VAUX1_BT_WL_3V0";
+	regulator-min-microvolt = <3000000>;
+	regulator-max-microvolt = <3000000>;
+};
+
+&vaux2 {
+	/* UNSURE: consumer not named in the board files. */
+	regulator-name = "VAUX2_2V8";
+	regulator-min-microvolt = <2800000>;
+	regulator-max-microvolt = <2800000>;
+};
+
+&vaux3 {
+	regulator-name = "VAUX3_WL_RF_1V8";
+	regulator-min-microvolt = <1800000>;
+	regulator-max-microvolt = <1800000>;
+};
+
+&vaux4 {
+	/* UNSURE: consumer not named in the board files. */
+	regulator-name = "VAUX4_2V8";
+	regulator-min-microvolt = <2800000>;
+	regulator-max-microvolt = <2800000>;
+};
+
+&vmmc1 {
+	/* Feeds "VCC-3.0-IO", not the eMMC slot. */
+	regulator-name = "VMMC1_IO_3V0";
+	regulator-min-microvolt = <3000000>;
+	regulator-max-microvolt = <3000000>;
+};
+
+/* Palm's code says VMMC2 is not connected. Left without constraints. */
+
+&vpll2 {
+	/* Feeds the display's SDI link. */
+	regulator-name = "VPLL2_SDI_1V8";
+	regulator-min-microvolt = <1800000>;
+	regulator-max-microvolt = <1800000>;
+};
+
+/* The Pre's keyboard is on a MAX7359, not the TWL4030 keypad block. */
+&twl_keypad {
+	status = "disabled";
+};
+
+&i2c2 {
+	/* Palm's defconfig: CONFIG_I2C_OMAP34XX_HS_BUS2=100 */
+	clock-frequency = <100000>;
+
+	/*
+	 * Camera flash driver. Palm's name is "TPS6105X" at 0x33.
+	 * UNSURE: TPS61050 or TPS61052; no regulator or LED child is given
+	 * because the board file does not say how the outputs are used.
+	 * The camera sensor (VX6852 at 0x10) has no mainline binding.
+	 */
+	flash@33 {
+		compatible = "ti,tps61052";
+		reg = <0x33>;
+	};
+};
+
+&i2c3 {
+	/* Palm's defconfig: CONFIG_I2C_OMAP34XX_HS_BUS3=400 */
+	clock-frequency = <400000>;
+
+	/*
+	 * KXSD9 on retail boards (Palm's DVT3 and later; EVT2 to DVT2 used a
+	 * KXTE9 instead). UNSURE: which boardtype= the retail bootloader
+	 * passes. Its interrupt (gpio 160) is left out: the trigger type is
+	 * not known and the mainline driver does not need it.
+	 */
+	accelerometer@18 {
+		compatible = "kionix,kxsd9";
+		reg = <0x18>;
+		/*
+		 * UNSURE: Palm's translation map swaps X and Y. Palm's axis
+		 * signs may not match the IIO convention.
+		 */
+		mount-matrix = "0", "1", "0",
+			       "1", "0", "0",
+			       "0", "0", "1";
+	};
+
+	/*
+	 * Core navi and gesture-area LEDs. Palm groups D1 and D2 as the
+	 * centre light, D3 as one side and D5 as the other. Palm's comment
+	 * and code disagree on which side is which; this follows the code
+	 * (D3 right, D5 left). UNSURE: currents, clock mode and power
+	 * select are not in the board file, so driver defaults apply.
+	 * Its interrupt (gpio 23) is not part of the lp55xx binding.
+	 */
+	led-controller@32 {
+		compatible = "ti,lp8501";
+		reg = <0x32>;
+		#address-cells = <1>;
+		#size-cells = <0>;
+
+		led@0 {
+			reg = <0>;
+			chan-name = "core_navi_center_1";
+		};
+
+		led@1 {
+			reg = <1>;
+			chan-name = "core_navi_center_2";
+		};
+
+		led@2 {
+			reg = <2>;
+			chan-name = "core_navi_right";
+		};
+
+		led@4 {
+			reg = <4>;
+			chan-name = "core_navi_left";
+		};
+	};
+
+	/*
+	 * Slide-out keyboard. Address 0x70 in 8-bit form in Palm's file.
+	 * Palm's driver and mainline's max7359 decode the FIFO the same way
+	 * (row = bits 0-2, column = bits 3-5), and Palm's keymap index is
+	 * 5 * row + column, so the entries below are MATRIX_KEY(row, col).
+	 * Mainline matches this through the I2C id table; there is no
+	 * schema for it yet.
+	 */
+	keyboard@38 {
+		compatible = "maxim,max7359";
+		reg = <0x38>;
+		pinctrl-names = "default";
+		pinctrl-0 = <&keypad_pins>;
+		interrupt-parent = <&gpio1>;
+		interrupts = <13 IRQ_TYPE_EDGE_FALLING>;	/* gpio 13 */
+		linux,keymap = <
+			MATRIX_KEY(0, 0, KEY_Q)
+			MATRIX_KEY(0, 1, KEY_E)
+			MATRIX_KEY(0, 2, KEY_T)
+			MATRIX_KEY(0, 3, KEY_U)
+			MATRIX_KEY(0, 4, KEY_O)
+			MATRIX_KEY(1, 0, KEY_W)
+			MATRIX_KEY(1, 1, KEY_R)
+			MATRIX_KEY(1, 2, KEY_Y)
+			MATRIX_KEY(1, 3, KEY_I)
+			MATRIX_KEY(1, 4, KEY_P)
+			MATRIX_KEY(2, 0, KEY_S)
+			MATRIX_KEY(2, 1, KEY_F)
+			MATRIX_KEY(2, 2, KEY_H)
+			MATRIX_KEY(2, 3, KEY_K)
+			MATRIX_KEY(2, 4, KEY_BACKSPACE)
+			MATRIX_KEY(3, 0, KEY_A)
+			MATRIX_KEY(3, 1, KEY_D)
+			MATRIX_KEY(3, 2, KEY_G)
+			MATRIX_KEY(3, 3, KEY_J)
+			MATRIX_KEY(3, 4, KEY_L)
+			MATRIX_KEY(4, 0, KEY_Z)
+			MATRIX_KEY(4, 1, KEY_C)
+			MATRIX_KEY(4, 2, KEY_B)
+			MATRIX_KEY(4, 3, KEY_M)
+			MATRIX_KEY(4, 4, KEY_ENTER)
+			MATRIX_KEY(5, 0, KEY_RIGHTALT)
+			MATRIX_KEY(5, 1, KEY_X)
+			MATRIX_KEY(5, 2, KEY_V)
+			MATRIX_KEY(5, 3, KEY_N)
+			MATRIX_KEY(5, 4, KEY_COMMA)
+			MATRIX_KEY(6, 0, KEY_LEFTSHIFT)
+			MATRIX_KEY(6, 1, KEY_0)
+			MATRIX_KEY(6, 2, KEY_SPACE)
+			/* UNSURE: Palm's own KEY_ALT (246, the "opt" key). */
+			MATRIX_KEY(6, 3, KEY_LEFTALT)
+			MATRIX_KEY(6, 4, KEY_DOT)
+		>;
+	};
+};
+
+/* eMMC: Palm sets PBIAS to 1.8 V and never offers 3.0 V on this slot. */
+&mmc1 {
+	vmmc-supply = <&vemmc>;
+	/*
+	 * UNSURE: Palm's slot config says 4 wires but also sets the 8-bit
+	 * capability. 4 is the safe draft value.
+	 */
+	bus-width = <4>;
+	non-removable;
+};
+
+/*
+ * SDIO WLAN. UNSURE: the chip is not named in the board file or defconfig
+ * (the defconfig has a Marvell SDIO CIS workaround). No child node is
+ * given because the mainline Marvell binding does not list older parts.
+ * Palm's slot power hook leaves both WLAN rails alone, so who switches
+ * VAUX1 and VAUX3 is also unknown.
+ */
+&mmc2 {
+	/*
+	 * UNSURE: Palm offers the card only 1.65 to 1.95 V on this slot and
+	 * forces 1.8 V SDIO operation. omap_hsmmc builds its voltage window
+	 * from vmmc, so a 3.0 V VAUX1 here would offer 3.0 V instead.
+	 */
+	vmmc-supply = <&vaux1>;
+	mmc-pwrseq = <&wifi_pwrseq>;
+	bus-width = <4>;
+	non-removable;
+	cap-power-off-card;
+};
+
+&mmc3 {
+	status = "disabled";
+};
+
+/* UART1 carries the modem, UART2 Bluetooth. Neither chip is described. */
+&uart3 {
+	pinctrl-names = "default";
+	pinctrl-0 = <&uart3_pins>;
+};
+
+/*
+ * HDQ/1-Wire master for the DS2784 fuel gauge. Palm's defconfig selects
+ * the 1-Wire protocol. The DS2784 has no mainline driver.
+ */
+&hdqw1w {
+	ti,mode = "1w";
+};
+
+/* MUSB through the TWL4030 ULPI PHY. Palm built it peripheral-only. */
+&usb_otg_hs {
+	interface-type = <0>;
+	usb-phy = <&usb2_phy>;
+	phys = <&usb2_phy>;
+	phy-names = "usb2-phy";
+	mode = <2>;
+	/* UNSURE: VBUS budget not in the board file; 50 (100 mA) as a guess. */
+	power = <50>;
+};
