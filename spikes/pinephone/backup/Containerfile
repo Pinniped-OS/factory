@@ -1,0 +1,14 @@
+# The PinePhone backup card (factory#251): Monk plus a service that, on boot,
+# copies the phone's eMMC onto this card, read-only, and records what it saw.
+# No login, network or serial cable is needed. Not a system to install: its
+# udev rule keeps every eMMC read-only.
+FROM ghcr.io/pinniped-os/monk:45
+
+COPY --chmod=0755 pinephone-backup /usr/libexec/pinephone-backup
+COPY --chmod=0644 pinephone-backup.service /usr/lib/systemd/system/pinephone-backup.service
+COPY --chmod=0644 60-pinephone-emmc-ro.rules /usr/lib/udev/rules.d/60-pinephone-emmc-ro.rules
+COPY --chmod=0644 50-pinephone-backup.toml /usr/lib/bootc/kargs.d/50-pinephone-backup.toml
+
+RUN systemctl enable pinephone-backup.service \
+ && systemctl mask bootc-fetch-apply-updates.timer \
+ && bootc container lint

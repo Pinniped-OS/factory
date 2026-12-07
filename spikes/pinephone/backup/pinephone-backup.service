@@ -1,0 +1,13 @@
+[Unit]
+Description=Copy the PinePhone's eMMC to this card, read-only
+After=local-fs.target bootc-generic-growpart.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/libexec/pinephone-backup
+# The script remounts /sysroot read-write to grow it; keep that to itself.
+PrivateMounts=yes
+TimeoutStartSec=infinity
+
+[Install]
+WantedBy=multi-user.target

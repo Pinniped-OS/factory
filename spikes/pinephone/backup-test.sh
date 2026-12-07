@@ -1,0 +1,100 @@
+#!/usr/bin/env bash
+# Boots the backup card image on QEMU with a stand-in eMMC (a virtio disk with
+# the serial "pinephone-fake-emmc") and checks, from the disks afterwards, that
+# the card holds a copy matching the stand-in, that the stand-in is unchanged,
+# and that a second boot with different contents does not replace the copy.
+# factory#251.
+#
+#   backup-test.sh CARD-IMAGE QEMU-ARM64-U-BOOT-BIN [LOG-DIR]
+#
+# What this cannot test: the PinePhone itself, its eMMC detection (an MMC
+# device and its boot areas), its status light.
+#
+#   TIMEOUT   seconds per boot (default 1800; there is usually no KVM)
+set -euo pipefail
+
+card="${1:?usage: backup-test.sh CARD-IMAGE QEMU-ARM64-U-BOOT-BIN [LOG-DIR]}"
+uboot="${2:?usage: backup-test.sh CARD-IMAGE QEMU-ARM64-U-BOOT-BIN [LOG-DIR]}"
+logs="${3:-backup-test-logs}"
+timeout="${TIMEOUT:-1800}"
+mkdir -p "${logs}"
+
+work="$(mktemp -d "${TMPDIR:-/var/tmp}/backup-test.XXXXXX")"
+trap 'rm -rf "${work}"' EXIT
+
+accel=(-accel "tcg,thread=multi")
+cpu=cortex-a57
+if [[ -w /dev/kvm && "$(uname -m)" == aarch64 ]]; then
+    accel=(-accel kvm)
+    cpu=host
+fi
+
+# Bigger than the image, as a real card is.
+cp --sparse=always "${card}" "${work}/card.raw"
+truncate -s 24G "${work}/card.raw"
+
+# make_emmc FILE: a partitioned disk with some data on it.
+make_emmc() {
+    rm -f "$1"
+    truncate -s 1G "$1"
+    printf 'label: dos\nstart=2048, size=200MiB\n' | sfdisk -q "$1"
+    head -c 100M /dev/urandom | dd of="$1" bs=1M seek=1 conv=notrunc status=none
+}
+
+boot() { # log-name emmc-file
+    local rc=0
+    command timeout "${timeout}" qemu-system-aarch64 \
+        -machine virt "${accel[@]}" -cpu "${cpu}" -smp 4 -m 2048 \
+        -bios "${uboot}" \
+        -drive if=none,id=card,format=raw,file="${work}/card.raw" \
+        -drive if=none,id=emmc,format=raw,file="$2" \
+        -device virtio-blk-device,drive=emmc,serial=pinephone-fake-emmc \
+        -device virtio-blk-device,drive=card \
+        -nic none -display none -monitor none -serial "file:${logs}/$1.log" \
+        -no-reboot || rc=$?
+    grep -a 'pinephone-backup:' "${logs}/$1.log" || true
+    if ((rc != 0)); then
+        echo "QEMU did not power off (exit ${rc}); last lines of the console:" >&2
+        tr -d '\r' < "${logs}/$1.log" | tail -n 60 | cat -v >&2
+        exit 1
+    fi
+}
+
+# fetch NAME: copy a result file off the card's root partition.
+fetch() {
+    local start
+    start="$(sfdisk --json "${work}/card.raw" | jq -r '[.partitiontable.partitions[] | select(.name == "root")][0].start')"
+    rm -f "${work}/$1"
+    debugfs -R "dump /ostree/deploy/default/var/pinephone-backup/$1 ${work}/$1" \
+        "${work}/card.raw?offset=$((start * 512))" >/dev/null 2>&1
+    [[ -f "${work}/$1" ]] || { echo "backup-test: no $1 on the card" >&2; exit 1; }
+}
+
+check_copy() { # expected-sha
+    fetch STATUS
+    cat "${work}/STATUS"
+    grep -q '^OK' "${work}/STATUS" || { fetch log.txt; cat "${work}/log.txt" >&2; exit 1; }
+    fetch emmc.img.zst
+    local got
+    got="$(zstd -q -dc "${work}/emmc.img.zst" | sha256sum | cut -d' ' -f1)"
+    [[ "${got}" == "$1" ]] || { echo "backup-test: the copy does not match the stand-in eMMC" >&2; exit 1; }
+}
+
+make_emmc "${work}/emmc.raw"
+first="$(sha256sum "${work}/emmc.raw" | cut -d' ' -f1)"
+echo "== first boot"
+boot first "${work}/emmc.raw"
+check_copy "${first}"
+[[ "$(sha256sum "${work}/emmc.raw" | cut -d' ' -f1)" == "${first}" ]] || { echo "backup-test: the stand-in eMMC was written to" >&2; exit 1; }
+echo "ok   the copy matches and the stand-in is unchanged"
+for f in log.txt system.txt SHA256SUMS sizes.txt emmc-partition-table.txt emmc-bootloader-offsets.txt dmesg.txt; do
+    fetch "${f}"
+    cp "${work}/${f}" "${logs}/${f}"
+done
+cat "${logs}/system.txt"
+
+make_emmc "${work}/emmc2.raw"
+echo "== second boot, different eMMC contents"
+boot second "${work}/emmc2.raw"
+check_copy "${first}"
+echo "ok   a second boot kept the first copy"

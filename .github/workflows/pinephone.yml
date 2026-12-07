@@ -160,3 +160,65 @@ jobs:
             ${{ runner.temp }}/uboot/uboot.txt
           if-no-files-found: warn
           retention-days: 7
+
+  backup-card:
+    name: Build and test the eMMC backup card
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 90
+    steps:
+      - name: Free disk space
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc \
+            /usr/local/share/boost /opt/hostedtoolcache || true
+          df -h /
+
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      - name: Install the tools
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q --no-install-recommends \
+            qemu-system-arm e2fsprogs fdisk jq podman zstd
+
+      - name: Get Fedora's U-Boot builds
+        run: spikes/pinephone/get-uboot.sh "${RUNNER_TEMP}/uboot"
+
+      - name: Build the backup image and its disk
+        run: |
+          sudo podman build --pull=always -t localhost/pinephone-backup \
+            spikes/pinephone/backup
+          spikes/pinephone/build-image.sh localhost/pinephone-backup "${RUNNER_TEMP}/card.raw" \
+            "${RUNNER_TEMP}/uboot/u-boot-sunxi-with-spl.bin" "${IMAGE}"
+          df -h /
+
+      - name: Back up a stand-in eMMC on QEMU
+        run: |
+          spikes/pinephone/backup-test.sh "${RUNNER_TEMP}/card.raw" \
+            "${RUNNER_TEMP}/uboot/qemu_arm64-u-boot.bin" "${RUNNER_TEMP}/backup-logs"
+
+      # The card as built, not the test's copy. It holds nothing private: it is
+      # the public image plus spikes/pinephone/backup.
+      - name: Compress the card image
+        run: |
+          mkdir -p "${RUNNER_TEMP}/card"
+          zstd -q -T0 -6 "${RUNNER_TEMP}/card.raw" -o "${RUNNER_TEMP}/card/pinephone-backup-card.raw.zst"
+          cp "${RUNNER_TEMP}/uboot/uboot.txt" "${RUNNER_TEMP}/card/"
+          (cd "${RUNNER_TEMP}/card" && sha256sum pinephone-backup-card.raw.zst > SHA256SUMS)
+          ls -l "${RUNNER_TEMP}/card"
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: pinephone-backup-card
+          path: ${{ runner.temp }}/card/
+          compression-level: 0
+          retention-days: 14
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: always()
+        with:
+          name: pinephone-backup-logs
+          path: ${{ runner.temp }}/backup-logs/
+          if-no-files-found: warn
+          retention-days: 7
