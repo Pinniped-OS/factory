@@ -505,7 +505,7 @@ jobs:
         id: rechunk
         if: env.BUILD_TARGET == 'bootc'
         env:
-          CHUNKAH: quay.io/coreos/chunkah:v0.7.1@sha256:a2c6ef1cbf47f0c2360fd3c8e580ada5c809f17b2ffc4b0bff9fa5083b980769
+          CHUNKAH: quay.io/coreos/chunkah:v0.7.1@sha256:71e593421c5de7dcc7c8c5c50e98d3bac572055a76f399f61a491d123c20a523
           PREVIOUS: ${{ matrix.registry }}/${{ matrix.image }}:${{ matrix.tag }}
           PLATFORM: ${{ matrix.platform }}
           DEST: ${{ env.PUSH == 'true' && format('{0}/{1}', matrix.registry, matrix.image) || format('localhost:5000/{0}', matrix.image) }}
