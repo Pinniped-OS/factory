@@ -1,0 +1,14 @@
+# ostree writes /run/ostree/staged-deployment when it stages a deployment
+# (an automatic update, `bootc upgrade` or `bootc switch`) and removes it
+# when the staged deployment is dropped.
+[Unit]
+Description=Watch for a staged update
+Documentation=https://github.com/Pinniped-OS/factory/blob/main/docs/updates.md
+ConditionPathExists=/run/ostree-booted
+
+[Path]
+PathChanged=/run/ostree/staged-deployment
+Unit=pinniped-update-staged.service
+
+[Install]
+WantedBy=multi-user.target

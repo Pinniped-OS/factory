@@ -1,0 +1,23 @@
+# Once per staged deployment, a notification with a Restart button
+# (docs/updates.md). Only in a graphical session: there is no one to
+# notify over SSH or on a text console, where the login message says it.
+[Unit]
+Description=Notify that a Pinniped OS update is ready
+Documentation=https://github.com/Pinniped-OS/factory/blob/main/docs/updates.md
+ConditionPathExists=/run/pinniped-os/staged-update.json
+PartOf=graphical-session.target
+Requisite=graphical-session.target
+After=graphical-session.target
+# Retry a few times if the notification server isn't up yet at login.
+StartLimitIntervalSec=5min
+StartLimitBurst=4
+
+[Service]
+# notify-send waits for the Restart button, which can take hours.
+Type=simple
+ExecStart=/usr/libexec/pinniped-os/update-notify notify
+Restart=on-failure
+RestartSec=20s
+
+[Install]
+WantedBy=graphical-session.target

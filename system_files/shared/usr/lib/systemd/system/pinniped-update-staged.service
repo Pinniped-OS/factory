@@ -1,0 +1,9 @@
+[Unit]
+Description=Record a staged update for the login message and desktop notification
+Documentation=https://github.com/Pinniped-OS/factory/blob/main/docs/updates.md
+ConditionPathExists=/run/ostree-booted
+
+[Service]
+Type=oneshot
+ExecStart=/usr/libexec/pinniped-os/update-notify record
+TimeoutStartSec=5min

@@ -44,6 +44,22 @@ grep -qx "ExecCondition=${guard} check" \
     /usr/lib/systemd/system/bootc-fetch-apply-updates.service.d/20-pinniped-rollback-pause.conf \
     || fail "bootc-fetch-apply-updates.service does not run ${guard} check as its ExecCondition"
 
+# A staged update is announced: login message and desktop notification
+# (#234, docs/updates.md).
+notify=/usr/libexec/pinniped-os/update-notify
+[[ -x "${notify}" ]] || fail "no ${notify}"
+python3 -c 'import ast, sys; ast.parse(open(sys.argv[1]).read())' "${notify}" \
+    || fail "${notify} is not valid Python"
+command -v notify-send >/dev/null || fail "notify-send is missing; ${notify} notifies with it"
+systemctl is-enabled --quiet pinniped-update-staged.path \
+    || fail "pinniped-update-staged.path is not enabled"
+for unit in pinniped-update-notify.path pinniped-update-notify.service; do
+    systemctl --global is-enabled --quiet "${unit}" || fail "user unit ${unit} is not enabled"
+done
+grep -qx "ExecStartPost=-/usr/bin/systemctl start --no-block pinniped-update-staged.service" \
+    /usr/lib/systemd/system/bootc-fetch-apply-updates.service.d/30-pinniped-staged-notice.conf \
+    || fail "bootc-fetch-apply-updates.service does not record the staged update"
+
 for tool in fd file gcc gh git jq make node npm python3 rg ssh unzip zstd; do
     command -v "${tool}" >/dev/null || fail "${tool} is missing from the shared base"
 done
