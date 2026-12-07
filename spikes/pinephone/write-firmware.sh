@@ -110,7 +110,7 @@ else
     if ((present)); then
         echo "The firmware is already at 128 KiB; leaving it"
     else
-        dd if="${fw}" of="${disk}" bs="${SECTOR}" seek="${FW_SECTOR}" conv=notrunc,fsync status=none
+        dd if="${fw}" of="${disk}" bs="${SECTOR}" seek="${FW_SECTOR}" conv=notrunc,fsync status=none  # hw-lint: allow an image file, or a card the user named with ALLOW_BLOCK_DEVICE=1
     fi
 fi
 

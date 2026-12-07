@@ -54,6 +54,16 @@ The firmware ends before the first partition at 1 MiB, so it has 896 KiB from
 `write-firmware.sh` prints the figure and fails when the firmware does not fit,
 so a larger U-Boot shows up as a failing build rather than a corrupted ESP.
 
+## The backup card (factory#251)
+
+`backup/` builds a derived image whose one job is to copy the phone's eMMC onto
+the card, read-only, on boot; see
+[`docs/pinephone-first-boot.md`](../../docs/pinephone-first-boot.md).
+`backup-test.sh CARD-IMAGE QEMU-U-BOOT` boots it on QEMU with a stand-in eMMC
+and checks the copy, that the stand-in is unchanged, that the card's root grew
+to fit it, and that a second boot keeps the first copy. CI publishes the tested
+card image as the artifact `pinephone-backup-card`.
+
 ## What the QEMU test does not prove
 
 QEMU has no Allwinner A64 model. The boot test covers the flow after U-Boot
@@ -73,5 +83,4 @@ spikes/pinephone/check-bls.sh work/pinephone.raw
 spikes/pinephone/boot-test.sh work/pinephone.raw work/uboot/qemu_arm64-u-boot.bin
 ```
 
-Writing `work/pinephone.raw` to a microSD card is #251's runbook, not a step
-here.
+Writing a card is #251's runbook, not a step here.

@@ -35,8 +35,8 @@ mkdisk() {
     mcopy -s -i esp.img esp/EFI ::
     truncate -s 500M "${name}"
     printf 'label: gpt\nstart=2048, size=300M, type=C12A7328-F81F-11D2-BA4B-00A0C93EC93B, name="EFI-SYSTEM"\ntype=B921B045-1DF0-41C3-AF44-4C6F280D3FAE, name="root"\n' | sfdisk -q "${name}"
-    dd if=esp.img of="${name}" bs=512 seek=2048 conv=notrunc status=none
-    dd if=root.img of="${name}" bs=512 seek=$((2048 + 614400)) conv=notrunc status=none
+    dd if=esp.img of="${name}" bs=512 seek=2048 conv=notrunc status=none  # hw-lint: allow a scratch image file made by this test
+    dd if=root.img of="${name}" bs=512 seek=$((2048 + 614400)) conv=notrunc status=none  # hw-lint: allow a scratch image file made by this test
 }
 
 check() { # name expect(ok|fail) disk

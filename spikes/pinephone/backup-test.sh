@@ -33,12 +33,14 @@ fi
 cp --sparse=always "${card}" "${work}/card.raw"
 truncate -s 24G "${work}/card.raw"
 
-# make_emmc FILE: a partitioned disk with some data on it.
+# make_emmc FILE SIZE: a partitioned disk with some data at both ends. Mostly
+# holes, so a big one costs little on disk.
 make_emmc() {
     rm -f "$1"
-    truncate -s 1G "$1"
+    truncate -s "$2" "$1"
     printf 'label: dos\nstart=2048, size=200MiB\n' | sfdisk -q "$1"
-    head -c 100M /dev/urandom | dd of="$1" bs=1M seek=1 conv=notrunc status=none
+    head -c 100M /dev/urandom | dd of="$1" bs=1M seek=1 conv=notrunc status=none  # hw-lint: allow a scratch image file made by this test
+    head -c 1M /dev/urandom >> "$1"
 }
 
 boot() { # log-name emmc-file
@@ -80,11 +82,15 @@ check_copy() { # expected-sha
     [[ "${got}" == "$1" ]] || { echo "backup-test: the copy does not match the stand-in eMMC" >&2; exit 1; }
 }
 
-make_emmc "${work}/emmc.raw"
+# Bigger than the free space in the image's root partition, as the phone's
+# 16 GB eMMC is, so that the copy only fits once the card's root has grown.
+make_emmc "${work}/emmc.raw" 7G
 first="$(sha256sum "${work}/emmc.raw" | cut -d' ' -f1)"
 echo "== first boot"
 boot first "${work}/emmc.raw"
 check_copy "${first}"
+grep -a -q "pinephone-backup: growing the card's root partition" "${logs}/first.log" \
+    || { echo "backup-test: the root partition was not grown, so growing it is untested" >&2; exit 1; }
 [[ "$(sha256sum "${work}/emmc.raw" | cut -d' ' -f1)" == "${first}" ]] || { echo "backup-test: the stand-in eMMC was written to" >&2; exit 1; }
 echo "ok   the copy matches and the stand-in is unchanged"
 for f in log.txt system.txt SHA256SUMS sizes.txt emmc-partition-table.txt emmc-bootloader-offsets.txt dmesg.txt; do
@@ -93,7 +99,7 @@ for f in log.txt system.txt SHA256SUMS sizes.txt emmc-partition-table.txt emmc-b
 done
 cat "${logs}/system.txt"
 
-make_emmc "${work}/emmc2.raw"
+make_emmc "${work}/emmc2.raw" 1G
 echo "== second boot, different eMMC contents"
 boot second "${work}/emmc2.raw"
 check_copy "${first}"

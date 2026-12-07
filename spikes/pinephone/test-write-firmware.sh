@@ -24,7 +24,7 @@ expect_fail() { local n="$1"; shift; if "$@" >"${work}/out.log" 2>&1; then fail 
 # in the 896 KiB between 128 KiB and the first partition at 1 MiB.
 fw=fw.bin
 head -c 524288 /dev/urandom > "${fw}"
-printf 'eGON.BT0' | dd of="${fw}" bs=1 seek=4 conv=notrunc status=none
+printf 'eGON.BT0' | dd of="${fw}" bs=1 seek=4 conv=notrunc status=none  # hw-lint: allow a scratch file made by this test
 
 # A bootc-like disk: GPT, 512 MiB ESP, 510 MiB boot, root. $2 moves the first
 # usable LBA (and with it the first partition) to make a disk too tight.
@@ -41,7 +41,7 @@ mkdisk() {
     } | sfdisk --wipe=always -q "${name}"
     # Something in the first partition, so that the script's "first partition
     # unchanged" check has data to compare.
-    head -c 1000000 /dev/urandom | dd of="${name}" bs=1M seek=100 conv=notrunc status=none
+    head -c 1000000 /dev/urandom | dd of="${name}" bs=1M seek=100 conv=notrunc status=none  # hw-lint: allow a scratch file made by this test
 }
 
 mkdisk good.raw
