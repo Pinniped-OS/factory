@@ -53,10 +53,11 @@ them alone.
 **composefs backend (the Debian lane and the armhf spike).** bootc writes the
 entries itself, and they have no device tree. Checked:
 
-- The Type 1 entry type has only `linux`, `initrd` and `options`
+- The Type 1 entry type has no device-tree field. It writes `title`,
+  `version`, `linux`, `initrd`, `options` and `sort-key`, in that order
   ([`bls_config.rs:57`](https://github.com/bootc-dev/bootc/blob/fb3813dc138cf1273763760755fdf3cb61647785/crates/lib/src/parsers/bls_config.rs#L57),
-  printed at line 143).
-- bootc fills in those three and nothing else
+  printed at lines 129-174).
+- bootc copies only the kernel and initramfs to `/boot`
   ([`boot.rs:995-1006`](https://github.com/bootc-dev/bootc/blob/fb3813dc138cf1273763760755fdf3cb61647785/crates/lib/src/bootc_composefs/boot.rs#L995-L1006)),
   and copies only `vmlinuz` and `initrd` into `/boot/composefs-<id>/`
   (`write_bls_boot_entries_to_disk`, line 731).
@@ -229,7 +230,10 @@ Not checked by a build.
 **Mode.** lk2nd reads `/extlinux/extlinux.conf` from an ext2 partition and
 boots only the `default` label. It accepts `fdt` (alias `devicetree`) and
 `fdtdir` (alias `devicetreedir`), and kernel, initramfs and DTB together must
-fit in 50 MiB, or 128 MiB on msm8960. Checked in
+fit in 50 MiB, or 124 MiB on msm8960. lk2nd's `boot.md` says 128 MiB,
+but the build sets `0x07c00000` (124 MiB) in `lk2nd/project/msm8960.mk:8`
+and `0x03200000` (50 MiB) in `lk2nd/boot/rules.mk:15`, as read for #257
+at lk2nd commit `09fb57ef`. Also see
 [lk2nd's `boot.md`](https://github.com/msm8916-mainline/lk2nd/blob/22e5fd38771dd6ae7372f9d459842fd9c0c4e205/Documentation/boot.md).
 We use `fdt`, naming one file, as [factory#257](https://github.com/Pinniped-OS/factory/issues/257) plans. How lk2nd chooses a file
 under `fdtdir` was not checked.
