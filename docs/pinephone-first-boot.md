@@ -10,8 +10,11 @@ step that boots code on the phone needs Kepler's explicit OK first.
 That the phone's boot ROM runs Fedora's U-Boot from a microSD card at 128 KiB
 (factory#250 could only test the flow after U-Boot, on QEMU), that U-Boot picks
 the right device tree for the board revision, and that the generic `monk:45`
-kernel comes up on the PinePhone's own device tree. The eMMC is never written.
-It is imaged first, read-only, so there is a way back.
+kernel comes up on the PinePhone's own device tree. Then, once that works,
+it installs the image to the eMMC, replacing the Mobian that is there. Before
+anything is written the eMMC is imaged read-only (Step 3), so there is a way
+back. The card boots first, so a bad eMMC install can always be recovered by
+booting from a card.
 
 ## Before starting: what you need
 
@@ -141,11 +144,63 @@ Afterwards: power off, remove the card, and say what happened. If the card was
 the only thing the phone booted from, the eMMC is exactly as it was. Step 3's
 hashes are how to prove that.
 
+## Step 5: install to the eMMC (replaces Mobian)
+
+Only after Step 3's backup is verified and Step 4 shows the card image boots
+to a login. **Kepler says "go" in chat for this step**; nothing here is run
+without it. The boot ROM tries the microSD slot first, so with the card in the
+phone still boots from the card, and a bad eMMC install is undone by booting a
+card and writing the Step 3 backup back.
+
+First, read what Mobian uses from the **backup** (nothing touches the phone):
+
+```bash
+sfdisk -d pinephone-emmc.img
+for sector in 16 256; do
+  echo "sector ${sector}:"; dd if=pinephone-emmc.img bs=512 skip=${sector} count=1 status=none | xxd | head -2
+done      # eGON.BT0 at byte 4 means a bootloader image starts at that sector
+xxd -l 64 pinephone-emmc-boot0.img | head -4   # all zeros means boot0 holds nothing
+```
+
+This says where Mobian's U-Boot lives. If Mobian's bootloader is in `boot0`,
+then writing the image to the eMMC proper leaves it there, and the boot ROM
+may try it before looking at 128 KiB; that is a reason to stop and ask, not to
+write `boot0` (nothing in this plan writes `boot0` or `boot1`).
+
+Boot the card image, then on the phone write the image to the eMMC. The image
+comes over SSH so no 8 GB copy has to fit on the card:
+
+```bash
+emmc=/dev/mmcblk2                      # as found in Step 3
+sudo umount "${emmc}"p* 2>/dev/null; true
+sudo blockdev --setrw "${emmc}"        # only this device, not boot0 or boot1
+ssh user@computer 'cat pinephone.raw' | sudo dd of="${emmc}" bs=4M conv=fsync status=progress
+sync
+```
+
+Check it, without reading anything from the phone you do not need to:
+
+```bash
+sudo ALLOW_BLOCK_DEVICE=1 write-firmware.sh --check "${emmc}" u-boot-sunxi-with-spl.bin   # copy both over first
+sudo sfdisk --verify "${emmc}"
+sudo cmp -n $((8*1024*1024*1024)) "${emmc}" <(ssh user@computer 'cat pinephone.raw')   # the whole 8 GiB image reads back
+sudo blockdev --setro "${emmc}"
+```
+
+Then power off, **take the card out**, power on with serial attached (Step 4's
+capture) and see whether the phone boots from the eMMC. The captured lines
+that matter are the same as Step 4's, plus which device U-Boot booted from.
+
+To undo: boot a card, `blockdev --setrw`, and write `pinephone-emmc.img` back
+with `dd`, then check its hash against Step 3's. The Mobian partition table and
+filesystems come back exactly; `boot0` and `boot1` were never changed.
+
 ## What this does not do
 
-No flashing, no Tow-Boot, no write to the eMMC or its boot partitions, and
-nothing is installed onto the phone. If any step asks for one of those, stop and
-ask.
+No Tow-Boot, no write to the eMMC's `boot0` or `boot1`, no change to the SPI
+(the phone has none), and no write to the eMMC at all before Step 3's backup is
+verified and Kepler has said go to Step 5. If any step asks for more than that,
+stop and ask.
 
 ## Not verified (read this first)
 
@@ -156,4 +211,7 @@ ask.
   be read from here.
 - The eMMC and microSD device names (`mmcblk2` and `mmcblk0`). Check on the
   device.
+- Where Mobian's bootloader is (the eMMC's 8 KiB, 128 KiB, or `boot0`), and
+  whether the boot ROM would pick it over 128 KiB on the eMMC. Step 5 reads it
+  from the backup first.
 - That the phone boots, or only charges, on USB power with a dead battery.
