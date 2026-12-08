@@ -609,8 +609,10 @@ def build(opts):
         detail = ", ".join(
             f"{s['name']} {s['size']}" for s in seg_info if s["kind"] != "m1n1"
         )
+        over = payload - opts.max_payload
         raise BlobError(
-            f"payload is {payload} bytes; m1n1 loads at most {opts.max_payload}. "
+            f"payload is {payload} bytes; m1n1 loads at most {opts.max_payload}, "
+            f"so it is over by {over} bytes ({over / 2**20:.1f} MiB). "
             f"Parts: {detail}. A smaller initramfs is the usual fix."
         )
 
@@ -631,6 +633,8 @@ def build(opts):
             "blob": {
                 "size": len(blob),
                 "payload_size": payload,
+                "max_payload": opts.max_payload,
+                "headroom": opts.max_payload - payload,
                 "sha256": sha256(bytes(blob)),
             },
         }
@@ -704,7 +708,8 @@ def main(argv=None):
     b = manifest["blob"]
     print(f"{b['sha256']}  {opts.output}")
     print(
-        f"{b['size']} bytes, payload {b['payload_size']} of {opts.max_payload}",
+        f"{b['size']} bytes, payload {b['payload_size']} of {b['max_payload']}, "
+        f"headroom {b['headroom']} bytes ({b['headroom'] / 2**20:.1f} MiB)",
         file=sys.stderr,
     )
     return 0

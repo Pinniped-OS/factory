@@ -1,0 +1,295 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: MIT
+"""Report what fills an initramfs, by size (factory#298).
+
+m1n1 loads at most 64 MiB of payload, so the -idevice initramfs has to be
+small. This lists an initramfs's archives, its kernel modules grouped by
+source directory, its firmware grouped by vendor, its other files grouped by
+directory, the largest files, and the dracut modules it was built with. It
+also says how large the initramfs and, with --kernel, the kernel would be as
+the gzip stream pinniped-m1n1-blob writes and as an xz stream m1n1 can read.
+
+dracut does not record which of its modules installed which file, so the
+grouping is by path only.
+
+It reads archives with pinniped-m1n1-blob's own parser (same directory), so
+it accepts what that tool accepts: raw, gzip, xz and zstd cpio archives,
+back to back. Only the Python standard library is used.
+"""
+
+import argparse
+import collections
+import importlib.machinery
+import importlib.util
+import json
+import lzma
+import os
+import struct
+import sys
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+
+
+def _load_blob_tool():
+    path = os.path.join(HERE, "pinniped-m1n1-blob")
+    loader = importlib.machinery.SourceFileLoader("pinniped_m1n1_blob", path)
+    spec = importlib.util.spec_from_loader("pinniped_m1n1_blob", loader)
+    mod = importlib.util.module_from_spec(spec)
+    loader.exec_module(mod)
+    return mod
+
+
+blob = _load_blob_tool()
+
+S_IFMT = 0o170000
+S_IFREG = 0o100000
+DRACUT_MODULES_TXT = ("usr/lib/dracut/modules.txt", "lib/dracut/modules.txt")
+
+
+def cpio_entries(raw):
+    """Yield (name, mode, filesize, data offset) for each newc entry in raw.
+
+    raw is one or more archives back to back, with zero padding between them,
+    as pinniped-m1n1-blob's unpack_initramfs returns them.
+    """
+    p = 0
+    while p < len(raw):
+        if raw[p] == 0:
+            p += 1
+            continue
+        hdr = raw[p : p + 110]
+        if len(hdr) < 110 or hdr[:5] != blob.CPIO_MAGIC:
+            raise blob.BlobError(f"bad cpio header at offset {p}")
+        mode = int(hdr[14:22], 16)
+        filesize = int(hdr[54:62], 16)
+        namesize = int(hdr[94:102], 16)
+        name = raw[p + 110 : p + 110 + namesize - 1].decode("utf-8", "replace")
+        data = (p + 110 + namesize + 3) & ~3
+        p = (data + filesize + 3) & ~3
+        if name == "TRAILER!!!":
+            continue
+        yield name, mode, filesize, data
+
+
+def group_of(name):
+    """Return (class, group) for a path inside the initramfs."""
+    path = name.lstrip("./")
+    parts = path.split("/")
+    if "modules" in parts[:3]:
+        i = parts.index("modules")
+        rest = parts[i + 2 :]  # skip <kver>
+        if rest and rest[0] == "kernel" and len(rest) > 2:
+            sub = rest[1:-1]
+            depth = 3 if sub and sub[0] == "drivers" else 2
+            return "modules", "/".join(sub[:depth])
+        return "modules", "(not under kernel/)"
+    if "firmware" in parts[:3]:
+        i = parts.index("firmware")
+        rest = parts[i + 1 :]
+        return "firmware", rest[0] if len(rest) > 1 else "(top level)"
+    d = parts[:-1]
+    depth = 3 if d[:2] == ["usr", "lib"] else 2
+    return "other", "/".join(d[:depth]) or "/"
+
+
+def xz_for_m1n1(raw):
+    """One xz stream m1n1 can read: one block, LZMA2 only, CRC32 check.
+
+    m1n1's minlzlib (src/minilzlib/xzstream.c, read at AsahiLinux/m1n1
+    1c6e5d89; identical in HoolockLinux/m1n1 d5a10ac5) takes a single stream
+    with a single block, no filter but LZMA2, no size fields in the block
+    header, and compares the block check as a CRC32. liblzma's
+    single-threaded encoder writes exactly that with these settings.
+    """
+    return lzma.compress(
+        raw,
+        format=lzma.FORMAT_XZ,
+        check=lzma.CHECK_CRC32,
+        filters=[{"id": lzma.FILTER_LZMA2, "preset": 9}],
+    )
+
+
+def check_xz_for_m1n1(data):
+    """Raise BlobError unless data is an xz stream shaped as xz_for_m1n1 says."""
+    if data[:6] != blob.XZ_MAGIC:
+        raise blob.BlobError("not an xz stream")
+    if data[6] != 0 or data[7] != 1:
+        raise blob.BlobError("xz check type is not CRC32")
+    bh = data[12:]
+    if (bh[0] + 1) * 4 != 12:
+        raise blob.BlobError("xz block header is not 12 bytes")
+    if bh[1] != 0:
+        raise blob.BlobError("xz block header has extra filters or size fields")
+    if bh[2] != 0x21 or bh[3] != 1:
+        raise blob.BlobError("xz block filter is not LZMA2")
+    if data[-2:] != b"YZ" or data[-4:-2] != data[6:8]:
+        raise blob.BlobError("bad xz stream footer")
+    (backward,) = struct.unpack_from("<I", data, len(data) - 8)
+    index = data[len(data) - 12 - (backward + 1) * 4 :]
+    if index[0] != 0 or index[1] != 1:
+        raise blob.BlobError("xz stream does not hold exactly one block")
+
+
+def compressed_sizes(raw):
+    xz = xz_for_m1n1(raw)
+    check_xz_for_m1n1(xz)
+    return {
+        "raw": len(raw),
+        "gzip": len(blob.gzip_once(raw)),
+        "xz": len(xz),
+    }
+
+
+def report(initramfs_path, kernel_path=None, top=40, compress=True):
+    data = blob.read(initramfs_path)
+    raws, parts = blob.unpack_initramfs(data)
+    files = []
+    archives = []
+    dracut_modules = None
+    for i, (raw, part) in enumerate(zip(raws, parts)):
+        names = []
+        for name, mode, size, off in cpio_entries(raw):
+            names.append(name)
+            if (mode & S_IFMT) != S_IFREG:
+                continue
+            files.append({"name": name, "size": size, "archive": i})
+            if name.lstrip("./") in DRACUT_MODULES_TXT:
+                text = raw[off : off + size].decode("utf-8", "replace")
+                dracut_modules = text.split()
+        arch = dict(part, index=i, uncompressed_size=len(raw))
+        if len(names) <= 20:
+            arch["names"] = names
+        archives.append(arch)
+
+    classes = collections.defaultdict(lambda: {"size": 0, "files": 0})
+    groups = collections.defaultdict(lambda: {"size": 0, "files": 0})
+    ko = 0
+    for f in files:
+        cls, grp = group_of(f["name"])
+        for d in (classes[cls], groups[(cls, grp)]):
+            d["size"] += f["size"]
+            d["files"] += 1
+        if ".ko" in os.path.basename(f["name"]):
+            ko += 1
+
+    out = {
+        "initramfs": {
+            "path": initramfs_path,
+            "size": len(data),
+            "uncompressed_size": sum(len(r) for r in raws),
+            "file_bytes": sum(f["size"] for f in files),
+            "files": len(files),
+            "kernel_modules": ko,
+        },
+        "archives": archives,
+        "classes": dict(classes),
+        "groups": [
+            dict(v, **{"class": c, "group": g})
+            for (c, g), v in sorted(groups.items(), key=lambda kv: -kv[1]["size"])
+        ],
+        "largest": sorted(files, key=lambda f: -f["size"])[:top],
+        "dracut_modules": dracut_modules,
+    }
+    if compress:
+        iraw = b"".join(x + b"\0" * (-len(x) % 4) for x in raws)
+        out["initramfs"]["compressed"] = compressed_sizes(iraw)
+    if kernel_path:
+        kraw, kfmt = blob.unpack_kernel(blob.read(kernel_path))
+        out["kernel"] = dict(blob.kernel_header(kraw), format=kfmt)
+        if compress:
+            out["kernel"]["compressed"] = compressed_sizes(kraw)
+    out["_all_files"] = files
+    return out
+
+
+def mb(n):
+    return f"{n / 1e6:9.2f} MB"
+
+
+def render(r, top_groups=25):
+    lines = []
+    i = r["initramfs"]
+    lines.append(f"initramfs {i['path']}: {i['size']} bytes as stored")
+    lines.append(
+        f"  {i['uncompressed_size']} bytes of cpio, {i['files']} files, "
+        f"{i['kernel_modules']} kernel modules"
+    )
+    for name in ("initramfs", "kernel"):
+        c = r.get(name, {}).get("compressed")
+        if c:
+            lines.append(
+                f"  {name} as m1n1 streams: raw {c['raw']}, gzip -9 {c['gzip']}, "
+                f"xz (LZMA2, CRC32, one block) {c['xz']}"
+            )
+    if "kernel" in r:
+        k = r["kernel"]
+        lines.append(f"  kernel: {k['format']}, {k['page_size']} pages")
+    lines.append("")
+    lines.append("archives:")
+    for a in r["archives"]:
+        lines.append(
+            f"  #{a['index']} {a['format']}: {a['entries']} entries, "
+            f"{a['uncompressed_size']} bytes"
+        )
+        for n in a.get("names", []):
+            lines.append(f"      {n}")
+    lines.append("")
+    lines.append("by class (file bytes, uncompressed):")
+    for cls, v in sorted(r["classes"].items(), key=lambda kv: -kv[1]["size"]):
+        lines.append(f"  {mb(v['size'])}  {v['files']:6d} files  {cls}")
+    for cls in ("modules", "firmware", "other"):
+        rows = [g for g in r["groups"] if g["class"] == cls][:top_groups]
+        if not rows:
+            continue
+        lines.append("")
+        lines.append(f"top {cls} groups:")
+        for g in rows:
+            lines.append(f"  {mb(g['size'])}  {g['files']:6d} files  {g['group']}")
+    lines.append("")
+    lines.append("largest files:")
+    for f in r["largest"]:
+        lines.append(f"  {mb(f['size'])}  {f['name']}")
+    lines.append("")
+    dm = r["dracut_modules"]
+    if dm is None:
+        lines.append("dracut modules: no modules.txt found")
+    else:
+        lines.append(f"dracut modules ({len(dm)}): {' '.join(dm)}")
+    return "\n".join(lines) + "\n"
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(
+        prog="initramfs-report",
+        description="List what fills an initramfs, by size.",
+    )
+    ap.add_argument("initramfs")
+    ap.add_argument("--kernel", help="also report this kernel's compressed sizes")
+    ap.add_argument("--top", type=int, default=40, help="largest files to list")
+    ap.add_argument("--json", help="write the full report as JSON here")
+    ap.add_argument("--paths", help="write every regular file, size and path, here")
+    ap.add_argument(
+        "--no-compress", dest="compress", action="store_false",
+        help="skip the gzip and xz size estimates (they take a while)",
+    )
+    opts = ap.parse_args(argv)
+    try:
+        r = report(opts.initramfs, opts.kernel, opts.top, opts.compress)
+    except blob.BlobError as e:
+        print(f"initramfs-report: {e}", file=sys.stderr)
+        return 1
+    files = r.pop("_all_files")
+    sys.stdout.write(render(r))
+    if opts.json:
+        with open(opts.json, "w", encoding="utf-8") as f:
+            json.dump(r, f, indent=2, sort_keys=True)
+            f.write("\n")
+    if opts.paths:
+        with open(opts.paths, "w", encoding="utf-8") as f:
+            for x in sorted(files, key=lambda x: x["name"]):
+                f.write(f"{x['size']}\t{x['name']}\n")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
