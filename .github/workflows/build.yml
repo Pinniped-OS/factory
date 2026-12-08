@@ -351,6 +351,13 @@ jobs:
   # factory#147: every arch images.toml's [bases.debian] lists must have the
   # bootc stack (ostree, composefs, systemd-boot-efi, dracut) in Debian's
   # archive, so adding an arch without it fails here, before a build.
+  # The Debian lane reports but doesn't block (Kepler's call on #303) until it
+  # has proven itself: its steps may fail, but the jobs finish green and say
+  # what failed in a warning and the job summary. merge_order.py counts every
+  # check, so a red Debian job would hold every pull request. "CI passed"
+  # doesn't need these jobs either. To make the lane blocking, drop the
+  # continue-on-error lines and the report steps, and add both jobs back to
+  # "CI passed".
   debian-packages:
     name: Check the Debian bootc stack
     runs-on: ubuntu-24.04
@@ -359,7 +366,14 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           persist-credentials: false
-      - run: python3 .github/scripts/debian_packages.py
+      - id: check
+        continue-on-error: true
+        run: python3 .github/scripts/debian_packages.py
+      - name: Report (not blocking)
+        if: steps.check.outcome != 'success'
+        run: |
+          echo "::warning::The Debian bootc stack check failed. It doesn't block merging yet; see the log above."
+          echo "**Debian bootc stack check: failed** (not blocking yet). See the log." >> "${GITHUB_STEP_SUMMARY}"
 
   # factory#147: the Debian lane (images.toml entries with base = "debian",
   # matrix.py's debian= line). Builds debian/Containerfile natively per arch
@@ -397,6 +411,8 @@ jobs:
 
       # bootc container lint runs as the last build step.
       - name: Build
+        id: build
+        continue-on-error: true
         uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6.19.2
         with:
           context: .
@@ -427,6 +443,9 @@ jobs:
           cache-to: ${{ (github.event_name == 'push' || github.event_name == 'schedule') && format('type=gha,mode=max,scope={0}', matrix.cache) || '' }}
 
       - name: Load the image into root's container storage
+        id: load
+        if: steps.build.outcome == 'success'
+        continue-on-error: true
         run: |
           set -euo pipefail
           docker buildx prune --all --force > /dev/null
@@ -439,6 +458,9 @@ jobs:
           df -h /
 
       - name: Install QEMU and UEFI firmware
+        id: qemu
+        if: steps.load.outcome == 'success'
+        continue-on-error: true
         run: |
           set -euo pipefail
           sudo apt-get update -q
@@ -457,6 +479,9 @@ jobs:
           fi
 
       - name: Install to a disk with bootc, in a VM
+        id: install
+        if: steps.qemu.outcome == 'success'
+        continue-on-error: true
         env:
           TARGET_IMGREF: ${{ matrix.registry }}/${{ matrix.image }}:${{ matrix.tag }}
         run: |
@@ -467,9 +492,43 @@ jobs:
           sfdisk -l out/disk.raw
 
       - name: Boot the disk under UEFI
+        id: boot
+        if: steps.install.outcome == 'success'
+        continue-on-error: true
         env:
           FIRMWARE: edk2
         run: bash tests/debian/boot-test.sh out/disk.raw out/boot.log
+
+      - name: Report (not blocking)
+        if: always()
+        env:
+          BUILD: ${{ steps.build.outcome }}
+          LOAD: ${{ steps.load.outcome }}
+          QEMU: ${{ steps.qemu.outcome }}
+          INSTALL: ${{ steps.install.outcome }}
+          BOOT: ${{ steps.boot.outcome }}
+          NAME: ${{ matrix.image }}:${{ matrix.tag }} (${{ matrix.arch }})
+        run: |
+          {
+            echo "### Debian lane: ${NAME} (not blocking yet)"
+            echo "| step | outcome |"
+            echo "|---|---|"
+            echo "| build | ${BUILD} |"
+            echo "| load | ${LOAD} |"
+            echo "| QEMU and firmware | ${QEMU} |"
+            echo "| bootc install | ${INSTALL} |"
+            echo "| boot to login | ${BOOT} |"
+          } >> "${GITHUB_STEP_SUMMARY}"
+          if [[ "${BOOT}" == success ]]; then
+            echo "::notice::${NAME} built, installed and booted to a login prompt"
+          else
+            for step in build:"${BUILD}" load:"${LOAD}" qemu:"${QEMU}" install:"${INSTALL}" boot:"${BOOT}"; do
+              if [[ "${step#*:}" == failure ]]; then
+                echo "::warning::${NAME}: the ${step%%:*} step failed. The Debian lane doesn't block merging yet; see the step's log."
+                break
+              fi
+            done
+          fi
 
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: always()
@@ -847,25 +906,19 @@ jobs:
 
   # One check for the ruleset to require, since the build jobs' names come
   # from images.toml. The droidc gate (#45) runs inside the build jobs, the
-  # VM boot gate (#29) in vm-boot and vm-switch, the Debian lane's install
-  # and boot gate (#147) in debian. debian is skipped, and passes, only when
-  # images.toml has no Debian entry.
+  # VM boot gate (#29) in vm-boot and vm-switch. The Debian lane (#147,
+  # debian-packages and debian) reports but isn't needed here yet; see the
+  # comment above debian-packages.
   passed:
     name: CI passed
-    needs: [matrix, signing, merge-order, tags, base, droidc, build, vm-boot, vm-switch, bringup, debian-packages, debian]
+    needs: [matrix, signing, merge-order, tags, base, droidc, build, vm-boot, vm-switch, bringup]
     if: always()
     runs-on: ubuntu-24.04
     steps:
       - env:
           RESULTS: ${{ toJSON(needs.*.result) }}
-          DEBIAN: ${{ needs.debian.result }}
-          DEBIAN_ENTRIES: ${{ contains(needs.matrix.outputs.debian, '"id"') }}
         run: |
           echo "${RESULTS}"
-          if [[ "${DEBIAN}" == skipped && "${DEBIAN_ENTRIES}" == false ]]; then
-            # Drop debian's own "skipped", and no other job's.
-            RESULTS="$(jq -c 'index("skipped") as $i | del(.[$i])' <<< "${RESULTS}")"
-          fi
           if jq -e 'any(. != "success")' <<< "${RESULTS}" > /dev/null; then
             echo "::error::A required job did not pass"
             exit 1

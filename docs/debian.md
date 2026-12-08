@@ -70,7 +70,15 @@ Flathub (no armv7 apps), distrobox and fwupd.
   (OVMF on q35, AAVMF on aarch64 `virt`) with `boot-test.sh`. It passes at
   a login prompt as `pinniped` with `composefs.digest=` on the kernel
   command line and the image's own kernel. KVM when the runner has it,
-  TCG otherwise. Both are part of "CI passed".
+  TCG otherwise.
+
+For now the lane reports but doesn't block. Both jobs finish green even
+when a step fails; the failed step shows in a warning and in the job's
+summary table, and neither job is part of "CI passed". So the daily
+build-failure issues don't cover the Debian lane yet: read the warnings.
+Once the lane has proven itself, drop the `continue-on-error` lines and the
+report steps in `build.yml` and add `debian-packages` and `debian` back to
+"CI passed".
 
 `arm32-spike.yml`, on changes to these files or `images.toml`, weekly and
 by hand, does the same for armhf on an x86_64 runner under QEMU, the
