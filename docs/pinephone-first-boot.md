@@ -21,6 +21,10 @@ the only way to find out why if the card never reaches Linux.
 
 ## Step 1: write the card (on the computer)
 
+Run Step 1 and Step 3 in a shell on the computer itself, not inside a distrobox
+or toolbox: a container does not have the real root access the card needs. From
+a distrobox shell, `host-spawn bash` opens one (`exit` leaves it).
+
 The `pinephone` workflow's `backup-card` job publishes the image it tested as
 the artifact `pinephone-backup-card` (kept 14 days; it holds nothing private):
 
