@@ -31,9 +31,9 @@ Nothing here was booted on a device. Each claim is marked:
 
 ## bootc install without a bootloader
 
-**Status: from source, not run.** The ticket asks for an aarch64 QEMU VM
-run. This environment has no `qemu-system-aarch64` and no KVM, so it was not
-done. [`.github/workflows/idevice-bootc-none.yml`](../.github/workflows/idevice-bootc-none.yml)
+**Status: run once on arm64** ([run 47820930559](https://github.com/Pinniped-OS/factory/actions/runs/47820930559)).
+The ticket asked for an aarch64 QEMU VM run. Nothing here could run one: this
+environment has no `qemu-system-aarch64` and no KVM. [`.github/workflows/idevice-bootc-none.yml`](../.github/workflows/idevice-bootc-none.yml)
 does the install by hand (`workflow_dispatch` only, nothing published) on a
 native arm64 runner instead. The install does not boot the disk, so a VM is
 not needed; bootc cannot run under QEMU user emulation
@@ -188,8 +188,11 @@ It regenerates the initramfs with the command from Fedora's bootc docs
 It then installs that image with `--bootloader none` and builds the blob
 under the default 64 MiB limit. The job fails if the blob is over the limit.
 
-**Status: not run on arm64 yet.** The x86_64 numbers below come from a local
-dry run (see below). The workflow logs everything needed to tune the drop-in:
+**Status: measured on arm64** in
+[run 47968229287](https://github.com/Pinniped-OS/factory/actions/runs/47968229287):
+the -idevice initramfs is 23.3 MB as gzip, and the blob's payload is 45,272,790
+bytes, 20.8 MiB under the limit. The x86_64 numbers below come from an earlier
+local dry run. The workflow logs everything needed to tune the drop-in:
 
 - each initramfs by size, with [`tools/idevice/initramfs-report`](../tools/idevice/initramfs-report);
 - the drop-in's module names, resolved against the kernel;
@@ -314,13 +317,66 @@ smaller than gzip for the -idevice initramfs. pinniped-m1n1-blob still writes
 gzip only. xz is the next lever if the kernel grows. That m1n1 decodes
 Python's xz output is from source, not tried.
 
+#### Booting it in a VM
+
+The workflow also boots the installed -idevice disk in an arm64 QEMU `virt`
+VM ([`tests/idevice/vm-boot.py`](../tests/idevice/vm-boot.py)). The job fails
+unless the boot gets through the initramfs into the deployment.
+
+- **The initramfs is a test-only variant.** The drop-in's `drivers` list is
+  exclusive and has no virtio drivers, so with the shipped initramfs a VM
+  sees no disk. The workflow rebuilds it with the same drop-ins plus
+  [`tests/idevice/99-pinniped-idevice-vm-test.conf`](../tests/idevice/99-pinniped-idevice-vm-test.conf),
+  which adds `virtio_mmio`, `virtio_blk` and `amba-pl011` (the virt
+  machine's UART) to the same list. Its size is in the job summary. It is
+  never used for a blob or for the size gate.
+- **The kernel is the one on the installed disk.** Fedora's vmlinuz is an
+  EFI zboot image with a zstd payload. QEMU 8.2.2, the version Ubuntu 24.04
+  ships, unpacks a zboot image for `-kernel` only if it is gzip
+  (`unpack_efi_zboot_image` in `hw/core/loader.c` at `v8.2.2`). So the
+  script unpacks it to a raw Image with pinniped-m1n1-blob's own parser and
+  boots that directly. No UEFI firmware is involved.
+- **The command line is the BLS entry's** (`root=UUID=… rw ostree=…`), plus
+  `console=ttyAMA0` and `systemd.show_status=1`. The disk is attached with
+  `snapshot=on`, so it stays as installed.
+- **KVM or TCG.** KVM with `-cpu host` if the runner's `/dev/kvm` is usable,
+  otherwise TCG with `-cpu max`. The boot gets 5 minutes with KVM and 45
+  with TCG before it counts as a timeout. The summary says which was used.
+- **What counts as a pass**, read from the serial log:
+  1. systemd's status line for `ostree-prepare-root.service` ("OSTree
+     Prepare OS/") finishing;
+  2. then the initrd starting the switch root (`initrd-switch-root.target`
+     or `.service`, "Switch Root", or systemd's "Switching root.");
+  3. then a line from the real root's systemd after the switch: its welcome
+     banner, a sysinit, basic or multi-user target, or a login prompt.
+
+  An emergency shell (including sulogin's locked-root message, since Fedora
+  bootc locks root), a dracut initqueue timeout, a device timeout, a failed
+  prepare-root or `/sysroot` mount, or a kernel panic before step 3 fails
+  the run. So do a timeout and QEMU exiting early. Problems after step 3
+  belong to the real root, not the initramfs: they are listed as warnings.
+
+What a pass shows: the initramfs's userspace works. That covers systemd,
+udev, the root lookup by UUID, the XFS module, `ostree-prepare-root`
+(composefs, `erofs`, `overlay` and `loop` included) and the switch into the
+deployment. None of the drop-in's `omit_dracutmodules` lines removes
+something that part of the boot needs.
+
+What it cannot show: anything about the Apple hardware drivers. The
+storage path (`nvme-apple`, `apple-rtkit`, `apple-sart`, `apple-dart`,
+`apple-mailbox`), the USB gadget drivers, `samsung_tty` and `simpledrm` are
+in the initramfs, but nothing loads them in a VM. Only real hardware can
+test them. Neither can the VM test the 16K-page kernel A9 to A11 need.
+
 #### Not verified
 
-- Nothing has run on arm64 yet. The arm64 numbers above are an estimate.
-- That the smaller initramfs mounts an ostree deployment. CI checks
-  statically that `ostree-prepare-root`, its unit, `prepare-root.conf`, and
-  the `erofs`, `overlay` and `loop` modules are in it. Nothing boots it, on
-  any machine or VM.
+- The VM boot passed once, under TCG, because the runner has no `/dev/kvm`
+  ([run 47972544865](https://github.com/Pinniped-OS/factory/actions/runs/47972544865)).
+  It took 180 s: `ostree-prepare-root.service` finished, the initrd reached
+  `initrd-switch-root.target`, and Fedora 45's own systemd started. It was
+  stopped before a login prompt, which the check does not require. That shows
+  the test variant, which adds virtio drivers, works. The shipped initramfs
+  differs only by those drivers.
 - That the A11 storage list is complete. It comes from #93's reading of the
   device trees and the NVMe driver. Whether the A11 ANS path needs DART is
   not checked.
