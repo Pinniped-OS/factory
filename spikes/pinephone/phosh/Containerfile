@@ -21,6 +21,8 @@ COPY --chmod=0644 phosh/95-pinephone-test.gschema.override /usr/share/glib-2.0/s
 # initial_session: greetd starts Phosh once without asking, then falls back to
 # the phrog login screen. --unlocked and lock-enabled=false keep a user with no
 # password from meeting a lock screen.
+# kmscon, the text console on tty1, holds the display, so Phosh, which greetd
+# starts on the same terminal, cannot open it ("Device or resource busy").
 RUN set -eux; \
     kver="$(ls /usr/lib/modules)"; \
     missing=""; \
@@ -38,5 +40,6 @@ RUN set -eux; \
     printf '\n[initial_session]\ncommand = "env XDG_SESSION_TYPE=wayland XDG_SESSION_DESKTOP=phosh XDG_CURRENT_DESKTOP=Phosh:GNOME phosh-session"\nuser = "pinniped"\n' >> "$config"; \
     glib-compile-schemas --strict /usr/share/glib-2.0/schemas; \
     systemctl enable pinephone-test-user.service pinephone-phosh-report.service; \
-    systemctl mask bootc-fetch-apply-updates.timer sshd.service sshd.socket; \
+    systemctl mask bootc-fetch-apply-updates.timer sshd.service sshd.socket kmsconvt@tty1.service; \
+    systemctl cat phrog.service; \
     bootc container lint

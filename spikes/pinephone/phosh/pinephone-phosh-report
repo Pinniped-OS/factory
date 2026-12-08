@@ -17,6 +17,14 @@ details() {
         echo "kernel: $(uname -r)"
         echo "--- /dev/dri"
         ls -l /dev/dri
+        echo "--- who has it open"
+        for fd in /proc/[0-9]*/fd/*; do
+            target="$(readlink "${fd}")" || continue
+            [[ "${target}" == /dev/dri/* ]] || continue
+            pid="${fd#/proc/}"
+            pid="${pid%%/*}"
+            echo "${pid} $(cat "/proc/${pid}/comm") ${target}"
+        done
         echo "--- modules"
         lsmod | grep -E 'lima|sun4i|sun8i|sun6i|st7703|goodix|rtw88|axp'
         echo "--- renderer"

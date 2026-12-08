@@ -43,7 +43,8 @@ make_emmc() {
     head -c 1M /dev/urandom >> "$1"
 }
 
-# press_power LOG QEMU-PID: once the copy is under way, press QEMU's power button.
+# press_power LOG QEMU-PID: once the copy is under way, press a power key (on a
+# virtio keyboard) and show what the QEMU monitor answered.
 press_power() {
     while kill -0 "$2" 2>/dev/null; do
         if grep -a -q 'pinephone-backup: copying emmc' "$1"; then
@@ -51,10 +52,11 @@ press_power() {
 import socket, sys, time
 s = socket.socket(socket.AF_UNIX)
 s.connect(sys.argv[1])
-s.sendall(b"system_powerdown\n")
+s.sendall(b"sendkey power\n")
 time.sleep(2)
+print(s.recv(4096).decode(errors="replace"))
 PY
-            echo "pressed the power button during the copy"
+            echo "pressed the power key during the copy"
             return
         fi
         sleep 2
@@ -71,6 +73,7 @@ boot() { # log-name emmc-file [press-power]
         -drive if=none,id=emmc,format=raw,file="$2" \
         -device virtio-blk-device,drive=emmc,serial=pinephone-fake-emmc \
         -device virtio-blk-device,drive=card \
+        -global virtio-mmio.force-legacy=false -device virtio-keyboard-device \
         -nic none -display none -serial "file:${logs}/$1.log" \
         -monitor "unix:${work}/monitor,server=on,wait=off" \
         -no-reboot &
@@ -112,10 +115,16 @@ first="$(sha256sum "${work}/emmc.raw" | cut -d' ' -f1)"
 echo "== first boot"
 boot first "${work}/emmc.raw" press-power
 check_copy "${first}"
-fetch journal.txt
-grep -a -q 'Power key pressed short' "${work}/journal.txt" \
-    || { echo "backup-test: the power button press never arrived, so ignoring it is untested" >&2; exit 1; }
-echo "ok   a power button press during the copy was ignored"
+for f in journal.txt dmesg.txt; do
+    fetch "${f}"
+    cp "${work}/${f}" "${logs}/${f}"
+done
+if ! grep -a -q 'Power key pressed short' "${logs}/journal.txt"; then
+    grep -a -i -E 'input:|system buttons|virtio_input|gpio-keys' "${logs}/journal.txt" >&2 || true
+    echo "backup-test: the power key press never arrived, so ignoring it is untested" >&2
+    exit 1
+fi
+echo "ok   a power key press during the copy was ignored"
 grep -a -q "pinephone-backup: growing the card's root partition" "${logs}/first.log" \
     || { echo "backup-test: the root partition was not grown, so growing it is untested" >&2; exit 1; }
 [[ "$(sha256sum "${work}/emmc.raw" | cut -d' ' -f1)" == "${first}" ]] || { echo "backup-test: the stand-in eMMC was written to" >&2; exit 1; }
