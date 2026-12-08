@@ -5,7 +5,7 @@
   "customManagers": [
     {
       "customType": "regex",
-      "description": "The Fedora bootc base in images.toml: tag plus pinned index digest",
+      "description": "The bases in images.toml, Fedora bootc in [defaults] and Debian in [bases.debian]: tag plus pinned index digest. Each match is its own dependency",
       "managerFilePatterns": ["/^images\\.toml$/"],
       "matchStrings": [
         "base_image = \"(?<depName>[^\"]+)\"\\nrelease = \"(?<currentValue>[^\"]+)\"\\nbase_digest = \"(?<currentDigest>sha256:[a-f0-9]+)\""
@@ -43,6 +43,17 @@
       "matchDepNames": ["quay.io/fedora/fedora-bootc"],
       "groupName": "Fedora bootc base",
       "minimumReleaseAge": null
+    },
+    {
+      "description": "The Debian base moves by digest only: forky is the release word in every Debian tag (docs/tags.md), so a new codename is a deliberate images.toml change, never a Renovate PR",
+      "matchDepNames": ["docker.io/library/debian"],
+      "matchUpdateTypes": ["major", "minor", "patch", "replacement"],
+      "enabled": false
+    },
+    {
+      "description": "One PR per Debian base bump. It rebuilds and boots every Debian arch, armhf in arm32-spike.yml",
+      "matchDepNames": ["docker.io/library/debian"],
+      "groupName": "Debian base"
     },
     {
       "description": "Homebrew releases every few days, each bump is a new seed for every system to download, and brew updates itself anyway: weekly is enough",
