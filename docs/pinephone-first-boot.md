@@ -1,8 +1,8 @@
 # PinePhone: back up the eMMC from a microSD card (runbook)
 
-For factory#251. Steps 1 to 3 were run on Kepler's PinePhone on 2026-12-07 (see
-"Seen on a PinePhone" below); Step 4 has not been. Every step that boots code on
-the phone needs Kepler's explicit OK in chat first.
+For factory#251. Steps 1 to 4 were run on Kepler's PinePhone on 2026-12-07 and
+08 (see "Seen on a PinePhone" below). Every step that boots code on the phone
+needs Kepler's explicit OK in chat first.
 
 The first boot is a card that backs up the eMMC by itself. It needs no serial
 cable, passcode or network. It also answers whether the phone's boot ROM runs
@@ -169,11 +169,16 @@ It needs:
 - Tow-Boot is in `boot0`; sectors 16 and 256 of the main area are empty.
 - The phone's clock was unset (1970 in the real-time clock), so the date in
   `STATUS` is not the real one.
+- The Phosh card boots to Phosh, drawn by `lima` on the Mali-400, and touch
+  works.
+- Wi-Fi does not: `wifi-pwrseq: error -ENOENT: reset control not ready`. From the
+  v7.3 source, `drivers/reset/core.c` rejects the radio's 3-cell `reset-gpios`;
+  Linux master falls back to plain GPIOs there. Not tested.
+- No Bluetooth adapter and no modem appeared.
 
 ## Not verified (read this first)
 
-- The Phosh card on the phone, and Wi-Fi: the radio did not come up when the
-  backup card booted.
+- Audio, suspend, charging and the cameras.
 - Tow-Boot's USB disk and microSD buttons.
 - Writing the backup back to the eMMC.
 - Whether the phone boots on charger power with a flat battery.
