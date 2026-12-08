@@ -1,7 +1,8 @@
 name: m1n1 blob
 
-# Tests for the host-side m1n1 blob builder (#277). Synthetic fixtures only:
-# no m1n1, kernel or Apple file is fetched. Kept out of build.yml so it runs
+# Tests for the host-side m1n1 blob builder (#277), the initramfs size report
+# and the -idevice dracut drop-in (#298). Synthetic fixtures only: no m1n1,
+# kernel or Apple file is fetched. Kept out of build.yml so it runs
 # in seconds and only when these files change.
 
 on:
@@ -9,12 +10,16 @@ on:
     paths:
       - tools/idevice/**
       - tests/test_m1n1_blob.py
+      - tests/test_initramfs_report.py
+      - system_files/platforms/idevice/**
       - .github/workflows/m1n1-blob.yml
   push:
     branches: [main]
     paths:
       - tools/idevice/**
       - tests/test_m1n1_blob.py
+      - tests/test_initramfs_report.py
+      - system_files/platforms/idevice/**
       - .github/workflows/m1n1-blob.yml
   # merge_group takes no paths filter, so batches always run it.
   merge_group:
@@ -34,3 +39,4 @@ jobs:
       # Python 3.12 has no zstd module; the zstd command covers those tests.
       - run: command -v zstd || (sudo apt-get update && sudo apt-get install -y --no-install-recommends zstd)
       - run: python3 -m unittest discover -s tests -p test_m1n1_blob.py -v
+      - run: python3 -m unittest discover -s tests -p test_initramfs_report.py -v

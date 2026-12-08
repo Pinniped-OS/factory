@@ -1,18 +1,27 @@
 name: idevice bootc install without a bootloader
 
-# factory#277. Runs `bootc install to-disk --bootloader none` on a native
-# arm64 runner into a loopback disk, once on the ostree backend and once on
-# the composefs backend, records what /boot holds, and builds an m1n1 blob
-# from the ostree entry with tools/idevice/pinniped-m1n1-blob and a fake
-# m1n1 (filler bytes). Nothing boots, and nothing is published: the only
-# output is the job summary and a log artifact.
+# factory#277 and factory#298. Runs `bootc install to-disk --bootloader none`
+# on a native arm64 runner into a loopback disk and builds m1n1 blobs from the
+# result with tools/idevice/pinniped-m1n1-blob and a fake m1n1 (filler bytes).
 #
-# Manual only. It has not been run yet. Native arm64 replaces the QEMU VM the
-# ticket names: the install does not boot the disk, it only needs an arm64
-# kernel for the loop device, and bootc cannot run under QEMU user emulation
-# (#111). From bootc's source (fb3813dc) the composefs run is expected to
-# fail: validate_bootloader refuses "none" unless the image has an aboot
-# artifact.
+# - The stock image: installed on the ostree backend (blob built for
+#   comparison, over the limit) and on the composefs backend (refused, as
+#   bootc's source says).
+# - The -idevice image (#298): the stock image plus the dracut drop-in in
+#   system_files/platforms/idevice/, with its initramfs regenerated
+#   (tests/idevice/initramfs.Containerfile). Installed on the ostree backend,
+#   and its blob must fit m1n1's default 64 MiB payload limit, or the job
+#   fails.
+#
+# Every initramfs is listed by size with tools/idevice/initramfs-report:
+# stock, a --hostonly rebuild of the stock image (a data point only), the
+# -idevice one, and the -idevice one with its network root parts kept. The
+# drop-in's module names are checked against the kernel and the initramfs.
+#
+# Nothing boots, and nothing is published or pushed: the outputs are the job
+# summary and a log artifact. Manual only. Native arm64 replaces a QEMU VM:
+# the install does not boot the disk, it only needs an arm64 kernel for the
+# loop device, and bootc cannot run under QEMU user emulation (#111).
 
 on:
   workflow_dispatch:
@@ -28,11 +37,12 @@ jobs:
   install:
     name: Install with --bootloader none and build a blob
     runs-on: ubuntu-24.04-arm
-    timeout-minutes: 60
+    timeout-minutes: 120
     permissions:
       contents: read
     env:
       IMAGE: ${{ inputs.image }}
+      IDEVICE_IMAGE: localhost/pinniped-idevice-initramfs:ci
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
@@ -44,7 +54,48 @@ jobs:
           sudo podman pull "${IMAGE}"
           sudo podman run --rm "${IMAGE}" sh -c 'bootc --version; ls /usr/lib/modules/*/'
 
+      # Python 3.12 has no zstd module; Fedora's initramfs and kernel are zstd.
+      - name: Install zstd
+        run: command -v zstd || (sudo apt-get update && sudo apt-get install -y --no-install-recommends zstd)
+
+      - name: List the stock initramfs by size
+        run: |
+          set -euo pipefail
+          mkdir -p out
+          in_image() {
+            sudo podman run --rm -v "${PWD}/out:/out" -v "${PWD}/tests/idevice:/t:ro" \
+              "$1" /t/initramfs-in-image.sh "${@:2}"
+          }
+          in_image "${IMAGE}" export stock
+          # A data point for #298: hostonly in a container build looks at the
+          # runner, not the phone.
+          status=0
+          in_image "${IMAGE}" rebuild stock-hostonly --hostonly || status=$?
+          sudo chown -R "$(id -u):$(id -g)" out
+          cp out/stock/image-info.log out/stock-image-info.log
+          python3 tools/idevice/initramfs-report out/stock/initramfs.img \
+            --kernel out/stock/vmlinuz --json out/stock-initramfs.json \
+            --paths out/stock-initramfs-paths.txt > out/stock-initramfs.log
+          if [ "${status}" -eq 0 ]; then
+            python3 tools/idevice/initramfs-report out/stock-hostonly.img \
+              --json out/stock-hostonly-initramfs.json > out/stock-hostonly-initramfs.log
+          fi
+          {
+            echo "## Stock initramfs"
+            echo
+            echo "<details><summary>initramfs-report (largest first)</summary>"
+            echo
+            echo '```'
+            cat out/stock-initramfs.log
+            echo '```'
+            echo "</details>"
+            echo
+            echo "--hostonly rebuild of the stock image: dracut exit ${status}"
+            echo
+          } >> "${GITHUB_STEP_SUMMARY}"
+
       - name: Install on the ostree backend
+        if: ${{ !cancelled() }}
         run: |
           set -euo pipefail
           mkdir -p out
@@ -60,6 +111,7 @@ jobs:
           sfdisk -l out/ostree.raw | tee -a out/ostree-install.log
 
       - name: Record /boot and build the blob
+        if: ${{ !cancelled() }}
         run: |
           set -euo pipefail
           dev=$(sudo losetup --find --show --read-only -P out/ostree.raw)
@@ -113,6 +165,7 @@ jobs:
           sudo rm -f out/blob.bin
 
       - name: Install on the composefs backend (expected to fail)
+        if: ${{ !cancelled() }}
         run: |
           set -euo pipefail
           truncate -s 10G out/composefs.raw
@@ -134,6 +187,203 @@ jobs:
           } >> "${GITHUB_STEP_SUMMARY}"
           rm -f out/composefs.raw
 
+      - name: Build the -idevice image and list its initramfs
+        if: ${{ !cancelled() }}
+        run: |
+          set -euo pipefail
+          mkdir -p out
+          # A context with only the drop-in: out/ holds disk images by now.
+          ctx=$(mktemp -d)
+          cp -r --parents system_files/platforms/idevice "${ctx}/"
+          sudo podman build -f tests/idevice/initramfs.Containerfile \
+            --build-arg BASE_IMAGE="${IMAGE}" -t "${IDEVICE_IMAGE}" "${ctx}" 2>&1 \
+            | tee out/idevice-build.log
+          in_image() {
+            sudo podman run --rm -v "${PWD}/out:/out" -v "${PWD}/tests/idevice:/t:ro" \
+              "$1" /t/initramfs-in-image.sh "${@:2}"
+          }
+          in_image "${IDEVICE_IMAGE}" export idevice
+          in_image "${IDEVICE_IMAGE}" modules \
+            /usr/lib/dracut/dracut.conf.d/90-pinniped-idevice.conf > out/idevice-modules.txt
+          # What a network root (A7 to A10, #93) would add back.
+          netroot=0
+          in_image "${IDEVICE_IMAGE}" rebuild idevice-netroot \
+            --without 91-pinniped-idevice-no-netroot.conf || netroot=$?
+          sudo chown -R "$(id -u):$(id -g)" out
+          cp out/idevice/image-info.log out/idevice-image-info.log
+          python3 tools/idevice/initramfs-report out/idevice/initramfs.img \
+            --kernel out/idevice/vmlinuz --json out/idevice-initramfs.json \
+            --paths out/idevice-initramfs-paths.txt > out/idevice-initramfs.log
+          if [ "${netroot}" -eq 0 ]; then
+            python3 tools/idevice/initramfs-report out/idevice-netroot.img \
+              --json out/idevice-netroot-initramfs.json > out/idevice-netroot-initramfs.log
+          fi
+
+          # dracut skips a "drivers" name it cannot find, so check each one:
+          # it must be built in or in the initramfs. Then the files ostree's
+          # composefs root needs (a static check, not a mount).
+          problems=()
+          while read -r name file; do
+            case "${file}" in
+              MISSING) problems+=("${name}: not a module of this kernel") ;;
+              "(builtin)") ;;
+              *) grep -q "/${file}\$" out/idevice-initramfs-paths.txt \
+                   || problems+=("${name}: ${file} is not in the initramfs") ;;
+            esac
+          done < out/idevice-modules.txt
+          for f in usr/lib/ostree/ostree-prepare-root usr/lib/ostree/prepare-root.conf \
+                   usr/lib/systemd/system/ostree-prepare-root.service; do
+            grep -qxF "${f}" < <(cut -f2 out/idevice-initramfs-paths.txt) \
+              || problems+=("${f} is not in the initramfs")
+          done
+          : > out/idevice-checks.txt
+          if [ "${#problems[@]}" -gt 0 ]; then
+            printf '%s\n' "${problems[@]}" > out/idevice-checks.txt
+          fi
+          {
+            echo "## -idevice initramfs"
+            echo
+            echo "### Drop-in module names (name, file in the kernel)"
+            echo '```'
+            cat out/idevice-modules.txt
+            echo '```'
+            if [ "${#problems[@]}" -gt 0 ]; then
+              echo "**Problems:**"
+              printf -- '- %s\n' "${problems[@]}"
+            else
+              echo "Every name resolves and is in the initramfs, with ostree-prepare-root and its unit."
+            fi
+            echo
+            echo "Network root variant: dracut exit ${netroot}"
+            echo
+            echo "<details><summary>initramfs-report (largest first)</summary>"
+            echo
+            echo '```'
+            cat out/idevice-initramfs.log
+            echo '```'
+            echo "</details>"
+            if [ -f out/idevice-netroot-initramfs.log ]; then
+              echo
+              echo "<details><summary>initramfs-report, with the network root parts</summary>"
+              echo
+              echo '```'
+              cat out/idevice-netroot-initramfs.log
+              echo '```'
+              echo "</details>"
+            fi
+            echo
+          } >> "${GITHUB_STEP_SUMMARY}"
+
+      - name: Install the -idevice image and build its blob
+        if: ${{ !cancelled() }}
+        run: |
+          set -euo pipefail
+          # Room on the runner: the stock disk is done with.
+          rm -f out/ostree.raw out/composefs.raw
+          truncate -s 10G out/idevice.raw
+          sudo podman run --rm --privileged --pid=host \
+            --security-opt label=type:unconfined_t \
+            -v /dev:/dev -v /var/lib/containers:/var/lib/containers \
+            -v "${PWD}/out:/output" \
+            "${IDEVICE_IMAGE}" \
+            bootc install to-disk --bootloader none \
+              --filesystem xfs --via-loopback --generic-image --wipe \
+              /output/idevice.raw 2>&1 | tee out/idevice-install.log
+          dev=$(sudo losetup --find --show --read-only -P out/idevice.raw)
+          trap 'sudo umount -R mnt-idevice/* 2>/dev/null || true; sudo losetup -d "${dev}"' EXIT
+          python3 -c "open('out/m1n1-fake.bin','wb').write(b'\x5a' * 0x4000)"
+          entry="" boot=""
+          for part in "${dev}"p*; do
+            name=$(basename "${part}")
+            mkdir -p "mnt-idevice/${name}"
+            sudo mount -o ro "${part}" "mnt-idevice/${name}" || continue
+            for b in "mnt-idevice/${name}" "mnt-idevice/${name}/boot"; do
+              for e in "${b}"/loader/entries/*.conf; do
+                [ -e "${e}" ] || continue
+                entry=${e} boot=${b}
+              done
+            done
+          done
+          if [ -z "${entry}" ]; then
+            echo "::error::no BLS entry found on the -idevice disk"
+            exit 1
+          fi
+          sudo cat "${entry}" | tee out/idevice-bls-entry.conf
+          # The gate: m1n1's default 64 MiB payload limit.
+          status=0
+          log=$(sudo python3 tools/idevice/pinniped-m1n1-blob \
+            --m1n1 out/m1n1-fake.bin --bls-entry "${entry}" --boot-dir "${boot}" \
+            --dtb-glob 'apple/t8015-*.dtb' \
+            -o out/idevice-blob.bin --manifest out/idevice-blob.json 2>&1) || status=$?
+          printf '%s\n' "${log}" > out/idevice-blob.log
+          if [ "${status}" -ne 0 ]; then
+            # Over the limit: build again without it, for the numbers.
+            log=$(sudo python3 tools/idevice/pinniped-m1n1-blob \
+              --m1n1 out/m1n1-fake.bin --bls-entry "${entry}" --boot-dir "${boot}" \
+              --dtb-glob 'apple/t8015-*.dtb' --max-payload 1073741824 \
+              -o out/idevice-blob.bin --manifest out/idevice-blob.json 2>&1) || true
+            printf '%s\n' "--- again with --max-payload 1073741824" "${log}" >> out/idevice-blob.log
+          fi
+          sudo rm -f out/idevice-blob.bin
+          sudo chown -R "$(id -u):$(id -g)" out
+          echo "${status}" > out/idevice-blob.status
+
+          # Sizes, all in bytes. The xz column is what m1n1's xz path would
+          # take (one block, LZMA2, CRC32), computed by initramfs-report; the
+          # blob tool writes gzip.
+          row() {
+            [ -f "$2" ] || { echo "| $1 | not built | | | | |"; return; }
+            jq -r --arg n "$1" '[$n, .initramfs.size, .initramfs.compressed.raw,
+                .initramfs.compressed.gzip, .initramfs.compressed.xz,
+                "\(.initramfs.kernel_modules) modules, \(.classes.firmware.size // 0) bytes of firmware"]
+              | "| " + (map(tostring) | join(" | ")) + " |"' "$2"
+          }
+          {
+            echo "## -idevice blob (ostree backend): payload limit check exit ${status}"
+            echo
+            echo "| initramfs | as stored | cpio | gzip -9 | xz | contents |"
+            echo "|---|---|---|---|---|---|"
+            row stock out/stock-initramfs.json
+            row "stock, --hostonly" out/stock-hostonly-initramfs.json
+            row -idevice out/idevice-initramfs.json
+            row "-idevice with network root" out/idevice-netroot-initramfs.json
+            echo
+            jq -r '"Kernel: \(.kernel.format), \(.kernel.page_size) pages. Raw \(.kernel.compressed.raw), gzip -9 \(.kernel.compressed.gzip), xz \(.kernel.compressed.xz)."' out/idevice-initramfs.json
+            echo
+            if [ -f out/idevice-blob.json ]; then
+              jq -r '.blob | "Payload \(.payload_size) of \(.max_payload) bytes: headroom \(.headroom) bytes (\(.headroom / 1048576 * 10 | floor / 10) MiB)."' out/idevice-blob.json
+              echo
+              jq -r --slurpfile r out/idevice-initramfs.json '
+                ($r[0].kernel.compressed) as $k | ($r[0].initramfs.compressed) as $i
+                | (.blob.payload_size - $k.gzip - $i.gzip + $k.xz + $i.xz) as $xz
+                | "With xz for kernel and initramfs (estimate, not built): payload \($xz), headroom \(.blob.max_payload - $xz)."' out/idevice-blob.json
+              echo
+              echo "| part | size |"
+              echo "|---|---|"
+              jq -r '.segments[] | select(.kind != "m1n1") | "| \(.name) | \(.size) |"' out/idevice-blob.json
+            fi
+            echo
+            echo '```'
+            cat out/idevice-blob.log
+            echo '```'
+          } >> "${GITHUB_STEP_SUMMARY}"
+
+      - name: Fail unless the -idevice blob fits and its checks passed
+        if: ${{ !cancelled() }}
+        run: |
+          set -euo pipefail
+          fail=0
+          if [ -s out/idevice-checks.txt ]; then
+            while read -r line; do echo "::error::${line}"; done < out/idevice-checks.txt
+            fail=1
+          fi
+          status=$(cat out/idevice-blob.status 2>/dev/null || echo missing)
+          if [ "${status}" != 0 ]; then
+            echo "::error::pinniped-m1n1-blob with the default 64 MiB limit: ${status}"
+            fail=1
+          fi
+          exit "${fail}"
+
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: always()
         with:
@@ -141,5 +391,7 @@ jobs:
           path: |
             out/*.log
             out/*.json
+            out/*.txt
+            out/*.conf
           if-no-files-found: ignore
           retention-days: 14

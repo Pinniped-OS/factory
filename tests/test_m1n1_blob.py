@@ -346,6 +346,25 @@ class Sizes(Base):
             self.fx.args("--max-payload", str(limit - 1)), "m1n1 loads at most"
         )
 
+    def test_headroom_in_manifest(self):
+        _, man = build(self.fx.args())
+        b = man["blob"]
+        self.assertEqual(b["max_payload"], 64 * 1024 * 1024)
+        self.assertEqual(b["headroom"], b["max_payload"] - b["payload_size"])
+        _, man = build(self.fx.args("--max-payload", str(b["payload_size"])))
+        self.assertEqual(man["blob"]["headroom"], 0)
+
+    def test_over_limit_says_by_how_much(self):
+        _, man = build(self.fx.args())
+        limit = man["blob"]["payload_size"] - 1000
+        with self.assertRaises(blob_mod.BlobError) as cm:
+            build(self.fx.args("--max-payload", str(limit)))
+        msg = str(cm.exception)
+        self.assertIn("over by 1000 bytes", msg)
+        # Every part but m1n1 is listed with its size.
+        for s in man["segments"][1:]:
+            self.assertIn(f"{s['name']} {s['size']}", msg)
+
     def test_default_limit_is_64_mib(self):
         self.assertEqual(blob_mod.MAX_PAYLOAD, 64 * 1024 * 1024)
 
@@ -386,7 +405,9 @@ class Checksums(Base):
             digest = hashlib.sha256(f.read()).hexdigest()
         self.assertEqual(r.stdout.split()[0], digest)
         with open(self.fx.out + ".json", encoding="utf-8") as f:
-            self.assertEqual(json.load(f)["blob"]["sha256"], digest)
+            man = json.load(f)
+        self.assertEqual(man["blob"]["sha256"], digest)
+        self.assertIn(f"headroom {man['blob']['headroom']} bytes", r.stderr)
 
     def test_cli_error_exits_1(self):
         r = subprocess.run(

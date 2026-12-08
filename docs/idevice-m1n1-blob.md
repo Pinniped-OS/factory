@@ -37,8 +37,9 @@ done. [`.github/workflows/idevice-bootc-none.yml`](../.github/workflows/idevice-
 does the install by hand (`workflow_dispatch` only, nothing published) on a
 native arm64 runner instead. The install does not boot the disk, so a VM is
 not needed; bootc cannot run under QEMU user emulation
-([factory#111](https://github.com/Pinniped-OS/factory/issues/111)). It has
-not been run yet.
+([factory#111](https://github.com/Pinniped-OS/factory/issues/111)). It ran
+once for #277 (run 47820930559, recorded on that issue); this section
+predates that run.
 
 Read at bootc `main`
 [`fb3813dc`](https://github.com/bootc-dev/bootc/tree/fb3813dc138cf1273763760755fdf3cb61647785).
@@ -162,6 +163,175 @@ Apple USB device support
 ([kernel-config-apple-a-series.md](kernel-config-apple-a-series.md),
 [factory#274](https://github.com/Pinniped-OS/factory/issues/274)). Both are
 outside this ticket. The 1 GiB decompression limit is not a problem.
+
+### A smaller initramfs
+
+[factory#298](https://github.com/Pinniped-OS/factory/issues/298). On arm64,
+#277's run measured the stock initramfs at 101,576,479 bytes as gzip, against
+a 21,802,906-byte kernel and a 67,108,864-byte limit. The fix is a dracut
+drop-in for -idevice images:
+
+- [`90-pinniped-idevice.conf`](../system_files/platforms/idevice/usr/lib/dracut/dracut.conf.d/90-pinniped-idevice.conf)
+  keeps the kernel modules and dracut modules listed below.
+- [`91-pinniped-idevice-no-netroot.conf`](../system_files/platforms/idevice/usr/lib/dracut/dracut.conf.d/91-pinniped-idevice-no-netroot.conf)
+  also drops the network root parts. It is a separate file so that a
+  network-root build can leave it out.
+
+No image uses them yet. There is no -idevice overlay, and an overlay would
+need to regenerate the initramfs after copying them in.
+[`idevice-bootc-none.yml`](../.github/workflows/idevice-bootc-none.yml) builds
+a test image from the base image with the drop-ins
+([`tests/idevice/initramfs.Containerfile`](../tests/idevice/initramfs.Containerfile)).
+It regenerates the initramfs with the command from Fedora's bootc docs
+(`dracut -vf /usr/lib/modules/$kver/initramfs.img "$kver"`, from
+[initramfs.adoc](https://gitlab.com/fedora/bootc/docs/-/blob/main/modules/ROOT/pages/initramfs.adoc)).
+It then installs that image with `--bootloader none` and builds the blob
+under the default 64 MiB limit. The job fails if the blob is over the limit.
+
+**Status: not run on arm64 yet.** The x86_64 numbers below come from a local
+dry run (see below). The workflow logs everything needed to tune the drop-in:
+
+- each initramfs by size, with [`tools/idevice/initramfs-report`](../tools/idevice/initramfs-report);
+- the drop-in's module names, resolved against the kernel;
+- the blob's parts and headroom, which pinniped-m1n1-blob now writes as
+  `blob.headroom` in its JSON report.
+
+#### hostonly or an explicit list
+
+From dracut's source and man page (dracut-ng tag `111`, the version in
+`fedora-bootc:45`, and `main`), the answer is an explicit list:
+
+- hostonly includes what the machine running dracut needs. In a container
+  build, that machine is the CI runner, not the phone. The base image sets
+  `hostonly=no` for this reason (`20-bootc-base.conf`). The workflow logs the
+  size of one `--hostonly` rebuild as a data point only.
+- `add_drivers` only adds to the generic set.
+- Only a non-empty `drivers` list skips the generic set. That set is every
+  block, USB host, PCI, clock, PHY, crypto and filesystem driver, and their
+  firmware (`if [[ -z $drivers ]]` in `modules.d/70kernel-modules/module-setup.sh`).
+
+#### What is kept
+
+| Need | How |
+| --- | --- |
+| ostree root setup, composefs | `ostree` and `bootc` dracut modules (the base image adds them); `erofs`, `overlay` and `loop` for composefs, enabled in `fedora-bootc:45`'s `prepare-root.conf` |
+| Root filesystem | `xfs` (bootc's default here) and `ext4` (built in) |
+| A11 internal storage (#93) | `nvme-apple`, `apple-mailbox`, `apple-rtkit`, `apple-sart`, `apple-dart` |
+| USB device mode | `dwc2`, `libcomposite`, and the NCM, ECM, ACM and mass storage gadget functions |
+| Console | `simpledrm` (the bootloader's framebuffer) and `samsung_tty` (the UART). Fedora's aarch64 config builds both in, as far as checked here; the CI module check confirms it on each run |
+| Other | `pinctrl-apple-gpio`; `apple_wdt`, in case the boot chain leaves the watchdog running |
+
+#### What is dropped, and why
+
+| Dropped | Why |
+| --- | --- |
+| The generic kernel module set and its firmware | Replaced by the list above. This holds every GPU, Wi-Fi, Ethernet, SCSI, MMC and other platforms' driver and their firmware. |
+| `plymouth`, `drm` | No splash screen. The console is simpledrm. |
+| `lvm`, `dm`, `mdraid`, `dmraid`, `multipath`, `btrfs` | The install makes one XFS root, with none of these. |
+| `crypt` and its relatives, Clevis, `tpm2-tss`, `fido2`, `pkcs11`, `fips`, `nss-softokn` | No disk encryption on these devices (#93: not working), and no FIPS mode. |
+| `virtiofs`, `qemu`, `iscsi`, `fcoe`, `nvmf`, `cifs`, live-image modules | Virtual machine, data-centre and live media. |
+| File 91 only: `network` and its back ends, `kernel-network-modules`, `nfs`, `nbd` | See below. Delete file 91 to keep them. |
+| `i18n` | Fedora's `01-dist.conf` sets `i18n_install_all=yes`, which copies every console keymap and font (about 3 MB). There is no keyboard to map. |
+| `qcom-adsp`, `bluetooth`, `pcmcia`, `resume`, `rngd`, `memstrack`, `biosdevname`, `ssh-client`, `walinuxagent` | Other hardware and services. |
+
+On the network root: A7 to A10 have no usable internal storage, so their root
+would come from the host over USB gadget networking (#93; inferred, not
+tried). That cannot work from this initramfs today, for two reasons. Nothing
+in it sets up a configfs gadget, so the gadget modules load but give no link.
+And Fedora's `dwc2` lacks the Apple glue that Hoolock's kernel carries. Until
+both are fixed, the network stack is dead weight, and a large one:
+NetworkManager, the NFS client, and every wired Ethernet driver with its
+firmware. A network-root build would need a gadget setup hook and a much
+narrower driver list (for example `hostonly_nics` or an explicit list), not
+dracut's defaults.
+
+#### Options checked against dracut's documentation
+
+These are checked against `man/dracut.conf.5.adoc` and `dracut.sh` at tag
+`111` and on `main`:
+
+- `drivers+=`: "exclusively include" these kernel modules. From source,
+  dracut installs them without checking that they exist (`instmods $drivers`),
+  so a wrong name drops out with no error. The workflow resolves every name
+  with `modinfo` in the image. It fails on a name that is neither built in
+  nor in the new initramfs.
+- `filesystems+=`: "exclusively include" these filesystem modules. From
+  source, this list is checked (`instmods -c`), so a missing one stops the
+  build.
+- `omit_dracutmodules+=`: the man page warns that dracut cannot always tell
+  when an omitted module was needed. From source, an omit beats an add. If a
+  module in `add_dracutmodules` (here `ostree`, `bootc`, `systemd-initrd`
+  and the others from `20-bootc-base.conf`) needs an omitted one, dracut
+  prints "Module ... cannot be installed" and exits 1. A missing dependency of
+  a module dracut only picked by itself is skipped with an error line.
+- `hostonly`, `add_drivers`: as described above.
+
+#### Measured so far: an x86_64 dry run
+
+No arm64 image was on the workstation, and pulling one was not allowed. So
+dracut ran in the `quay.io/fedora/fedora-bootc:45` x86_64 image already there
+(dracut 111, ostree 2026.4, bootc 1.17.1, kernel 7.3.6), with the drop-ins
+mounted in, through `podman run`. No image was built or pulled. dracut
+exited 0, and the new initramfs's `modules.txt` lists all six modules the
+base image adds. dracut logs one error, "installing '/root' to '/root'"; a
+rebuild with no drop-ins logs the same line and also exits 0, so it is not
+from the drop-ins. These sizes leave
+out the 17.4 MB x86 microcode archive, which arm64 does not have:
+
+| initramfs (x86_64) | files | kernel modules | cpio bytes | gzip -9 | xz |
+| --- | --- | --- | --- | --- | --- |
+| stock | 2,883 | 1,063 | 169,338,880 | 103,347,840 | 90,692,644 |
+| -idevice, with network root (file 91 left out) | 940 | 386 | 107,197,952 | 59,810,188 | 51,003,124 |
+| -idevice | 418 | 65 | 55,330,816 | 25,340,237 | 19,694,576 |
+
+The stock x86_64 gzip size (103.3 MB) is close to #277's arm64 one
+(101.6 MB). In the -idevice initramfs, most of what is left is systemd and
+its libraries, OpenSSL's libcrypto, glib (for ostree-prepare-root), bash,
+bootc's `initramfs-setup` (1.2 MB), the XFS module and fsck tools, and `vi`
+(1.9 MB, from Fedora's `install_optional_items` for the rescue shell). The
+stock image's extra 4-entry gzip archive (`/dev/random`, `/dev/urandom`) is
+not in the regenerated one. Nothing suggests this matters, since devtmpfs
+provides both, but it is not checked.
+
+**Estimate, not measured on arm64:** about 25 to 28 MB of gzip initramfs.
+With the 21.8 MB kernel and 0.17 MB of DTBs, that is a payload of about 47 to
+50 MB, leaving about 17 to 20 MB of headroom under 67,108,864 bytes. The
+reasoning: the drop-in removes the same parts on both architectures, the
+stock sizes match within 2%, and the arm64 userspace should be about the same
+size. The network root variant would not fit with gzip (about 60 MB of
+initramfs plus the kernel).
+
+#### Compression
+
+m1n1 reads gzip and xz streams (`payload.c`, read at Asahi `1c6e5d89`). Its
+xz decoder, minlzlib (`src/minilzlib/xzstream.c`, the same in Hoolock's
+fork), takes one stream with one block, no filter but LZMA2 (so no BCJ), no
+size fields in the block header, and compares the block check as a CRC32.
+Python's `lzma` writes that shape with `check=CHECK_CRC32` and an LZMA2-only
+filter chain. `initramfs-report` builds such a stream, checks its shape
+(*tested*), and reports its size next to gzip. In the dry run, xz was 22%
+smaller than gzip for the -idevice initramfs. pinniped-m1n1-blob still writes
+gzip only. xz is the next lever if the kernel grows. That m1n1 decodes
+Python's xz output is from source, not tried.
+
+#### Not verified
+
+- Nothing has run on arm64 yet. The arm64 numbers above are an estimate.
+- That the smaller initramfs mounts an ostree deployment. CI checks
+  statically that `ostree-prepare-root`, its unit, `prepare-root.conf`, and
+  the `erofs`, `overlay` and `loop` modules are in it. Nothing boots it, on
+  any machine or VM.
+- That the A11 storage list is complete. It comes from #93's reading of the
+  device trees and the NVMe driver. Whether the A11 ANS path needs DART is
+  not checked.
+- The kernel itself. Fedora's kernel uses 4K pages, and A9 to A11 need 16K
+  pages. A 16K-page kernel is out of scope for #298 (see
+  [kernel-config-apple-a-series.md](kernel-config-apple-a-series.md) and
+  #93). It also needs Hoolock's USB patches, which would bring their own
+  module names for the PHY and `dwc2` glue; add them to `drivers` then.
+- Fedora updates can move files between dracut modules. The module-name
+  check and the size limit check catch the effect, but only when the
+  workflow runs.
 
 ### Use
 
@@ -306,15 +476,18 @@ an A11 to boot, test this before anyone looks at U-Boot.
 
 ## Gaps
 
-- No `bootc install` was run, on either backend. The workflow exists but has
-  not run. The `/boot` layout and the composefs refusal are from source.
+- When this page was written, no `bootc install` had run. #277's run
+  (47820930559) later confirmed the ostree install and the composefs
+  refusal; see that issue.
 - No blob was booted. That m1n1 accepts the layout is read from its parser,
   not tried. The test-side walker was written from the same reading, so it
   checks the script against our understanding, not against m1n1.
 - The `zstd` command fallback (for Python before 3.14) is only exercised in
   CI; the workstation had Python 3.14 and no `zstd` command.
-- The blob from a real Fedora deployment is over the 64 MiB limit; no small
-  initramfs exists yet.
+- The blob from a real Fedora deployment is over the 64 MiB limit with the
+  stock initramfs. The -idevice drop-in ([A smaller initramfs](#a-smaller-initramfs))
+  has been dry-run on x86_64 only; its arm64 blob size is an estimate until
+  the workflow runs.
 - The fetch-before-boot flow, the host's two-blob store and any signed
   manifest are a design, not code.
 - That the 16 KiB end alignment holds for `m1n1.bin` (pongoOS) as well as
