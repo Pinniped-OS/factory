@@ -1,0 +1,33 @@
+# The PinePhone Phosh test card (factory#251): Hooded, logged straight in as a
+# test user, to see what the phone's screen, touch and radios do. Not a system
+# to keep: the user has no password, and it never updates itself. Its udev rule
+# keeps the eMMC read-only, so Mobian stays as it is.
+#
+# Build with spikes/pinephone as the context:
+#   podman build -f phosh/Containerfile .
+FROM ghcr.io/pinniped-os/hooded:45
+
+COPY --chmod=0644 backup/60-pinephone-emmc-ro.rules /usr/lib/udev/rules.d/60-pinephone-emmc-ro.rules
+COPY --chmod=0644 phosh/50-pinephone-phosh.toml /usr/lib/bootc/kargs.d/50-pinephone-phosh.toml
+COPY --chmod=0644 phosh/pinephone-test-user.service /usr/lib/systemd/system/pinephone-test-user.service
+COPY --chmod=0755 phosh/pinephone-phosh-report /usr/libexec/pinephone-phosh-report
+COPY --chmod=0644 phosh/pinephone-phosh-report.service /usr/lib/systemd/system/pinephone-phosh-report.service
+COPY --chmod=0644 phosh/10-unlocked.conf /usr/lib/systemd/user/mobi.phosh.Shell.service.d/10-unlocked.conf
+COPY --chmod=0644 phosh/95-pinephone-test.gschema.override /usr/share/glib-2.0/schemas/95-pinephone-test.gschema.override
+
+# The A64's Mali-400 needs Mesa's lima driver, or Phosh renders on the CPU.
+# initial_session: greetd starts Phosh once without asking, then falls back to
+# the phrog login screen. --unlocked and lock-enabled=false keep a user with no
+# password from meeting a lock screen.
+RUN set -eux; \
+    test -e /usr/lib64/dri/lima_dri.so; \
+    test -x /usr/libexec/phosh; \
+    test -f /usr/lib/systemd/user/mobi.phosh.Shell.service; \
+    config=/etc/phrog/greetd-config.toml; \
+    cat "$config"; \
+    if grep -q '^\[initial_session\]' "$config"; then exit 1; fi; \
+    printf '\n[initial_session]\ncommand = "env XDG_SESSION_TYPE=wayland XDG_SESSION_DESKTOP=phosh XDG_CURRENT_DESKTOP=Phosh:GNOME phosh-session"\nuser = "pinniped"\n' >> "$config"; \
+    glib-compile-schemas --strict /usr/share/glib-2.0/schemas; \
+    systemctl enable pinephone-test-user.service pinephone-phosh-report.service; \
+    systemctl mask bootc-fetch-apply-updates.timer sshd.service sshd.socket; \
+    bootc container lint

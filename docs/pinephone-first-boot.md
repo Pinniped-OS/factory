@@ -78,7 +78,7 @@ results, readable by root only:
 ```bash
 sudo sh -c 'cat /run/media/$SUDO_USER/root/ostree/deploy/default/var/pinephone-backup/STATUS'
 mkdir -p ~/pinephone-results
-sudo sh -c 'cd /run/media/$SUDO_USER/root/ostree/deploy/default/var/pinephone-backup && cp STATUS *.txt SHA256SUMS /home/$SUDO_USER/pinephone-results/ && chown -R $SUDO_USER: /home/$SUDO_USER/pinephone-results'
+sudo sh -c 'cd /run/media/$SUDO_USER/root/ostree/deploy/default/var/pinephone-backup && cp STATUS *.txt SHA256SUMS *.img.zst /home/$SUDO_USER/pinephone-results/ && chown -R $SUDO_USER: /home/$SUDO_USER/pinephone-results'
 ```
 
 | File | What it says |
@@ -90,16 +90,43 @@ sudo sh -c 'cd /run/media/$SUDO_USER/root/ostree/deploy/default/var/pinephone-ba
 | `log.txt`, `dmesg.txt`, `journal.txt` | what happened |
 
 The backup itself is `emmc.img.zst`, `emmc-boot0.img.zst` and
-`emmc-boot1.img.zst` in the same folder. It holds everything on the phone.
-Copy it somewhere with room before the card is used for anything else. It was
-checked against the eMMC on the phone; check a copy with:
+`emmc-boot1.img.zst`, copied to `~/pinephone-results` by the command above. It
+holds everything on the phone, so keep it private. It was checked against the
+eMMC on the phone; check the copy on the computer:
 
 ```bash
-zstd -dc emmc.img.zst | sha256sum    # compare with the emmc.img line in SHA256SUMS
+cd ~/pinephone-results && while read -r want name; do got=$(zstd -dc "$name.zst" | sha256sum | cut -d' ' -f1); [ "$got" = "$want" ] && echo "$name OK" || echo "$name DIFFERS"; done < SHA256SUMS
 ```
+
+**Do not write anything else to the card until `STATUS` says `OK` and every
+line of that check says `OK`.** Until then the card may hold the only copy.
 
 A card that already holds a good backup never overwrites it, so booting it again
 is harmless.
+
+## Step 4: try Phosh from the card
+
+Only after Step 3's check passed, or on a different card (16 GB or larger):
+writing this image erases the backup on the card.
+
+It is Hooded, logged straight in as `pinniped` with no password. It does not
+touch the eMMC, so Mobian is still there when the card is out. Download the
+`pinephone-phosh-card` artifact and write it as in Step 1, with these names:
+
+```bash
+gh run download RUN-ID --repo Pinniped-OS/factory --name pinephone-phosh-card --dir ~/pinephone-phosh
+cd ~/pinephone-phosh
+sha256sum -c SHA256SUMS
+lsblk -o NAME,SIZE,TRAN,RM,MODEL,LABEL,MOUNTPOINTS   # find the card; unmount its partitions
+sudo wipefs --all /dev/sdX
+zstd -dc pinephone-phosh-card.raw.zst | sudo dd of=/dev/sdX bs=4M conv=fsync status=progress
+zstd -dc pinephone-phosh-card.raw.zst | sudo cmp -n 12884901888 - /dev/sdX && echo "card matches"
+```
+
+Then, with Kepler's OK, boot the phone with it. The first boot is slow. Note
+what appears on the screen, and whether touch and Wi-Fi work. Afterwards
+`ostree/deploy/default/var/log/pinephone-phosh.txt` on the card's `root`
+partition records the drivers and renderer.
 
 ## Later: install to the eMMC (not ready)
 

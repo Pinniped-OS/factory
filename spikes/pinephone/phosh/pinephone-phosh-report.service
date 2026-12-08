@@ -1,0 +1,10 @@
+[Unit]
+Description=Report whether Phosh came up on the PinePhone test card (factory#251)
+After=phrog.service
+
+[Service]
+Type=exec
+ExecStart=/usr/libexec/pinephone-phosh-report
+
+[Install]
+WantedBy=graphical.target

@@ -64,6 +64,16 @@ and checks the copy, that the stand-in is unchanged, that the card's root grew
 to fit it, and that a second boot keeps the first copy. CI publishes the tested
 card image as the artifact `pinephone-backup-card`.
 
+## The Phosh test card (factory#251)
+
+`phosh/` builds a derived Hooded image for a first look at the phone: greetd
+logs straight in to Phosh as `pinniped`, a user with no password. SSH and
+automatic updates are masked, and the eMMC is read-only, as on the backup card.
+`phosh-test.sh CARD-IMAGE QEMU-U-BOOT` boots it on QEMU and waits for Phosh. The
+workflow publishes the card image as the artifact `pinephone-phosh-card`.
+Neither the image nor the test says anything about the panel, `lima`, touch,
+Wi-Fi or speed on the phone.
+
 ## What the QEMU test does not prove
 
 QEMU has no Allwinner A64 model. The boot test covers the flow after U-Boot
