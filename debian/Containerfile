@@ -45,6 +45,9 @@ FROM ${BASE_IMAGE}:${RELEASE}${BASE_DIGEST} AS bootc
 
 ARG RELEASE
 ARG IMAGE_VERSION=""
+# A snapshot.debian.org timestamp (20261203T000000Z) to install from instead
+# of the live suite, or empty (images.toml apt_snapshot).
+ARG APT_SNAPSHOT=""
 
 # bootc's own `make install` lays it out, from a bind mount so the source
 # never becomes a layer.
@@ -52,7 +55,8 @@ RUN --mount=type=bind,from=ctx,source=/,target=/ctx \
     --mount=type=bind,from=bootc-build,source=/src,target=/src,rw \
     --mount=type=tmpfs,dst=/tmp \
     --mount=type=tmpfs,dst=/boot \
-    RELEASE="${RELEASE}" IMAGE_VERSION="${IMAGE_VERSION}" /ctx/debian/build.sh
+    RELEASE="${RELEASE}" IMAGE_VERSION="${IMAGE_VERSION}" APT_SNAPSHOT="${APT_SNAPSHOT}" \
+    /ctx/debian/build.sh
 
 # The hostname, as the other images have it (DEFAULT_HOSTNAME in os-release).
 # Debian's base image ships /etc/hostname as "debuerreotype", and the build

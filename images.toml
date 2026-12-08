@@ -23,6 +23,8 @@
 #                 is set up in [defaults]; any other base has its own
 #                 [bases.<base>] table and entries opt in to it one by one.
 #   experimental  catalog only: the image is still being proven
+#   apt_snapshot  Debian only: install from this snapshot.debian.org date
+#                 (20261203T000000Z) instead of the live suite
 
 [defaults]
 # The base family, which picks the release word's form and the alias tag

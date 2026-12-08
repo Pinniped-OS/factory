@@ -185,6 +185,16 @@ class DebianLane(unittest.TestCase):
         self.assertNotEqual(text, self.text)
         self.assertRejected(text, "fedora doesn't build ['armv7']")
 
+    def test_apt_snapshot(self):
+        self.assertEqual({e["apt_snapshot"] for e in self.debian()}, {""})
+        text = self.text.replace('experimental = true\npublish = false',
+                                 'experimental = true\npublish = false\napt_snapshot = "20261203T000000Z"')
+        self.assertNotEqual(text, self.text)
+        self.assertEqual({e["apt_snapshot"] for e in self.debian(text)}, {"20261203T000000Z"})
+        self.assertRejected(text.replace("20261203T000000Z", "2026-12-03"), "apt_snapshot must look like")
+        self.assertRejected(self.text.replace('[images.monk]\n', '[images.monk]\napt_snapshot = "20261203T000000Z"\n'),
+                            "apt_snapshot is for the Debian base only")
+
     def test_unknown_base(self):
         self.assertRejected(self.text.replace('base = "debian"', 'base = "centos"'), "base 'centos' has no [bases.centos]")
 

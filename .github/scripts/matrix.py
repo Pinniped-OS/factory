@@ -28,6 +28,7 @@ that haven't booted on their hardware yet.
 """
 
 import json
+import re
 import sys
 import tomllib
 from pathlib import Path
@@ -52,6 +53,9 @@ BASE_ARCHES = {
 
 # The Debian name of each architecture, for apt and the QEMU gate.
 DEBIAN_ARCH = {"x86_64": "amd64", "aarch64": "arm64", "armv7": "armhf"}
+
+# snapshot.debian.org's timestamp form, for apt_snapshot.
+APT_SNAPSHOT = re.compile(r"[0-9]{8}T[0-9]{6}Z")
 
 # What tests/droidc-gate.sh checks for each droidc overlay.
 SESSIONS = {"none", "screencast", "wayland"}
@@ -126,6 +130,8 @@ def main(path: str = "images.toml") -> None:
         if common["session_compat"] == "phosh" and (overlay != "droidc" or repo != "hooded" or common["session"] != "wayland"):
             sys.exit(f"{name}: phosh session compatibility requires hooded-droidc with a wayland session")
         if images.is_default_base(data, cfg):
+            if "apt_snapshot" in cfg:
+                sys.exit(f"{name}: apt_snapshot is for the Debian base only")
             for arch in arches:
                 build.append({**common, "arch": arch, **ARCHES[arch]})
             if common["publish"]:
@@ -143,6 +149,12 @@ def main(path: str = "images.toml") -> None:
             sys.exit(f"{name}: [bases.{cfg['base']}] has no containerfile")
         if not Path(cfg["containerfile"]).is_file():
             sys.exit(f"{name}: no {cfg['containerfile']}")
+        # Optional: install from one snapshot.debian.org date instead of the
+        # live suite (debian/build.sh), for an image that must not follow a
+        # package out of testing (factory#179).
+        apt_snapshot = cfg.get("apt_snapshot", "")
+        if apt_snapshot and not APT_SNAPSHOT.fullmatch(str(apt_snapshot)):
+            sys.exit(f"{name}: apt_snapshot must look like 20261203T000000Z")
         experimental = cfg.get("experimental", False)
         if not isinstance(experimental, bool):
             sys.exit(f"{name}: experimental must be true or false")
@@ -154,6 +166,7 @@ def main(path: str = "images.toml") -> None:
                 "deb_arch": DEBIAN_ARCH[arch],
                 "containerfile": cfg["containerfile"],
                 "experimental": experimental,
+                "apt_snapshot": apt_snapshot,
                 # The build cache (bootc's source build above all) per base,
                 # release and arch.
                 "cache": f"{cfg['base']}-{release}-{arch}",

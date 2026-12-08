@@ -17,6 +17,17 @@ case "${arch}" in
     *) echo "No Debian build for ${arch}" >&2; exit 1 ;;
 esac
 
+# images.toml's apt_snapshot: install from one snapshot.debian.org date
+# instead of the live suite. The image keeps that source, so the installed
+# system's apt sees the same archive. Snapshots never get a new Release
+# file, hence check-valid-until=no.
+if [[ -n "${APT_SNAPSHOT:-}" ]]; then
+    [[ "${APT_SNAPSHOT}" =~ ^[0-9]{8}T[0-9]{6}Z$ ]]
+    rm -f /etc/apt/sources.list.d/debian.sources
+    echo "deb [check-valid-until=no] https://snapshot.debian.org/archive/debian/${APT_SNAPSHOT} ${release} main" \
+        > /etc/apt/sources.list
+fi
+
 # Boot and bootc's own needs, then Monk's shared CLI tools as far as Debian
 # has them for this arch (build_files/shared/10-packages.sh). Left out on
 # purpose, for now on every arch: Homebrew (no 32-bit ARM support), Flatpak

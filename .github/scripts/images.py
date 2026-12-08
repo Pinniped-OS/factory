@@ -14,7 +14,7 @@ the second base existed: {**defaults, **entry}.
 """
 
 # Settings that belong to a base, not to the factory as a whole.
-BASE_KEYS = frozenset({"base_image", "release", "base_digest", "base_mirror", "arches", "containerfile"})
+BASE_KEYS = frozenset({"base_image", "release", "base_digest", "base_mirror", "arches", "containerfile", "apt_snapshot"})
 
 
 class ConfigError(ValueError):
