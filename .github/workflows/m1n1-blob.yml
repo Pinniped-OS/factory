@@ -1,8 +1,9 @@
 name: m1n1 blob
 
-# Tests for the host-side m1n1 blob builder (#277), the initramfs size report
-# and the -idevice dracut drop-in (#298). Synthetic fixtures only: no m1n1,
-# kernel or Apple file is fetched. Kept out of build.yml so it runs
+# Tests for the host-side m1n1 blob builder (#277), the initramfs size report,
+# the -idevice dracut drop-in and the -idevice VM boot check's serial log
+# verdicts (#298). Synthetic fixtures only: no m1n1, kernel or Apple file is
+# fetched. Kept out of build.yml so it runs
 # in seconds and only when these files change.
 
 on:
@@ -11,6 +12,8 @@ on:
       - tools/idevice/**
       - tests/test_m1n1_blob.py
       - tests/test_initramfs_report.py
+      - tests/test_idevice_vm_boot.py
+      - tests/idevice/**
       - system_files/platforms/idevice/**
       - .github/workflows/m1n1-blob.yml
   push:
@@ -19,6 +22,8 @@ on:
       - tools/idevice/**
       - tests/test_m1n1_blob.py
       - tests/test_initramfs_report.py
+      - tests/test_idevice_vm_boot.py
+      - tests/idevice/**
       - system_files/platforms/idevice/**
       - .github/workflows/m1n1-blob.yml
   # merge_group takes no paths filter, so batches always run it.
@@ -40,3 +45,4 @@ jobs:
       - run: command -v zstd || (sudo apt-get update && sudo apt-get install -y --no-install-recommends zstd)
       - run: python3 -m unittest discover -s tests -p test_m1n1_blob.py -v
       - run: python3 -m unittest discover -s tests -p test_initramfs_report.py -v
+      - run: python3 -m unittest discover -s tests -p test_idevice_vm_boot.py -v

@@ -6,10 +6,12 @@
 #   initramfs-in-image.sh export <dir>
 #       Copy the image's initramfs and vmlinuz to /out/<dir>/ and record the
 #       dracut drop-ins, package versions and ostree's prepare-root.conf.
-#   initramfs-in-image.sh rebuild <name> [--without <drop-in>] [<dracut args>]
+#   initramfs-in-image.sh rebuild <name> [--without <drop-in>] [--with <file>]
+#                                 [<dracut args>]
 #       Regenerate the initramfs as Fedora's bootc docs do, into
 #       /out/<name>.img, with its log in /out/<name>-dracut.log. --without
-#       removes a file from /usr/lib/dracut/dracut.conf.d first.
+#       removes a file from /usr/lib/dracut/dracut.conf.d first; --with
+#       copies a file into it (a test-only drop-in, such as the VM one).
 #   initramfs-in-image.sh modules <drop-in>
 #       For every name in the drop-in's drivers and filesystems lists, print
 #       "<name> <file>", where <file> is the module's file name, "(builtin)",
@@ -52,6 +54,10 @@ rebuild)
     shift
     if [[ ${1:-} == --without ]]; then
         rm -v "${confd}/${2:?--without needs a file name}"
+        shift 2
+    fi
+    if [[ ${1:-} == --with ]]; then
+        cp -v "${2:?--with needs a file}" "${confd}/"
         shift 2
     fi
     k=$(kver)
