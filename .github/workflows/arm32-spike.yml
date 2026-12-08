@@ -1,28 +1,40 @@
 name: Debian armhf (monk:forky)
 
-# Builds Monk on Debian forky for 32-bit ARM (armhf) from spikes/arm32/,
-# signs it in a registry on the runner, installs it to a disk with bootc and
-# boots that disk on QEMU's 32-bit arm virt machine under UEFI, once with EDK2
-# (when Debian/Ubuntu still ship it) and once with U-Boot's EFI. On main (push,
-# the weekly schedule or a manual run) the tested image is then published as
+# Builds Monk on Debian for 32-bit ARM (armhf) from debian/Containerfile, on
+# the base images.toml pins in [bases.debian], signs it in a registry on the
+# runner, installs it to a disk with bootc and boots that disk on QEMU's
+# 32-bit arm virt machine under UEFI, once with EDK2 (when Debian/Ubuntu
+# still ship it) and once with U-Boot's EFI. On main (push, the weekly
+# schedule or a manual run) the tested image is then published as
 # ghcr.io/pinniped-os/monk:forky, signed with the factory key. Tags follow
-# docs/tags.md. Not in images.toml yet: that's the Debian lane (factory#147).
+# docs/tags.md.
+#
+# build.yml's Debian job builds and boots the same Containerfile for amd64
+# and arm64 on every pull request but doesn't publish: this workflow is
+# still monk:forky's only publisher, so the two never overwrite each other's
+# tag (factory#147, docs/debian.md).
 
 on:
   pull_request:
     branches: [main]
     paths:
-      - spikes/arm32/**
+      - debian/**
+      - tests/debian/**
+      - images.toml
       - .github/workflows/arm32-spike.yml
       - .github/scripts/tags.py
+      - .github/scripts/images.py
       - build_files/signing.sh
       - keys/**
   push:
     branches: [main]
     paths:
-      - spikes/arm32/**
+      - debian/**
+      - tests/debian/**
+      - images.toml
       - .github/workflows/arm32-spike.yml
       - .github/scripts/tags.py
+      - .github/scripts/images.py
       - build_files/signing.sh
       - keys/**
   schedule:
@@ -60,23 +72,32 @@ jobs:
       # Seconds, with a fake QEMU: boot-test.sh's choice between EDK2 and
       # U-Boot's EFI, before the long build.
       - name: Test the boot test's firmware choice
-        run: bash spikes/arm32/boot-test-firmware.sh
+        run: bash tests/debian/boot-test-firmware.sh
 
       # The release tag, dated tag and base alias, named by tags.py like
       # every other image's: monk:forky, monk:forky-YYYYMMDD, monk:debian.
+      # The release word and the pinned base come from images.toml's
+      # [bases.debian], the same pin build.yml's Debian job builds from.
       - name: Name the tags
         id: tags
         run: |
           python3 - <<'PY' >> "$GITHUB_OUTPUT"
-          import datetime, sys
+          import datetime, sys, tomllib
           sys.path.insert(0, ".github/scripts")
           import tags
+          base = tomllib.load(open("images.toml", "rb"))["bases"]["debian"]
+          if "armv7" not in base["arches"]:
+              sys.exit("images.toml's [bases.debian] no longer lists armv7")
+          release = base["release"]
           date = datetime.datetime.now(datetime.timezone.utc).strftime("%Y%m%d")
-          tag = tags.release_tag("debian", "forky")
+          tag = tags.release_tag("debian", release)
           print(f"date={date}")
+          print(f"release={release}")
           print(f"tag={tag}")
           print(f"dated={tags.dated_tag(tag, date)}")
-          print(f"alias={tags.alias_tag('debian', 'forky')}")
+          print(f"alias={tags.alias_tag('debian', release)}")
+          print(f"base_image={base['base_image']}")
+          print(f"base_digest=@{base['base_digest']}" if base.get("base_digest") else "base_digest=")
           PY
           cat "$GITHUB_OUTPUT"
 
@@ -100,11 +121,14 @@ jobs:
         uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6.19.2
         with:
           context: .
-          file: spikes/arm32/Containerfile
+          file: debian/Containerfile
           platforms: linux/arm/v7
           provenance: false
           sbom: false
           build-args: |
+            BASE_IMAGE=${{ steps.tags.outputs.base_image }}
+            RELEASE=${{ steps.tags.outputs.release }}
+            BASE_DIGEST=${{ steps.tags.outputs.base_digest }}
             IMAGE_VERSION=${{ steps.tags.outputs.tag }}.${{ steps.tags.outputs.date }}
           labels: |
             org.opencontainers.image.title=Pinniped OS Monk
@@ -183,7 +207,7 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p out
-          sudo bash spikes/arm32/vm-install.sh localhost/monk:forky out/disk.raw
+          sudo ARCH=armhf bash tests/debian/vm-install.sh localhost/monk:forky out/disk.raw
           sudo chown "$(id -u):$(id -g)" out/disk.raw out/install.log
           sfdisk -l out/disk.raw
 
@@ -192,13 +216,17 @@ jobs:
       - name: Boot the disk on arm virt with EDK2 UEFI
         if: steps.qemu.outputs.edk2 == 'true'
         env:
+          ARCH: armhf
           FIRMWARE: edk2
-        run: bash spikes/arm32/boot-test.sh out/disk.raw out/boot.log
+          RELEASE: ${{ steps.tags.outputs.release }}
+        run: bash tests/debian/boot-test.sh out/disk.raw out/boot.log
 
       - name: Boot the disk on arm virt with U-Boot's EFI
         env:
+          ARCH: armhf
           FIRMWARE: uboot
-        run: bash spikes/arm32/boot-test.sh out/disk.raw out/boot-uboot.log
+          RELEASE: ${{ steps.tags.outputs.release }}
+        run: bash tests/debian/boot-test.sh out/disk.raw out/boot-uboot.log
 
       # Only a tested image gets here. Never publish unsigned: the image ships
       # keys/cosign.pub and refuses unsigned updates.

@@ -4,9 +4,9 @@ The Pinniped OS model (a bootc image built from a Containerfile, signed with
 cosign, installed and updated by bootc) on 32-bit ARM, with the HP TouchPad
 as the device that motivates it. It started as a spike and is now published
 as `ghcr.io/pinniped-os/monk:forky` (also `monk:forky-YYYYMMDD` and
-`monk:debian`, see [docs/tags.md](../../docs/tags.md)), signed with the
-factory key. `images.toml`, the main build and the catalog don't know about
-it yet: folding it into the factory's matrix is factory#147.
+`monk:debian`, see [tags.md](tags.md)), signed with the factory key. Its files
+live in `debian/` (the image) and `tests/debian/` (the install and boot
+gate); folding it into the factory's matrix is factory#147.
 
 ## Why not Fedora
 
@@ -18,11 +18,11 @@ and bootcrew already builds bootc images on Debian. So this lane uses
 
 ## What it builds
 
-`Containerfile` makes one image, `monk:forky` for `linux/arm/v7`:
+`debian/Containerfile` makes one image, `monk:forky` for `linux/arm/v7`:
 
 1. bootc is cross-built from a pinned release (`BOOTC_VERSION`) for
    `armv7-unknown-linux-gnueabihf` on the build machine's own arch, with
-   `bootc-arm32-efi.patch`: two lines that let `bootc install` lay out an
+   `debian/bootc/arm32-efi.patch`: two lines that let `bootc install` lay out an
    EFI disk on 32-bit ARM (upstream, bootc only does that on x86_64 and
    aarch64).
 2. The armhf image gets Debian's `armmp` kernel, systemd, systemd-boot, a
@@ -36,8 +36,8 @@ Left out on purpose: Homebrew (no 32-bit ARM support), Flatpak and Flathub
 
 ## The CI gate
 
-[`.github/workflows/arm32-spike.yml`](../../.github/workflows/arm32-spike.yml)
-runs on pull requests and pushes to main that touch this directory, weekly,
+[`.github/workflows/arm32-spike.yml`](../.github/workflows/arm32-spike.yml)
+runs on pull requests and pushes to main that touch these files, weekly,
 and by hand:
 
 1. Builds the image for `linux/arm/v7` into a registry on the runner.
@@ -71,7 +71,7 @@ and by hand:
 ## Building locally
 
 ```bash
-docker buildx build --platform linux/arm/v7 -f spikes/arm32/Containerfile \
+docker buildx build --platform linux/arm/v7 -f debian/Containerfile \
     -t localhost/monk:forky --load .
 ```
 

@@ -1,26 +1,40 @@
 #!/usr/bin/env bash
-# Builds the Monk-equivalent armhf image on Debian. Runs inside the image
-# build (spikes/arm32/Containerfile) with /ctx and /src mounted.
+# Builds Monk on Debian, for amd64, arm64 or armhf (whichever arch the
+# build runs as). Runs inside the image build (debian/Containerfile) with
+# /ctx and /src mounted.
 set -xeuo pipefail
 export DEBIAN_FRONTEND=noninteractive
+release="${RELEASE:?}"
+
+# Per arch: the kernel flavour, systemd-boot's EFI stub, and the drivers
+# the QEMU boot gate's disks need in the initramfs (hostonly=no already
+# brings the common storage drivers for real hardware).
+arch="$(dpkg --print-architecture)"
+case "${arch}" in
+    amd64) kernel=linux-image-amd64 efi=x64 drivers="virtio_pci virtio_blk" ;;
+    arm64) kernel=linux-image-arm64 efi=aa64 drivers="virtio_pci virtio_blk virtio_mmio" ;;
+    armhf) kernel=linux-image-armmp efi=arm drivers="virtio_mmio virtio_blk virtio_pci" ;;
+    *) echo "No Debian build for ${arch}" >&2; exit 1 ;;
+esac
 
 # Boot and bootc's own needs, then Monk's shared CLI tools as far as Debian
-# armhf has them (build_files/shared/10-packages.sh). Left out on purpose:
-# Homebrew (no 32-bit ARM support), Flatpak and Flathub (no armv7 apps),
-# distrobox (needs podman; later) and fwupd.
+# has them for this arch (build_files/shared/10-packages.sh). Left out on
+# purpose, for now on every arch: Homebrew (no 32-bit ARM support), Flatpak
+# and Flathub (no armv7 apps), distrobox (needs podman; later) and fwupd.
 apt-get update
 # networkd ships in its own package on newer Debian.
 networkd="$(apt-cache show systemd-networkd >/dev/null 2>&1 && echo systemd-networkd || true)"
 apt-get install -y --no-install-recommends \
     ${networkd} systemd systemd-sysv systemd-resolved udev dbus kmod \
     systemd-boot systemd-boot-efi \
-    linux-image-armmp dracut \
+    "${kernel}" dracut \
     libostree-1-1 ostree skopeo \
     e2fsprogs dosfstools fdisk util-linux \
     ca-certificates sudo
 
-# Monk's shared CLI tools, as far as Debian builds them for armhf. Any that
-# armhf lacks (gh, for one) are listed in the build log, not silently lost.
+# Monk's shared CLI tools, as far as Debian builds them for this arch. Any
+# it lacks (gh on armhf, for one) are listed in the build log, not silently
+# lost.
 tools=(bash-completion htop tmux vim fd-find file gcc gh git jq less make
     nodejs npm openssh-client pkgconf procps python3 ripgrep unzip zstd)
 have=() missing=()
@@ -33,7 +47,7 @@ for t in "${tools[@]}"; do
 done
 apt-get install -y --no-install-recommends "${have[@]}"
 if ((${#missing[@]})); then
-    echo "Not built for armhf, left out: ${missing[*]}"
+    echo "Not built for ${arch}, left out: ${missing[*]}"
 fi
 
 kver="$(find /usr/lib/modules -mindepth 1 -maxdepth 1 -type d -printf '%f\n' | sort -V | tail -n 1)"
@@ -41,12 +55,14 @@ moddir="/usr/lib/modules/${kver}"
 cp "/boot/vmlinuz-${kver}" "${moddir}/vmlinuz"
 
 # What this kernel package can offer the TouchPad later (factory follow-up).
-ls "/usr/lib/linux-image-${kver}/" | grep -i -E 'apq8060|msm8660|tenderloin' || \
-    echo "No APQ8060/MSM8660 device trees in linux-image-${kver}"
+if [[ "${arch}" == armhf ]]; then
+    ls "/usr/lib/linux-image-${kver}/" | grep -i -E 'apq8060|msm8660|tenderloin' ||
+        echo "No APQ8060/MSM8660 device trees in linux-image-${kver}"
+fi
 
-test -f /usr/lib/systemd/boot/efi/systemd-bootarm.efi
+test -f "/usr/lib/systemd/boot/efi/systemd-boot${efi}.efi"
 
-# bootc, cross-built in the bootc-build stage.
+# bootc, built in the bootc-build stage.
 make -C /src install install-ostree-hooks SKIP_BUILD=1 DISABLE_DOCS=1
 bootc --version
 
@@ -56,20 +72,20 @@ cat > /usr/lib/dracut/dracut.conf.d/30-pinniped-bootc-units.conf <<'CONF'
 systemdsystemconfdir=/etc/systemd/system
 systemdsystemunitdir=/usr/lib/systemd/system
 CONF
-cat > /usr/lib/dracut/dracut.conf.d/30-pinniped-bootc.conf <<'CONF'
+cat > /usr/lib/dracut/dracut.conf.d/30-pinniped-bootc.conf <<CONF
 reproducible=yes
 hostonly=no
 compress=zstd
 add_dracutmodules+=" bootc "
-# QEMU arm virt disks (virtio-mmio), for the CI gate.
-add_drivers+=" virtio_mmio virtio_blk virtio_pci "
+# The QEMU boot gate's disks (virtio), for the CI gate.
+add_drivers+=" ${drivers} "
 # Root, ESP and composefs file systems, whatever the build host has loaded.
 filesystems+=" ext4 vfat erofs overlay "
 CONF
 dracut --force --kver "${kver}" "${moddir}/initramfs.img"
 
-# Files: kernel arguments for the arm virt console.
-cp -a /ctx/arm32/files/. /
+# Kernel arguments: the serial console the CI boot test reads, per arch.
+install -D -m 0644 "/ctx/debian/kargs/${arch}.toml" /usr/lib/bootc/kargs.d/10-console.toml
 
 # Monk boots to a console login, with DHCP on any wired port.
 systemctl set-default multi-user.target
@@ -105,11 +121,11 @@ set_key() {
     fi
 }
 set_key NAME "Pinniped OS"
-set_key PRETTY_NAME "Pinniped OS Monk forky"
+set_key PRETTY_NAME "Pinniped OS Monk ${release}"
 set_key VARIANT "Monk"
 set_key VARIANT_ID "monk"
 set_key IMAGE_ID "monk"
-set_key IMAGE_VERSION "${IMAGE_VERSION:-forky}"
+set_key IMAGE_VERSION "${IMAGE_VERSION:-${release}}"
 set_key HOME_URL "https://github.com/Pinniped-OS"
 set_key BUG_REPORT_URL "https://github.com/Pinniped-OS/factory/issues"
 set_key DEFAULT_HOSTNAME "pinniped"
@@ -121,11 +137,11 @@ cat > /usr/share/pinniped-os/image-info.json <<JSON
   "image-name": "monk",
   "image-vendor": "pinniped-os",
   "image-ref": "ghcr.io/pinniped-os/monk",
-  "image-tag": "forky",
+  "image-tag": "${release}",
   "image-platform": "",
-  "image-version": "${IMAGE_VERSION:-forky}",
+  "image-version": "${IMAGE_VERSION:-${release}}",
   "image-base": "debian",
-  "base-release": "forky"
+  "base-release": "${release}"
 }
 JSON
 

@@ -1,0 +1,4 @@
+# The screen and the first serial port, where the CI boot test reads the
+# boot log. The last console= is /dev/console, so systemd's status goes to
+# the serial port and the login prompt shows on both.
+kargs = ["console=tty0", "console=ttyS0,115200n8"]
