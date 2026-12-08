@@ -90,19 +90,6 @@ if [[ "${IMAGE_NAME}" == hooded ]]; then
             fail "${service} must not be enabled"
         fi
     done
-    # greetd takes tty1. A console started there too holds the display, and
-    # phoc fails with "Device or resource busy". Fedora enables kmsconvt@tty1
-    # by preset, so phrog.service must replace it and any other console enabled
-    # on that VT.
-    phrog_unit="$(systemctl cat phrog.service)" || fail "systemctl cat phrog.service failed"
-    consoles="$(find /etc/systemd/system /usr/lib/systemd/system \
-        -path '*.wants/*@tty1.service' -printf '%f\n')"
-    for unit in kmsconvt@tty1.service ${consoles}; do
-        for key in Conflicts After; do
-            grep -qE "^${key}=(.*[[:space:]])?${unit}([[:space:]]|$)" <<< "${phrog_unit}" \
-                || fail "phrog.service lacks ${key}=${unit}, which would share tty1 with it"
-        done
-    done
     for pkg in gdm gnome-shell; do
         if rpm -q "${pkg}" >/dev/null 2>&1; then
             echo "Installed packages requiring ${pkg}:" >&2
@@ -176,5 +163,12 @@ PY
             || fail "${config} names ${backend}, but ${portals}/${backend}.portal is missing"
     done <<< "${backends}"
 fi
+
+# Every image with a login screen: its unit takes tty1 from the console.
+case "${IMAGE_NAME}" in
+    harbor | hooded | ribbon | ringed | harp | elephant | leopard)
+        bash "${CTX:-/ctx}/build_files/check-tty1.sh"
+        ;;
+esac
 
 echo "Image checks passed"
