@@ -6,10 +6,11 @@ Before=phrog.service
 
 [Service]
 Type=oneshot
-# No password: nothing secret goes into the published card image, and SSH is
-# masked. Set one with `passwd` in Console.
-ExecStart=/usr/sbin/useradd --create-home --groups wheel --shell /bin/bash --comment "Pinniped test" pinniped
-ExecStart=/usr/bin/passwd --delete pinniped
+# An empty password: nothing secret goes into the published card image, and SSH
+# is masked. Set one with `passwd` in Console.
+ExecStart=/usr/sbin/useradd --create-home --groups wheel --shell /bin/bash --comment "Pinniped test" --password "" pinniped
+StandardOutput=journal+console
+StandardError=journal+console
 
 [Install]
 WantedBy=graphical.target

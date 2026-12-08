@@ -15,11 +15,20 @@ COPY --chmod=0644 phosh/pinephone-phosh-report.service /usr/lib/systemd/system/p
 COPY --chmod=0644 phosh/10-unlocked.conf /usr/lib/systemd/user/mobi.phosh.Shell.service.d/10-unlocked.conf
 COPY --chmod=0644 phosh/95-pinephone-test.gschema.override /usr/share/glib-2.0/schemas/95-pinephone-test.gschema.override
 
+# Fail the build if the kernel lacks a driver for the phone's display, GPU,
+# backlight, touch or Wi-Fi, or if an empty password could not be used.
 # The A64's Mali-400 needs Mesa's lima driver, or Phosh renders on the CPU.
 # initial_session: greetd starts Phosh once without asking, then falls back to
 # the phrog login screen. --unlocked and lock-enabled=false keep a user with no
 # password from meeting a lock screen.
 RUN set -eux; \
+    kver="$(ls /usr/lib/modules)"; \
+    missing=""; \
+    for module in sun4i-drm sun8i-mixer sun6i_mipi_dsi panel-sitronix-st7703 pwm-sun4i pwm_bl lima goodix_ts rtw88_8723cs; do \
+        modinfo -k "$kver" "$module" > /dev/null || missing="$missing $module"; \
+    done; \
+    test -z "$missing"; \
+    grep -E 'pam_unix\.so.*nullok' /etc/pam.d/system-auth; \
     test -e /usr/lib64/dri/lima_dri.so; \
     test -x /usr/libexec/phosh; \
     test -f /usr/lib/systemd/user/mobi.phosh.Shell.service; \

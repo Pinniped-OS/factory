@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 # Boots the Phosh test card on QEMU with a virtual screen, keyboard and tablet,
-# waits for the card to report that Phosh is running, and takes a screenshot.
+# waits for the card to report that its user is set up and Phosh is running, and
+# takes a screenshot. Under a virtual machine the card prints its whole report
+# to the console, so a failure explains itself in the log.
 # factory#251.
 #
 #   phosh-test.sh CARD-IMAGE QEMU-ARM64-U-BOOT-BIN [LOG-DIR]
@@ -40,9 +42,11 @@ if [[ -w /dev/kvm && "$(uname -m)" == aarch64 ]]; then
 fi
 
 cp --sparse=always "${card}" "${work}/card.raw"
-# The PinePhone's 2 GB of memory.
+# The PinePhone's 2 GB of memory. force-legacy=false: QEMU's virtio-mmio is the
+# legacy kind by default, which virtio-gpu and virtio-input silently refuse.
 qemu-system-aarch64 \
     -machine virt "${accel[@]}" -cpu "${cpu}" -smp 4 -m 2048 \
+    -global virtio-mmio.force-legacy=false \
     -bios "${uboot}" \
     -drive if=none,id=card,format=raw,file="${work}/card.raw" \
     -device virtio-blk-device,drive=card \
@@ -80,8 +84,13 @@ while [[ -z "${result}" ]]; do
     fi
 done
 
+# Give the shell a moment to draw.
+[[ "${result}" != ok ]] || sleep 60
 if kill -0 "${qemu}" 2>/dev/null; then screenshot; fi
 grep -a 'pinephone-phosh:' "${log}" || true
+if [[ "${result}" == ok ]] && ! grep -a -q 'pinephone-phosh: user ready' "${log}"; then
+    result="the test user was not set up"
+fi
 if [[ "${result}" != ok ]]; then
     echo "phosh-test: ${result}; last lines of the console:" >&2
     tr -d '\r' < "${log}" | tail -n 150 | cat -v >&2

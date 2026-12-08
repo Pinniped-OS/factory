@@ -25,10 +25,30 @@ details() {
         free -m
         echo "--- failed units"
         systemctl --failed --no-pager
+        echo "--- test user"
+        journalctl -b -u pinephone-test-user.service --no-pager
+        echo "--- the user's session"
+        journalctl -b _UID="$(id -u pinniped)" --no-pager -n 100
     } >> "${report}" 2>&1
+    # For the CI test, which only has the console. Not on a phone's screen.
+    if systemd-detect-virt -q; then
+        cat "${report}" > /dev/console
+    fi
+}
+
+# The account exists, has an empty password, and its service did not fail.
+check_user() {
+    local entry
+    if entry="$(getent shadow pinniped)" && [[ "$(cut -d: -f2 <<< "${entry}")" == "" ]] \
+        && ! systemctl is-failed -q pinephone-test-user.service; then
+        say "user ready"
+    else
+        say "user setup failed"
+    fi
 }
 
 : > "${report}"
+check_user
 # Up to 20 minutes: QEMU without KVM is slow.
 while ((SECONDS < 1200)); do
     pid="$(pgrep -u pinniped -f '^/usr/libexec/phosh( |$)' | head -n 1)"
