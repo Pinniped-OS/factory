@@ -31,9 +31,9 @@ Nothing here was booted on a device. Each claim is marked:
 
 ## bootc install without a bootloader
 
-**Status: from source, not run.** The ticket asks for an aarch64 QEMU VM
-run. This environment has no `qemu-system-aarch64` and no KVM, so it was not
-done. [`.github/workflows/idevice-bootc-none.yml`](../.github/workflows/idevice-bootc-none.yml)
+**Status: run once on arm64** ([run 47820930559](https://github.com/Pinniped-OS/factory/actions/runs/47820930559)).
+The ticket asked for an aarch64 QEMU VM run. Nothing here could run one: this
+environment has no `qemu-system-aarch64` and no KVM. [`.github/workflows/idevice-bootc-none.yml`](../.github/workflows/idevice-bootc-none.yml)
 does the install by hand (`workflow_dispatch` only, nothing published) on a
 native arm64 runner instead. The install does not boot the disk, so a VM is
 not needed; bootc cannot run under QEMU user emulation
@@ -188,8 +188,11 @@ It regenerates the initramfs with the command from Fedora's bootc docs
 It then installs that image with `--bootloader none` and builds the blob
 under the default 64 MiB limit. The job fails if the blob is over the limit.
 
-**Status: not run on arm64 yet.** The x86_64 numbers below come from a local
-dry run (see below). The workflow logs everything needed to tune the drop-in:
+**Status: measured on arm64** in
+[run 47968229287](https://github.com/Pinniped-OS/factory/actions/runs/47968229287):
+the -idevice initramfs is 23.3 MB as gzip, and the blob's payload is 45,272,790
+bytes, 20.8 MiB under the limit. The x86_64 numbers below come from an earlier
+local dry run. The workflow logs everything needed to tune the drop-in:
 
 - each initramfs by size, with [`tools/idevice/initramfs-report`](../tools/idevice/initramfs-report);
 - the drop-in's module names, resolved against the kernel;
@@ -367,13 +370,13 @@ test them. Neither can the VM test the 16K-page kernel A9 to A11 need.
 
 #### Not verified
 
-- Nothing has run on arm64 yet. The arm64 numbers above are an estimate.
-- The VM boot above has not run yet. Its serial log markers come from
-  ostree's and systemd's sources and are tested only against hand-written
-  logs (`tests/test_idevice_vm_boot.py`). Until it passes in CI, that the
-  smaller initramfs mounts an ostree deployment rests on a static check:
-  `ostree-prepare-root`, its unit, `prepare-root.conf`, and the `erofs`,
-  `overlay` and `loop` modules are in it.
+- The VM boot passed once, under TCG, because the runner has no `/dev/kvm`
+  ([run 47972544865](https://github.com/Pinniped-OS/factory/actions/runs/47972544865)).
+  It took 180 s: `ostree-prepare-root.service` finished, the initrd reached
+  `initrd-switch-root.target`, and Fedora 45's own systemd started. It was
+  stopped before a login prompt, which the check does not require. That shows
+  the test variant, which adds virtio drivers, works. The shipped initramfs
+  differs only by those drivers.
 - That the A11 storage list is complete. It comes from #93's reading of the
   device trees and the NVMe driver. Whether the A11 ANS path needs DART is
   not checked.
