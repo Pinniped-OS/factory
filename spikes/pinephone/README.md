@@ -61,7 +61,9 @@ the card, read-only, on boot; see
 [`docs/pinephone-first-boot.md`](../../docs/pinephone-first-boot.md).
 `backup-test.sh CARD-IMAGE QEMU-U-BOOT` boots it on QEMU with a stand-in eMMC
 and checks the copy, that the stand-in is unchanged, that the card's root grew
-to fit it, and that a second boot keeps the first copy. CI publishes the tested
+to fit it, that a power button press during the copy is ignored, and that a
+second boot keeps the first copy. `test-backup-finish.sh` checks that only a
+checked copy shows green. CI publishes the tested
 card image as the artifact `pinephone-backup-card`.
 
 ## The Phosh test card (factory#251)

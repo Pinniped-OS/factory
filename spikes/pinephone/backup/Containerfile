@@ -8,6 +8,7 @@ COPY --chmod=0755 pinephone-backup /usr/libexec/pinephone-backup
 COPY --chmod=0644 pinephone-backup.service /usr/lib/systemd/system/pinephone-backup.service
 COPY --chmod=0644 60-pinephone-emmc-ro.rules /usr/lib/udev/rules.d/60-pinephone-emmc-ro.rules
 COPY --chmod=0644 50-pinephone-backup.toml /usr/lib/bootc/kargs.d/50-pinephone-backup.toml
+COPY --chmod=0644 50-pinephone-backup-power.conf /usr/lib/systemd/logind.conf.d/50-pinephone-backup.conf
 
 RUN systemctl enable pinephone-backup.service \
  && systemctl mask bootc-fetch-apply-updates.timer \

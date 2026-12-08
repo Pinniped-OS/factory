@@ -34,7 +34,7 @@ env:
 
 jobs:
   unit-tests:
-    name: Unit tests of write-firmware.sh and check-bls.sh
+    name: Unit tests of write-firmware.sh, check-bls.sh and the backup result
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
@@ -47,6 +47,7 @@ jobs:
           sudo apt-get install -y -q --no-install-recommends fdisk dosfstools jq e2fsprogs mtools
           spikes/pinephone/test-write-firmware.sh
           spikes/pinephone/test-check-bls.sh
+          spikes/pinephone/test-backup-finish.sh
 
   dtbs-check:
     name: dtbs_check on sun50i-a64-pinephone-1.0, 1.1 and 1.2

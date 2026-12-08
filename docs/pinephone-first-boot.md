@@ -56,19 +56,23 @@ card in between (mounting changes it): unmount it and write it again.
 
 1. Power the phone off completely.
 2. Put the card in the phone's microSD slot and power on. No buttons to hold.
-3. Leave it on the charger and wait. How long it takes is not measured: expect
-   tens of minutes.
+3. Leave it on the charger and **do not press the power button** until the light
+   is green or red. Allow an hour: on a PinePhone 1.2 the first of three passes
+   over its 32 GB eMMC took 10 minutes; the whole run has not been timed.
 
-What you may see (none of this has been seen on a PinePhone yet):
+What you may see:
 
-- **Status light blue:** copying. **Green:** done and checked. **Red:** failed;
-  the reason is on the card.
+- **Status light blue:** working. **Green:** done and checked. **Red:** failed or
+  stopped; the reason is on the card.
 - **Mobian's lock screen:** the phone booted from the eMMC, so the card did not
   boot. That is a result too: power off and say so.
-- **Nothing at all:** wait 45 minutes before giving up.
 
-When it is green or red, or after 45 minutes, hold the power button until the
-phone is off, and take the card out.
+When it is green or red, hold the power button until the phone is off, and take
+the card out. The light is not the proof: `STATUS` in Step 3 is.
+
+A card written from CI run 47947893254 or earlier powers off on a short press of
+the button, and shows **green even though it was stopped**. It can still be used:
+a card without a good backup starts again on its next boot.
 
 ## Step 3: read the result (on the computer)
 
@@ -143,11 +147,21 @@ do, and nothing above does it. It needs:
 - a tested way back (write the backup to the eMMC from a card);
 - Kepler's "go" in chat. `boot0` and `boot1` are not written.
 
+## Seen on a PinePhone so far (2026-12-07)
+
+From the card's logs, one run that a power button press cut short:
+
+- PinePhone **1.2 with 3 GB of memory and a 32 GB eMMC**.
+- Fedora's U-Boot 2026.10 booted from the card, so the boot ROM loads the SPL
+  from 128 KiB; then GRUB and Fedora's 7.3.6 kernel with the 1.2 device tree.
+- The eMMC and its `boot0` and `boot1` were found and kept read-only, the card's
+  root partition grew, and the status light works.
+- Sectors 16 and 256 of the eMMC are empty, so Mobian's bootloader is elsewhere,
+  probably in `boot0` (not read yet).
+
 ## Not verified (read this first)
 
-- That the boot ROM runs the SPL from 128 KiB on the PinePhone's microSD slot,
-  and everything after it on this hardware. This is what Step 2 finds out.
-- On QEMU the backup ran with a stand-in disk. The PinePhone's eMMC detection
-  (an `MMC` device with boot areas), the status light and the time taken have not
-  been exercised.
+- A complete backup on the phone: copying and checking have only run on QEMU,
+  with a stand-in disk.
+- How long a whole run takes.
 - Whether the phone boots on charger power with a flat battery.

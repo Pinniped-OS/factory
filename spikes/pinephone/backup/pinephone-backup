@@ -49,16 +49,19 @@ light() {
     done
 }
 
+# The light and STATUS follow what is on the card, not the exit status: a
+# power-off mid-copy ends this script with $? still 0, which once showed green.
 finish() {
     local rc=$?
-    dmesg > "${out}/dmesg.txt" 2>/dev/null || true
-    journalctl -b --no-pager > "${out}/journal.txt" 2>/dev/null || true
-    if ((rc == 0)); then
+    if grep -q '^OK' "${out}/STATUS" 2>/dev/null; then
         light green
     else
-        [[ -s "${out}/STATUS" ]] && grep -q '^FAILED' "${out}/STATUS" || echo "FAILED: see log.txt (exit ${rc})" > "${out}/STATUS"
+        grep -q '^FAILED' "${out}/STATUS" 2>/dev/null \
+            || echo "FAILED: stopped before the copy was checked (exit ${rc}); see log.txt" > "${out}/STATUS"
         light red
     fi
+    dmesg > "${out}/dmesg.txt" 2>/dev/null || true
+    journalctl -b --no-pager > "${out}/journal.txt" 2>/dev/null || true
     sync
     say "$(cat "${out}/STATUS")"
     sync
@@ -85,6 +88,7 @@ if grep -q '^OK' "${out}/STATUS" 2>/dev/null; then
 fi
 rm -f "${out}/STATUS" "${out}/SHA256SUMS" "${out}/sizes.txt"
 light blue
+say "leave the phone on until the light is green or red: this can take an hour"
 
 {
     echo "model: $(tr -d '\0' < /proc/device-tree/model 2>/dev/null || true)"
