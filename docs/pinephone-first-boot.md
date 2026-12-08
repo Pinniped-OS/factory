@@ -45,6 +45,9 @@ zstd -dc pinephone-backup-card.raw.zst | sudo dd of=/dev/sdX bs=4M conv=fsync st
 zstd -dc pinephone-backup-card.raw.zst | sudo cmp -n 8589934592 - /dev/sdX && echo "card matches"
 ```
 
+If the last command reports a difference, check whether the desktop mounted the
+card in between (mounting changes it): unmount it and write it again.
+
 ## Step 2: back up the eMMC (Kepler's OK first)
 
 1. Power the phone off completely.
