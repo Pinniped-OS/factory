@@ -90,6 +90,19 @@ if [[ "${IMAGE_NAME}" == hooded ]]; then
             fail "${service} must not be enabled"
         fi
     done
+    # greetd takes tty1. A console started there too holds the display, and
+    # phoc fails with "Device or resource busy". Fedora enables kmsconvt@tty1
+    # by preset, so phrog.service must replace it and any other console enabled
+    # on that VT.
+    phrog_unit="$(systemctl cat phrog.service)" || fail "systemctl cat phrog.service failed"
+    consoles="$(find /etc/systemd/system /usr/lib/systemd/system \
+        -path '*.wants/*@tty1.service' -printf '%f\n')"
+    for unit in kmsconvt@tty1.service ${consoles}; do
+        for key in Conflicts After; do
+            grep -qE "^${key}=(.*[[:space:]])?${unit}([[:space:]]|$)" <<< "${phrog_unit}" \
+                || fail "phrog.service lacks ${key}=${unit}, which would share tty1 with it"
+        done
+    done
     for pkg in gdm gnome-shell; do
         if rpm -q "${pkg}" >/dev/null 2>&1; then
             echo "Installed packages requiring ${pkg}:" >&2
@@ -123,6 +136,8 @@ try:
         raise ValueError("phrog.service must specify one greetd config")
     with open(configs[0], "rb") as f:
         config = tomllib.load(f)
+    if config["terminal"]["vt"] != 1:
+        raise ValueError("greetd must use tty1, the VT phrog.service takes from the console")
     greeter = shlex.split(config["default_session"]["command"])
     if not greeter or Path(greeter[0]).name != "phrog-greetd-session":
         raise ValueError("greetd must start phrog-greetd-session")
