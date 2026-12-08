@@ -34,9 +34,10 @@ fi
 # and Flathub (no armv7 apps), distrobox (needs podman; later) and fwupd.
 apt-get update
 # networkd ships in its own package on newer Debian.
-networkd="$(apt-cache show systemd-networkd >/dev/null 2>&1 && echo systemd-networkd || true)"
+networkd=()
+apt-cache show systemd-networkd >/dev/null 2>&1 && networkd=(systemd-networkd)
 apt-get install -y --no-install-recommends \
-    ${networkd} systemd systemd-sysv systemd-resolved udev dbus kmod \
+    "${networkd[@]}" systemd systemd-sysv systemd-resolved udev dbus kmod \
     systemd-boot systemd-boot-efi \
     "${kernel}" dracut \
     libostree-1-1 ostree skopeo \
@@ -50,7 +51,7 @@ tools=(bash-completion htop tmux vim fd-find file gcc gh git jq less make
     nodejs npm openssh-client pkgconf procps python3 ripgrep unzip zstd)
 have=() missing=()
 for t in "${tools[@]}"; do
-    if apt-cache show --no-all-versions "${t}" 2>/dev/null | grep -q '^Package:'; then
+    if grep -q '^Package:' <<< "$(apt-cache show --no-all-versions "${t}" 2>/dev/null || true)"; then
         have+=("${t}")
     else
         missing+=("${t}")
@@ -67,8 +68,8 @@ cp "/boot/vmlinuz-${kver}" "${moddir}/vmlinuz"
 
 # What this kernel package can offer the TouchPad later (factory follow-up).
 if [[ "${arch}" == armhf ]]; then
-    ls "/usr/lib/linux-image-${kver}/" | grep -i -E 'apq8060|msm8660|tenderloin' ||
-        echo "No APQ8060/MSM8660 device trees in linux-image-${kver}"
+    dtbs="$(find "/usr/lib/linux-image-${kver}/" -iregex '.*\(apq8060\|msm8660\|tenderloin\).*')"
+    echo "${dtbs:-No APQ8060/MSM8660 device trees in linux-image-${kver}}"
 fi
 
 test -f "/usr/lib/systemd/boot/efi/systemd-boot${efi}.efi"
@@ -158,6 +159,7 @@ JSON
 
 # bootc filesystem layout: state under /var, a read-only composefs /usr.
 sed -i 's|^HOME=.*|HOME=/var/home|' /etc/default/useradd || echo 'HOME=/var/home' >> /etc/default/useradd
+# shellcheck disable=SC2114 # on purpose: they become links into /var below
 rm -rf /home /root /usr/local /srv /opt /mnt /var/cache/* /var/log/* /var/lib/apt/lists/*
 mkdir -p /sysroot /usr/lib/ostree
 ln -sT sysroot/ostree /ostree

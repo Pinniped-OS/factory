@@ -67,6 +67,7 @@ case "${ARCH}" in
         QEMU="${QEMU:-qemu-system-arm}"
         CODE="${AAVMF_CODE:-/usr/share/AAVMF/AAVMF32_CODE.fd}"
         VARS_TEMPLATE="${AAVMF_VARS:-/usr/share/AAVMF/AAVMF32_VARS.fd}"
+        # shellcheck disable=SC2054 # commas are QEMU's option syntax
         machine=(-machine virt,highmem=off -cpu cortex-a15 -smp 2 -m 1024)
         disk_device=virtio-blk-device net_device=virtio-net-device rng_device=virtio-rng-device
         flavour='armmp'

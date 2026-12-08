@@ -38,6 +38,7 @@ case "${ARCH}" in
         ;;
     armhf)
         platform=linux/arm/v7 qemu=qemu-system-arm console=ttyAMA0
+        # shellcheck disable=SC2054 # commas are QEMU's option syntax
         machine=(-machine virt,highmem=off -cpu cortex-a15 -smp 4 -m 2048)
         disk_device=virtio-blk-device rng_device=virtio-rng-device
         ;;
@@ -77,7 +78,7 @@ printf 'IMAGE=%q\nTARGET_IMGREF=%q\n' "${IMAGE}" "${TARGET_IMGREF}" > "${work}/r
 
 size_mb=$(( $(du -sm "${work}/root" | cut -f1) * 2 + 4096 ))
 mkfs.ext4 -q -L installer -E root_owner=0:0 -d "${work}/root" "${work}/installer.img" "${size_mb}M"
-rm -rf "${work}/root"
+rm -rf "${work:?}/root"
 
 rm -f "${DISK}"
 truncate -s "${DISK_SIZE}" "${DISK}"
