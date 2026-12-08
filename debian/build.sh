@@ -68,7 +68,7 @@ cp "/boot/vmlinuz-${kver}" "${moddir}/vmlinuz"
 
 # What this kernel package can offer the TouchPad later (factory follow-up).
 if [[ "${arch}" == armhf ]]; then
-    dtbs="$(find "/usr/lib/linux-image-${kver}/" -iregex '.*\(apq8060\|msm8660\|tenderloin\).*')"
+    dtbs="$(find "/usr/lib/linux-image-${kver}/" -iregex '.*\(apq8060\|msm8660\|tenderloin\).*' 2>/dev/null || true)"
     echo "${dtbs:-No APQ8060/MSM8660 device trees in linux-image-${kver}}"
 fi
 

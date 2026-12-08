@@ -421,8 +421,10 @@ jobs:
             org.opencontainers.image.vendor=Pinniped OS
             io.github.pinniped-os.base=${{ matrix.base }}
           outputs: type=oci,dest=${{ runner.temp }}/build.tar
+          # Read everywhere, written only from main, so pull requests don't
+          # push the other jobs' caches out of the repository's cache quota.
           cache-from: type=gha,scope=${{ matrix.cache }}
-          cache-to: type=gha,mode=max,scope=${{ matrix.cache }}
+          cache-to: ${{ (github.event_name == 'push' || github.event_name == 'schedule') && format('type=gha,mode=max,scope={0}', matrix.cache) || '' }}
 
       - name: Load the image into root's container storage
         run: |

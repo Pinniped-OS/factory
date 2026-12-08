@@ -195,6 +195,10 @@ class DebianLane(unittest.TestCase):
         self.assertRejected(self.text.replace('[images.monk]\n', '[images.monk]\napt_snapshot = "20261203T000000Z"\n'),
                             "apt_snapshot is for the Debian base only")
 
+    def test_only_monk_on_debian_for_now(self):
+        self.assertRejected(self.text.replace('repo = "monk"\nbase = "debian"', 'repo = "weddell"\nbase = "debian"'),
+                            "builds only monk")
+
     def test_unknown_base(self):
         self.assertRejected(self.text.replace('base = "debian"', 'base = "centos"'), "base 'centos' has no [bases.centos]")
 

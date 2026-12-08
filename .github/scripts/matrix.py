@@ -142,6 +142,11 @@ def main(path: str = "images.toml") -> None:
             sys.exit(f"{name}: build.yml has no job for base {cfg['base']!r}")
         if overlay:
             sys.exit(f"{name}: the Debian lane has no platform overlays yet")
+        # debian/build.sh and tests/debian/boot-test.sh write and check
+        # Monk's name. Another seal (Weddell, factory#179) needs them to take
+        # the image name first.
+        if repo != "monk":
+            sys.exit(f"{name}: the Debian lane builds only monk until debian/Containerfile takes the image name")
         if common["publish"]:
             sys.exit(f"{name}: the Debian lane doesn't publish from build.yml yet "
                      "(arm32-spike.yml publishes monk:forky); set publish = false")
