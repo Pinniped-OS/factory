@@ -109,7 +109,7 @@ check_copy() { # expected-sha
 }
 
 # Bigger than the free space in the image's root partition, as the phone's
-# 16 GB eMMC is, so that the copy only fits once the card's root has grown.
+# 32 GB eMMC is, so that the copy only fits once the card's root has grown.
 make_emmc "${work}/emmc.raw" 7G
 first="$(sha256sum "${work}/emmc.raw" | cut -d' ' -f1)"
 echo "== first boot"

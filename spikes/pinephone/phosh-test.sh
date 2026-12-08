@@ -42,7 +42,7 @@ if [[ -w /dev/kvm && "$(uname -m)" == aarch64 ]]; then
 fi
 
 cp --sparse=always "${card}" "${work}/card.raw"
-# The PinePhone's 2 GB of memory. force-legacy=false: QEMU's virtio-mmio is the
+# 2 GB of memory, the smaller PinePhone's. force-legacy=false: QEMU's virtio-mmio is the
 # legacy kind by default, which virtio-gpu and virtio-input silently refuse.
 qemu-system-aarch64 \
     -machine virt "${accel[@]}" -cpu "${cpu}" -smp 4 -m 2048 \

@@ -1,7 +1,8 @@
 # PinePhone: back up the eMMC from a microSD card (runbook)
 
-For factory#251. **Nothing in this file has been run on the phone.** Every step
-that boots code on the phone needs Kepler's explicit OK in chat first.
+For factory#251. Steps 1 to 3 were run on Kepler's PinePhone on 2026-12-07 (see
+"Seen on a PinePhone" below); Step 4 has not been. Every step that boots code on
+the phone needs Kepler's explicit OK in chat first.
 
 The first boot is a card that backs up the eMMC by itself. It needs no serial
 cable, passcode or network. It also answers whether the phone's boot ROM runs
@@ -12,8 +13,8 @@ revision the board is. The eMMC (Mobian) is only read.
 
 | Item | Notes |
 |---|---|
-| A microSD card, 16 GB or larger | Everything on it is erased. It must hold the 8 GiB image and then a copy of the 16 GB eMMC; a 32 GB or 64 GB card is comfortable. |
-| A computer with a card reader | About 2 GB of free space for the download. |
+| A microSD card, 64 GB for a 32 GB eMMC | Everything on it is erased. It must have room for the system and for as many bytes as the eMMC holds, plus 1 GiB; a 32 GB card is too small for a 32 GB eMMC. |
+| A computer with a card reader | About 2 GB of free space for the download, and room for the backup (6.4 GB for Kepler's phone). |
 | The phone, charged or on its charger | |
 
 A 3.3 V serial cable for the headphone jack is **not** needed for this, but is
@@ -57,8 +58,7 @@ card in between (mounting changes it): unmount it and write it again.
 1. Power the phone off completely.
 2. Put the card in the phone's microSD slot and power on. No buttons to hold.
 3. Leave it on the charger and **do not press the power button** until the light
-   is green or red. Allow an hour: on a PinePhone 1.2 the first of three passes
-   over its 32 GB eMMC took 10 minutes; the whole run has not been timed.
+   is green or red. On a PinePhone 1.2 with a 32 GB eMMC the run took 33 minutes.
 
 What you may see:
 
@@ -135,33 +135,45 @@ partition records the drivers and renderer.
 ## Later: install to the eMMC (not ready)
 
 Kepler wants Pinniped OS on the eMMC in place of Mobian. It is **not** ready to
-do, and nothing above does it. It needs:
+do, and nothing above does it.
 
-- a verified backup from Step 3, copied off the card;
-- the bootloader offsets from Step 3: if Mobian's bootloader is in `boot0`, the
-  boot ROM may keep using it, and that needs a decision before anything is
-  written;
-- an installer card, or a way to log in to the card image. The images built so
-  far have neither a password nor an SSH key. The backup card cannot be reused:
-  it keeps every eMMC read-only;
-- a tested way back (write the backup to the eMMC from a card);
+The backup shows the phone already has **Tow-Boot** (2021.10-005, `mmcboot`
+variant) in `boot0`. According to the boot script stored there, holding
+**Volume Up** while it starts presents the eMMC to a computer over USB as a
+disk, and holding **Volume Down** boots the microSD card. Neither has been
+tried. The boot ROM tries the microSD card before the eMMC, so take the card out
+to reach Tow-Boot.
+
+It needs:
+
+- a second copy of the verified backup, somewhere other than this computer;
+- a decision to keep Tow-Boot and write only the eMMC's main area, and a check
+  that Tow-Boot 2021.10 can boot the Pinniped image from it;
+- a way to log in. The card images built so far have neither a password nor an
+  SSH key;
+- a tested way back (write `emmc.img` to the eMMC again, over Tow-Boot's USB disk
+  or from a card);
 - Kepler's "go" in chat. `boot0` and `boot1` are not written.
 
-## Seen on a PinePhone so far (2026-12-07)
-
-From the card's logs, one run that a power button press cut short:
+## Seen on a PinePhone (2026-12-07)
 
 - PinePhone **1.2 with 3 GB of memory and a 32 GB eMMC**.
 - Fedora's U-Boot 2026.10 booted from the card, so the boot ROM loads the SPL
   from 128 KiB; then GRUB and Fedora's 7.3.6 kernel with the 1.2 device tree.
-- The eMMC and its `boot0` and `boot1` were found and kept read-only, the card's
-  root partition grew, and the status light works.
-- Sectors 16 and 256 of the eMMC are empty, so Mobian's bootloader is elsewhere,
-  probably in `boot0` (not read yet).
+- The status light works, and the card's root partition grew.
+- A complete backup: `STATUS` said `OK`, and the eMMC, `boot0` and `boot1`
+  images copied to the computer match their hashes and sizes. It was made with
+  the card from CI run 47947893254 plus a `logind` setting ignoring the power
+  button; the phone logged two short presses during that run, and it carried on.
+  Two earlier runs without the setting were cut short by a press.
+- Tow-Boot is in `boot0`; sectors 16 and 256 of the main area are empty.
+- The phone's clock was unset (1970 in the real-time clock), so the date in
+  `STATUS` is not the real one.
 
 ## Not verified (read this first)
 
-- A complete backup on the phone: copying and checking have only run on QEMU,
-  with a stand-in disk.
-- How long a whole run takes.
+- The Phosh card on the phone, and Wi-Fi: the radio did not come up when the
+  backup card booted.
+- Tow-Boot's USB disk and microSD buttons.
+- Writing the backup back to the eMMC.
 - Whether the phone boots on charger power with a flat battery.
