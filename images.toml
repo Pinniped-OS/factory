@@ -19,6 +19,10 @@
 #                 start before the tag publishes (none, screencast or
 #                 wayland; tests/droidc-gate.sh)
 #   session_compat  optional droidc label compatibility shim (phosh)
+#   base          which base the entry builds on. The default base (Fedora)
+#                 is set up in [defaults]; any other base has its own
+#                 [bases.<base>] table and entries opt in to it one by one.
+#   experimental  catalog only: the image is still being proven
 
 [defaults]
 # The base family, which picks the release word's form and the alias tag
@@ -83,6 +87,42 @@ pretty_name = "Leopard"
 description = "Pinniped OS with a Steam game mode session on gamescope, for handhelds and TVs"
 form_factors = ["tv", "desktop"]
 # Steam Deck first. On aarch64 the x86 Steam client runs under FEX.
+
+# Debian, the second base (factory#147). An entry with base = "debian" takes
+# its base settings from here and never from [defaults]: release word, pinned
+# digest, arches and Containerfile (debian/Containerfile). Tags carry the
+# codename (monk:forky) and the alias monk:debian (docs/tags.md).
+#
+# arches is every arch the base builds at all; CI checks each one has the
+# bootc stack (ostree, composefs, systemd-boot-efi, dracut) in Debian's
+# archive before anything builds (.github/scripts/debian_packages.py).
+#
+# Keep base_image, release and base_digest together, in that order:
+# renovate.json's regex manager matches them as a block, here as in
+# [defaults]. Renovate only moves the digest, never the codename. Docker Hub
+# keeps old digests of the official images, so this base isn't mirrored.
+[bases.debian]
+base_image = "docker.io/library/debian"
+release = "forky"
+base_digest = "sha256:f3671d5a279b1ae356c7318ce6cdb84c600c2063d708ee97d3cce607bebfb85a"
+arches = ["x86_64", "aarch64", "armv7"]
+containerfile = "debian/Containerfile"
+
+# Monk on Debian forky: built, installed with bootc and booted under QEMU on
+# every pull request (build.yml's Debian job), on x86_64 and aarch64.
+# armv7 (armhf) is built, booted and published as monk:forky by
+# arm32-spike.yml. Publishing stays there until one job can put every arch
+# into the one monk:forky index; until then this entry doesn't publish, or
+# the two workflows would overwrite each other's monk:forky.
+[images.monk-debian]
+repo = "monk"
+base = "debian"
+pretty_name = "Monk"
+description = "Pinniped OS with no desktop: a terminal-only bootc image"
+form_factors = []
+arches = ["x86_64", "aarch64"]
+experimental = true
+publish = false
 
 # Platform overlays: the same image with build_files/platforms/<platform>/
 # on top, published as <repo>:<release>-<platform>.

@@ -107,7 +107,12 @@ issues.
 
 ## Where the base shows up
 
-- `images.toml`: `base` in `[defaults]` (or per entry) with `release`.
+- `images.toml`: `base` and `release` in `[defaults]` for the default
+  base (Fedora). Another base has its own table, `[bases.debian]`, with its
+  own `release`, pinned digest, arches and Containerfile, and an entry opts
+  in with `base = "debian"`. Such an entry never takes the default base's
+  settings, and the Fedora entries' tags don't change when it is added
+  (`test_bases.py`).
 - The catalog: each image has `base`, `release` and `aliases`
   ([catalog.md](catalog.md)).
 - The image: the `io.github.pinniped-os.base` label, and `image-base` and

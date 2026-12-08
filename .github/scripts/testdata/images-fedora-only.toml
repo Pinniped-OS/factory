@@ -1,0 +1,168 @@
+# Test fixture, not the build list: images.toml as it was at fe97ffa,
+# before the Debian base (factory#147). fedora-outputs.json is what
+# matrix.py, catalog.py, build_failures.py and prune_images.py made from it
+# then. test_bases.py checks that they still make exactly that. Never edit
+# either file to make that test pass.
+
+# Pinniped OS build list.
+#
+# Every image the factory builds is listed here. CI reads this file
+# (.github/scripts/matrix.py) to make its build matrix, so adding an image
+# or an architecture is a change to this file and nothing else.
+#
+# Tag rule (docs/tags.md, .github/scripts/tags.py):
+#   <image>:<release>[-<platform>]   harbor:45, monk:45-droidc, hooded:45-sdm845
+#   <image>:<base>[-<platform>]      harbor:fedora, monk:fedora-droidc (alias)
+#   <release> is the base's own release word: Fedora 45, Debian forky.
+#   No suffix is the generic UEFI image, multi-arch (x86_64 + aarch64).
+#
+# Keys under [images.<id>], on top of [defaults]:
+#   pretty_name, description  shown in the image catalog (catalog.json) and labels
+#   form_factors  devices it suits, in Selkie's words: phone, foldable,
+#                 tablet, desktop, xr, tv, car, watch. Empty means any
+#                 device. Overlays inherit their repo's list.
+#   session       droidc overlays only: the session droidc must find and
+#                 start before the tag publishes (none, screencast or
+#                 wayland; tests/droidc-gate.sh)
+#   session_compat  optional droidc label compatibility shim (phosh)
+
+[defaults]
+# The base family, which picks the release word's form and the alias tag
+# (fedora, debian or centos; tags.py). An entry may set its own.
+base = "fedora"
+
+# Fedora bootc base. Tags follow the Fedora release. base_digest pins the
+# multi-arch index that release resolves to, so upstream changes reach the
+# build only through a Renovate PR that runs the full CI. Keep these three
+# lines together: renovate.json's regex manager matches them as a block.
+#
+# quay.io drops a manifest soon after the tag moves on, so a digest pinned
+# there stops resolving within a day or so. CI copies the pinned index to
+# base_mirror first (the "Mirror the Fedora base" job) and builds from the
+# copy, which ghcr.io keeps.
+base_image = "quay.io/fedora/fedora-bootc"
+release = "45"
+base_digest = "sha256:27650ded85a0319c30d8978a1c10c89084de07fbbb125f85bb054910be081244"
+base_mirror = "ghcr.io/pinniped-os/fedora-bootc"
+registry = "ghcr.io/pinniped-os"
+arches = ["x86_64", "aarch64"]
+
+[images.monk]
+pretty_name = "Monk"
+description = "Pinniped OS with no desktop: a terminal-only bootc image"
+form_factors = []
+
+[images.harbor]
+pretty_name = "Harbor"
+description = "Pinniped OS with the GNOME desktop"
+form_factors = ["foldable", "tablet", "desktop", "xr", "car"]
+
+[images.hooded]
+pretty_name = "Hooded"
+description = "Pinniped OS with the Phosh mobile shell, for phones and small touch screens"
+form_factors = ["phone", "foldable"]
+
+[images.ribbon]
+pretty_name = "Ribbon"
+description = "Pinniped OS with GNOME Mobile, GNOME Shell's phone and tablet shell"
+form_factors = ["phone", "tablet"]
+# The shell is the Mobility SIG's patched GNOME Shell, mutter and
+# gnome-settings-daemon from a Copr (docs/variants.md).
+
+[images.ringed]
+pretty_name = "Ringed"
+description = "Pinniped OS with the KDE Plasma desktop"
+form_factors = ["desktop"]
+
+[images.harp]
+pretty_name = "Harp"
+description = "Pinniped OS with Plasma Mobile, for phones and tablets"
+form_factors = ["phone", "tablet"]
+
+[images.elephant]
+pretty_name = "Elephant"
+description = "Pinniped OS with Plasma Bigscreen, for TVs"
+form_factors = ["tv"]
+
+[images.leopard]
+pretty_name = "Leopard"
+description = "Pinniped OS with a Steam game mode session on gamescope, for handhelds and TVs"
+form_factors = ["tv", "desktop"]
+# Steam Deck first. On aarch64 the x86 Steam client runs under FEX.
+
+# Platform overlays: the same image with build_files/platforms/<platform>/
+# on top, published as <repo>:<release>-<platform>.
+
+[images.monk-droidc]
+repo = "monk"
+platform = "droidc"
+pretty_name = "Monk"
+description = "Pinniped OS Monk tuned for droidc and Selkie on Android"
+session = "none"
+# aarch64 first: phones and tablets. x86_64 is for the Android emulator.
+arches = ["aarch64", "x86_64"]
+
+[images.harbor-droidc]
+repo = "harbor"
+platform = "droidc"
+pretty_name = "Harbor"
+description = "Pinniped OS Harbor (GNOME) tuned for droidc and Selkie on Android tablets"
+session = "screencast"
+arches = ["aarch64", "x86_64"]
+
+[images.hooded-droidc]
+repo = "hooded"
+platform = "droidc"
+pretty_name = "Hooded"
+description = "Pinniped OS Hooded (Phosh) tuned for droidc and Selkie on Android phones"
+session = "wayland"
+session_compat = "phosh"
+arches = ["aarch64", "x86_64"]
+
+# Raspberry Pi 4 and 5: unpublished until both have booted on real hardware.
+[images.monk-rpi]
+repo = "monk"
+platform = "rpi"
+pretty_name = "Monk"
+description = "Pinniped OS Monk for Raspberry Pi 4 and 5"
+arches = ["aarch64"]
+publish = false
+
+[images.harbor-rpi]
+repo = "harbor"
+platform = "rpi"
+pretty_name = "Harbor"
+description = "Pinniped OS Harbor for Raspberry Pi 4 and 5"
+arches = ["aarch64"]
+publish = false
+
+# SDM845 phones (OnePlus 6, 6T, Poco F1) booting bootc natively through
+# U-Boot and EFI (docs/sdm845.md, factory#12). Booted on a OnePlus 6 on
+# 2026-12-05; the 6T and Poco F1 are untested.
+[images.hooded-sdm845]
+repo = "hooded"
+platform = "sdm845"
+pretty_name = "Hooded"
+description = "Pinniped OS Hooded (Phosh) for SDM845 phones: OnePlus 6, 6T and Poco F1"
+arches = ["aarch64"]
+publish = true
+
+# Microsoft Surface: the linux-surface kernel, iptsd and libwacom from the
+# Mobility SIG's Surface Copr (docs/surface.md, factory#86). x86_64 only,
+# like the Copr. Unpublished until it has booted on a Surface. Which models
+# need it and which run the generic tags is in docs/hardware.md.
+[images.harbor-surface]
+repo = "harbor"
+platform = "surface"
+pretty_name = "Harbor"
+description = "Pinniped OS Harbor (GNOME) for Microsoft Surface tablets and laptops"
+arches = ["x86_64"]
+publish = false
+
+[images.ringed-surface]
+repo = "ringed"
+platform = "surface"
+pretty_name = "Ringed"
+description = "Pinniped OS Ringed (KDE Plasma) for Microsoft Surface tablets and laptops"
+arches = ["x86_64"]
+publish = false
