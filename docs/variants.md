@@ -82,7 +82,8 @@ says which overlay, if any, a device needs.
 - **Hooded** uses greetd with phrog, a Phosh-styled login screen that
   supports multiple users without GDM's GNOME Shell greeter. Phosh is
   the only desktop session. gnome-keyring is the Secret Service, unlocked
-  at login through PAM.
+  at login through PAM. The login screen is on tty1, in place of the
+  kmscon console Fedora puts there; the other VTs keep it.
 - **Harp** installs `plasma-mobile`, the modem and sensor stack shared with
   Hooded, and the Kirigami phone apps Fedora packages. The build fails
   without an on-screen keyboard or a Plasma Mobile session. The Plasma
