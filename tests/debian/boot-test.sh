@@ -59,7 +59,10 @@ case "${ARCH}" in
         CODE="${EFI_CODE:-/usr/share/AAVMF/AAVMF_CODE.fd}"
         VARS_TEMPLATE="${EFI_VARS:-/usr/share/AAVMF/AAVMF_VARS.fd}"
         machine=(-machine virt -smp 2 -m 2048)
-        disk_device=virtio-blk-pci net_device=virtio-net-pci rng_device=virtio-rng-pci
+        # Ubuntu's arm64 runners have no efi-virtio.rom (ipxe-qemu is x86
+        # only there), so QEMU refuses the NIC. EDK2 has its own virtio-net
+        # driver, so the option ROM isn't needed: boot without one.
+        disk_device=virtio-blk-pci net_device=virtio-net-pci,romfile= rng_device=virtio-rng-pci
         flavour='-arm64'
         uboot_ok=false
         ;;
@@ -183,7 +186,8 @@ done
 
 # The login prompt alone isn't enough: check which firmware started the
 # kernel, and that it is the bootc deployment.
-grep -a -q -E "efi: EFI v[0-9.]+ by ${vendor}" "${LOG}" ||
+# Distributions brand it: Ubuntu's OVMF says "by Ubuntu distribution of EDK II".
+grep -a -q -E "efi: EFI v[0-9.]+ by (.* )?${vendor}" "${LOG}" ||
     fail "The kernel doesn't report being started by ${vendor}"
 grep -a -q -E 'Kernel command line:.*composefs\.digest=' "${LOG}" ||
     fail "The kernel command line has no composefs.digest= from bootc"

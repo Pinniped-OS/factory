@@ -98,7 +98,9 @@ grep -q 'found nothing to boot' "${work}/out" || { echo "FAIL: no firmware failu
 run "amd64 boots EDK2 with the amd64 kernel" pass pflash ARCH=amd64 FAKE_FLAVOUR=amd64
 grep -qx 'q35' "${work}/args" || { echo "FAIL: amd64 isn't on the q35 machine"; failures=$((failures + 1)); }
 grep -q 'virtio-blk-pci' "${work}/args" || { echo "FAIL: amd64 disk isn't virtio-blk-pci"; failures=$((failures + 1)); }
+run "amd64 accepts Ubuntu's branded EDK2" pass pflash ARCH=amd64 FAKE_FLAVOUR=amd64 FAKE_VENDOR='Ubuntu distribution of EDK II'
 run "arm64 boots EDK2 with the arm64 kernel" pass pflash ARCH=arm64 FAKE_FLAVOUR=arm64
+grep -q 'virtio-net-pci,romfile=,' "${work}/args" || { echo "FAIL: arm64 NIC still asks for an option ROM"; failures=$((failures + 1)); }
 grep -qx 'virt' "${work}/args" || { echo "FAIL: arm64 isn't on the virt machine"; failures=$((failures + 1)); }
 run "amd64 with the armhf kernel fails" fail pflash ARCH=amd64
 run "arm64 without EDK2 fails, no U-Boot fallback" fail none ARCH=arm64 EFI_CODE="${work}/missing.fd"
