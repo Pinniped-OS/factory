@@ -337,7 +337,9 @@ jobs:
           sudo podman build -t localhost/pinephone-phosh-wifi \
             --build-arg BASE=localhost/pinephone-phosh \
             -f spikes/pinephone/phosh/Containerfile.wifi-kernel spikes/pinephone
-          DISK_SIZE=12G spikes/pinephone/build-image.sh localhost/pinephone-phosh-wifi "${RUNNER_TEMP}/card.raw" \
+          # 16G: the swapped-out kernel stays in an earlier layer, so this image
+          # needs more room than the stock Phosh card's 12G.
+          DISK_SIZE=16G spikes/pinephone/build-image.sh localhost/pinephone-phosh-wifi "${RUNNER_TEMP}/card.raw" \
             "${RUNNER_TEMP}/uboot/u-boot-sunxi-with-spl.bin" ghcr.io/pinniped-os/hooded:45
           df -h /
 
