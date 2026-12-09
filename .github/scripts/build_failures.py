@@ -45,8 +45,12 @@ def known_refs(path="images.toml"):
     out = io.StringIO()
     with contextlib.redirect_stdout(out):
         matrix.main(path)
-    build = json.loads(out.getvalue().splitlines()[0].removeprefix("build="))["include"]
-    return {f"{e['image']}:{e['tag']}" for e in build}
+    lines = out.getvalue().splitlines()
+    # The Fedora lane (build=) and the Debian lane (debian=), which has its
+    # own jobs named the same way: "monk:forky (x86_64)".
+    build = json.loads(lines[0].removeprefix("build="))["include"]
+    debian = json.loads(lines[2].removeprefix("debian="))["include"]
+    return {f"{e['image']}:{e['tag']}" for e in build + debian}
 
 
 def ref_for_job(name, known):

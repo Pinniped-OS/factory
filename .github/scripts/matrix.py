@@ -1,9 +1,18 @@
 #!/usr/bin/env python3
 """Turn images.toml into GitHub Actions matrices.
 
-Prints two lines for $GITHUB_OUTPUT:
-  build=<JSON>  one entry per image and architecture
-  merge=<JSON>  one entry per image, for the multi-arch manifest step
+Prints three lines for $GITHUB_OUTPUT:
+  build=<JSON>   one entry per image and architecture, default base (Fedora)
+  merge=<JSON>   one entry per image, for the multi-arch manifest step
+  debian=<JSON>  one entry per image and architecture on the Debian base
+
+Entries on the default base resolve as they always have, so the first two
+lines don't change when a Debian entry is added (test_matrix.py checks that
+against a snapshot). Debian entries ([bases.debian], base = "debian") go to
+their own line and their own job in build.yml: the Fedora jobs (rechunk,
+SBOM, publish, the VM gates) never see them. The Debian lane doesn't
+publish from build.yml yet: arm32-spike.yml publishes monk:forky for armhf,
+and a second publisher of the same tag would overwrite it (factory#147).
 
 Each [images.<id>] entry is one tag. `repo` names the registry repository
 and the build_files/ directory (default: the id). `platform` adds a platform
@@ -19,17 +28,34 @@ that haven't booted on their hardware yet.
 """
 
 import json
+import re
 import sys
 import tomllib
 from pathlib import Path
 
+import images
 import tags
 
 # Architecture name (Fedora's) -> container platform and native runner.
 ARCHES = {
     "x86_64": {"platform": "linux/amd64", "runner": "ubuntu-24.04"},
     "aarch64": {"platform": "linux/arm64", "runner": "ubuntu-24.04-arm"},
+    # 32-bit ARM (Debian armhf), emulated on x86_64: GitHub has no native
+    # AArch32 runners.
+    "armv7": {"platform": "linux/arm/v7", "runner": "ubuntu-24.04"},
 }
+
+# Which architectures each base builds at all.
+BASE_ARCHES = {
+    "fedora": {"x86_64", "aarch64"},
+    "debian": {"x86_64", "aarch64", "armv7"},
+}
+
+# The Debian name of each architecture, for apt and the QEMU gate.
+DEBIAN_ARCH = {"x86_64": "amd64", "aarch64": "arm64", "armv7": "armhf"}
+
+# snapshot.debian.org's timestamp form, for apt_snapshot.
+APT_SNAPSHOT = re.compile(r"[0-9]{8}T[0-9]{6}Z")
 
 # What tests/droidc-gate.sh checks for each droidc overlay.
 SESSIONS = {"none", "screencast", "wayland"}
@@ -37,16 +63,26 @@ SESSIONS = {"none", "screencast", "wayland"}
 
 def main(path: str = "images.toml") -> None:
     data = tomllib.loads(Path(path).read_text())
-    defaults = data["defaults"]
-    build, merge = [], []
+    build, merge, debian = [], [], []
     seen = set()
 
-    for name, image in data["images"].items():
-        cfg = {**defaults, **image}
+    try:
+        resolved = list(images.entries(data))
+    except images.ConfigError as e:
+        sys.exit(str(e))
+    for name, base_cfg in data.get("bases", {}).items():
+        unknown = set(base_cfg["arches"]) - BASE_ARCHES.get(name, set())
+        if unknown:
+            sys.exit(f"[bases.{name}]: {name} doesn't build {sorted(unknown)}")
+
+    for name, cfg in resolved:
         arches = cfg["arches"]
         unknown = set(arches) - ARCHES.keys()
         if unknown:
             sys.exit(f"{name}: unknown arch {sorted(unknown)}; known: {sorted(ARCHES)}")
+        unsupported = set(arches) - BASE_ARCHES.get(cfg["base"], set())
+        if unsupported:
+            sys.exit(f"{name}: {cfg['base']} doesn't build {sorted(unsupported)}")
         repo = cfg.get("repo", name)
         # "overlay" in the matrix: "platform" is already the container platform.
         overlay = cfg.get("platform", "")
@@ -93,13 +129,57 @@ def main(path: str = "images.toml") -> None:
             sys.exit(f"{name}: unknown session_compat {common['session_compat']!r}")
         if common["session_compat"] == "phosh" and (overlay != "droidc" or repo != "hooded" or common["session"] != "wayland"):
             sys.exit(f"{name}: phosh session compatibility requires hooded-droidc with a wayland session")
-        for arch in arches:
-            build.append({**common, "arch": arch, **ARCHES[arch]})
+        if images.is_default_base(data, cfg):
+            if "apt_snapshot" in cfg:
+                sys.exit(f"{name}: apt_snapshot is for the Debian base only")
+            for arch in arches:
+                build.append({**common, "arch": arch, **ARCHES[arch]})
+            if common["publish"]:
+                merge.append({**common, "arches": " ".join(arches)})
+            continue
+
+        if cfg["base"] != "debian":
+            sys.exit(f"{name}: build.yml has no job for base {cfg['base']!r}")
+        if overlay:
+            sys.exit(f"{name}: the Debian lane has no platform overlays yet")
+        # debian/build.sh and tests/debian/boot-test.sh write and check
+        # Monk's name. Another seal (Weddell, factory#179) needs them to take
+        # the image name first.
+        if repo != "monk":
+            sys.exit(f"{name}: the Debian lane builds only monk until debian/Containerfile takes the image name")
         if common["publish"]:
-            merge.append({**common, "arches": " ".join(arches)})
+            sys.exit(f"{name}: the Debian lane doesn't publish from build.yml yet "
+                     "(arm32-spike.yml publishes monk:forky); set publish = false")
+        if not cfg.get("containerfile"):
+            sys.exit(f"{name}: [bases.{cfg['base']}] has no containerfile")
+        if not Path(cfg["containerfile"]).is_file():
+            sys.exit(f"{name}: no {cfg['containerfile']}")
+        # Optional: install from one snapshot.debian.org date instead of the
+        # live suite (debian/build.sh), for an image that must not follow a
+        # package out of testing (factory#179).
+        apt_snapshot = cfg.get("apt_snapshot", "")
+        if apt_snapshot and not APT_SNAPSHOT.fullmatch(str(apt_snapshot)):
+            sys.exit(f"{name}: apt_snapshot must look like 20261203T000000Z")
+        experimental = cfg.get("experimental", False)
+        if not isinstance(experimental, bool):
+            sys.exit(f"{name}: experimental must be true or false")
+        for arch in arches:
+            debian.append({
+                **common,
+                "arch": arch,
+                **ARCHES[arch],
+                "deb_arch": DEBIAN_ARCH[arch],
+                "containerfile": cfg["containerfile"],
+                "experimental": experimental,
+                "apt_snapshot": apt_snapshot,
+                # The build cache (bootc's source build above all) per base,
+                # release and arch.
+                "cache": f"{cfg['base']}-{release}-{arch}",
+            })
 
     print("build=" + json.dumps({"include": build}))
     print("merge=" + json.dumps({"include": merge}))
+    print("debian=" + json.dumps({"include": debian}))
 
 
 if __name__ == "__main__":

@@ -31,13 +31,17 @@ build image release="45" platform="" sdm845_kernel="copr" sdm845_devicetree="":
         --tag localhost/{{image}}:{{release}}{{ if platform != "" { "-" + platform } else { "" } }} \
         .
 
-# Build every image in images.toml.
+# Build every Fedora image in images.toml. Entries on another base
+# ([bases.<base>], such as Debian's) have their own Containerfile; see
+# docs/debian.md.
 build-all release="45":
     #!/usr/bin/env bash
     set -euo pipefail
     python3 -c 'import tomllib
-    for name, i in tomllib.load(open("images.toml","rb"))["images"].items():
-        print(i.get("repo", name), i.get("platform", ""))' |
+    d = tomllib.load(open("images.toml","rb"))
+    for name, i in d["images"].items():
+        if i.get("base", d["defaults"]["base"]) == d["defaults"]["base"]:
+            print(i.get("repo", name), i.get("platform", ""))' |
     while read -r image platform; do
         just build "$image" {{release}} "$platform"
     done

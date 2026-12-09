@@ -1,0 +1,69 @@
+# Pinniped OS on Debian (factory#147): Monk as a bootc image on Debian's
+# base, for amd64, arm64 and armhf. images.toml's [bases.debian] pins the
+# base; build.yml's Debian job builds amd64 and arm64, and arm32-spike.yml
+# builds armhf and publishes it as monk:forky. See docs/debian.md.
+#
+#   docker buildx build --platform linux/arm64 -f debian/Containerfile \
+#       -t localhost/monk:forky .
+#
+# bootc isn't packaged in Debian, so it's built from a pinned release on the
+# build machine's own arch (natively, or cross for armhf, which is fast),
+# with a two-line patch that lets `bootc install` lay out an EFI disk on
+# 32-bit ARM.
+
+ARG BASE_IMAGE=docker.io/library/debian
+ARG RELEASE=forky
+# "@sha256:..." to pin the base, or empty to follow the tag. CI passes the
+# digest from images.toml.
+ARG BASE_DIGEST=
+
+FROM scratch AS ctx
+COPY debian /debian
+COPY keys /keys
+COPY build_files/signing.sh /signing.sh
+
+# Only what the bootc build reads, so a change elsewhere in debian/ keeps
+# the bootc build's cached layers.
+FROM scratch AS bootc-ctx
+COPY debian/bootc /bootc
+
+# --- bootc, built on the build platform --------------------------------------
+FROM --platform=$BUILDPLATFORM ${BASE_IMAGE}:${RELEASE}${BASE_DIGEST} AS bootc-build
+
+ARG TARGETARCH
+ARG BUILDARCH
+ARG BOOTC_VERSION=v1.17.5
+
+RUN --mount=type=bind,from=bootc-ctx,source=/,target=/ctx \
+    /ctx/bootc/build.sh deps
+
+RUN --mount=type=bind,from=bootc-ctx,source=/,target=/ctx \
+    /ctx/bootc/build.sh build
+
+# --- the image ---------------------------------------------------------------
+FROM ${BASE_IMAGE}:${RELEASE}${BASE_DIGEST} AS bootc
+
+ARG RELEASE
+ARG IMAGE_VERSION=""
+# A snapshot.debian.org timestamp (20261203T000000Z) to install from instead
+# of the live suite, or empty (images.toml apt_snapshot).
+ARG APT_SNAPSHOT=""
+
+# bootc's own `make install` lays it out, from a bind mount so the source
+# never becomes a layer.
+RUN --mount=type=bind,from=ctx,source=/,target=/ctx \
+    --mount=type=bind,from=bootc-build,source=/src,target=/src,rw \
+    --mount=type=tmpfs,dst=/tmp \
+    --mount=type=tmpfs,dst=/boot \
+    RELEASE="${RELEASE}" IMAGE_VERSION="${IMAGE_VERSION}" APT_SNAPSHOT="${APT_SNAPSHOT}" \
+    /ctx/debian/build.sh
+
+# The hostname, as the other images have it (DEFAULT_HOSTNAME in os-release).
+# Debian's base image ships /etc/hostname as "debuerreotype", and the build
+# bind-mounts that file over every RUN, so only a COPY puts a new one in the
+# layer.
+COPY --chmod=0644 debian/hostname /etc/hostname
+
+LABEL containers.bootc=1 ostree.bootable=1
+
+RUN bootc container lint

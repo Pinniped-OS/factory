@@ -39,10 +39,15 @@ jobs:
     outputs:
       build: ${{ steps.matrix.outputs.build }}
       merge: ${{ steps.matrix.outputs.merge }}
+      debian: ${{ steps.matrix.outputs.debian }}
       date: ${{ steps.date.outputs.date }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - run: python3 -m unittest discover -s .github/scripts -p test_matrix.py -v
+      - run: python3 -m unittest discover -s .github/scripts -p test_bases.py -v
+      - run: python3 -m unittest discover -s .github/scripts -p test_debian_packages.py -v
+      - name: Test the Debian boot test's firmware and arch choice
+        run: bash tests/debian/boot-test-firmware.sh
       - run: python3 -m unittest discover -s .github/scripts -p test_release_notes.py -v
       - run: python3 -m unittest discover -s .github/scripts -p test_scan_images.py -v
       - run: python3 -m unittest discover -s .github/scripts -p test_workflow_pins.py -v
@@ -342,6 +347,198 @@ jobs:
           skopeo copy --all --preserve-digests --retry-times 3 \
             "docker://${src}@${digest}" "docker://${dst}:${release}"
           skopeo inspect --raw "docker://${dst}@${digest}" > /dev/null
+
+  # factory#147: every arch images.toml's [bases.debian] lists must have the
+  # bootc stack (ostree, composefs, systemd-boot-efi, dracut) in Debian's
+  # archive, so adding an arch without it fails here, before a build.
+  # The Debian lane reports but doesn't block (Kepler's call on #303) until it
+  # has proven itself: its steps may fail, but the jobs finish green and say
+  # what failed in a warning and the job summary. merge_order.py counts every
+  # check, so a red Debian job would hold every pull request. "CI passed"
+  # doesn't need these jobs either. To make the lane blocking, drop the
+  # continue-on-error lines and the report steps, and add both jobs back to
+  # "CI passed".
+  debian-packages:
+    name: Check the Debian bootc stack
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - id: check
+        continue-on-error: true
+        run: python3 .github/scripts/debian_packages.py
+      - name: Report (not blocking)
+        if: steps.check.outcome != 'success'
+        run: |
+          echo "::warning::The Debian bootc stack check failed. It doesn't block merging yet; see the log above."
+          echo "**Debian bootc stack check: failed** (not blocking yet). See the log." >> "${GITHUB_STEP_SUMMARY}"
+
+  # factory#147: the Debian lane (images.toml entries with base = "debian",
+  # matrix.py's debian= line). Builds debian/Containerfile natively per arch
+  # with the bootc source build cached per arch, installs it to a disk with
+  # bootc inside a VM of that arch and boots the disk under UEFI to a login
+  # on its composefs root (tests/debian/). Nothing publishes from here:
+  # arm32-spike.yml is monk:forky's only publisher for now (docs/debian.md).
+  debian:
+    name: ${{ matrix.image }}:${{ matrix.tag }} (${{ matrix.arch }})
+    needs: [matrix, debian-packages]
+    if: contains(needs.matrix.outputs.debian, '"id"')
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 180
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.matrix.outputs.debian) }}
+    env:
+      REF: localhost/${{ matrix.image }}:${{ matrix.tag }}
+      ARCH: ${{ matrix.deb_arch }}
+      RELEASE: ${{ matrix.release }}
+    steps:
+      - name: Free disk space
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc \
+            /usr/local/share/boost /opt/hostedtoolcache || true
+          df -h /
+
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3.12.0
+
+      # bootc container lint runs as the last build step.
+      - name: Build
+        id: build
+        continue-on-error: true
+        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6.19.2
+        with:
+          context: .
+          file: ${{ matrix.containerfile }}
+          target: bootc
+          platforms: ${{ matrix.platform }}
+          provenance: false
+          sbom: false
+          build-args: |
+            BASE_IMAGE=${{ matrix.base_image }}
+            RELEASE=${{ matrix.release }}
+            BASE_DIGEST=${{ matrix.base_digest }}
+            APT_SNAPSHOT=${{ matrix.apt_snapshot }}
+            IMAGE_VERSION=${{ matrix.tag }}.${{ needs.matrix.outputs.date }}
+          labels: |
+            org.opencontainers.image.title=Pinniped OS ${{ matrix.pretty_name }}
+            org.opencontainers.image.description=${{ matrix.description }}
+            org.opencontainers.image.source=https://github.com/${{ github.repository }}
+            org.opencontainers.image.revision=${{ github.sha }}
+            org.opencontainers.image.version=${{ matrix.tag }}.${{ needs.matrix.outputs.date }}
+            org.opencontainers.image.licenses=MIT
+            org.opencontainers.image.vendor=Pinniped OS
+            io.github.pinniped-os.base=${{ matrix.base }}
+          outputs: type=oci,dest=${{ runner.temp }}/build.tar
+          # Read everywhere, written only from main, so pull requests don't
+          # push the other jobs' caches out of the repository's cache quota.
+          cache-from: type=gha,scope=${{ matrix.cache }}
+          cache-to: ${{ (github.event_name == 'push' || github.event_name == 'schedule') && format('type=gha,mode=max,scope={0}', matrix.cache) || '' }}
+
+      - name: Load the image into root's container storage
+        id: load
+        if: steps.build.outcome == 'success'
+        continue-on-error: true
+        run: |
+          set -euo pipefail
+          docker buildx prune --all --force > /dev/null
+          sudo skopeo copy "oci-archive:${RUNNER_TEMP}/build.tar" "containers-storage:${REF}"
+          rm -f "${RUNNER_TEMP}/build.tar"
+          sudo podman run --rm "${REF}" \
+            sh -c 'uname -m; cat /usr/lib/os-release; bootc --version; ls /usr/lib/modules/*/'
+          sudo podman run --rm "${REF}" cat /etc/containers/policy.json |
+            jq -e '.transports.docker["ghcr.io/pinniped-os"][0].type == "sigstoreSigned"'
+          df -h /
+
+      - name: Install QEMU and UEFI firmware
+        id: qemu
+        if: steps.load.outcome == 'success'
+        continue-on-error: true
+        run: |
+          set -euo pipefail
+          sudo apt-get update -q
+          case "${ARCH}" in
+            amd64) sudo apt-get install -y -q --no-install-recommends qemu-system-x86 ovmf ;;
+            arm64) sudo apt-get install -y -q --no-install-recommends qemu-system-arm qemu-efi-aarch64 ;;
+            *) echo "::error::No QEMU gate for ${ARCH} in build.yml (armhf runs in arm32-spike.yml)"; exit 1 ;;
+          esac
+          if [[ -e /dev/kvm ]]; then
+            echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' |
+              sudo tee /etc/udev/rules.d/99-kvm4all.rules
+            sudo udevadm control --reload-rules
+            sudo udevadm trigger --name-match=kvm
+          else
+            echo "::notice::No /dev/kvm: the install and boot run under TCG"
+          fi
+
+      - name: Install to a disk with bootc, in a VM
+        id: install
+        if: steps.qemu.outcome == 'success'
+        continue-on-error: true
+        env:
+          TARGET_IMGREF: ${{ matrix.registry }}/${{ matrix.image }}:${{ matrix.tag }}
+        run: |
+          set -euo pipefail
+          mkdir -p out
+          sudo --preserve-env=ARCH,TARGET_IMGREF bash tests/debian/vm-install.sh "${REF}" out/disk.raw
+          sudo chown "$(id -u):$(id -g)" out/disk.raw out/install.log
+          sfdisk -l out/disk.raw
+
+      - name: Boot the disk under UEFI
+        id: boot
+        if: steps.install.outcome == 'success'
+        continue-on-error: true
+        env:
+          FIRMWARE: edk2
+        run: bash tests/debian/boot-test.sh out/disk.raw out/boot.log
+
+      - name: Report (not blocking)
+        if: always()
+        env:
+          BUILD: ${{ steps.build.outcome }}
+          LOAD: ${{ steps.load.outcome }}
+          QEMU: ${{ steps.qemu.outcome }}
+          INSTALL: ${{ steps.install.outcome }}
+          BOOT: ${{ steps.boot.outcome }}
+          NAME: ${{ matrix.image }}:${{ matrix.tag }} (${{ matrix.arch }})
+        run: |
+          {
+            echo "### Debian lane: ${NAME} (not blocking yet)"
+            echo "| step | outcome |"
+            echo "|---|---|"
+            echo "| build | ${BUILD} |"
+            echo "| load | ${LOAD} |"
+            echo "| QEMU and firmware | ${QEMU} |"
+            echo "| bootc install | ${INSTALL} |"
+            echo "| boot to login | ${BOOT} |"
+          } >> "${GITHUB_STEP_SUMMARY}"
+          if [[ "${BOOT}" == success ]]; then
+            echo "::notice::${NAME} built, installed and booted to a login prompt"
+          else
+            for step in build:"${BUILD}" load:"${LOAD}" qemu:"${QEMU}" install:"${INSTALL}" boot:"${BOOT}"; do
+              if [[ "${step#*:}" == failure ]]; then
+                echo "::warning::${NAME}: the ${step%%:*} step failed. The Debian lane doesn't block merging yet; see the step's log."
+                break
+              fi
+            done
+          fi
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: always()
+        with:
+          name: debian-${{ matrix.id }}--${{ matrix.arch }}
+          path: |
+            out/install.log
+            out/boot.log
+          if-no-files-found: ignore
+          retention-days: 14
 
   build:
     name: ${{ matrix.image }}:${{ matrix.tag }} (${{ matrix.arch }})
@@ -709,7 +906,9 @@ jobs:
 
   # One check for the ruleset to require, since the build jobs' names come
   # from images.toml. The droidc gate (#45) runs inside the build jobs, the
-  # VM boot gate (#29) in vm-boot and vm-switch.
+  # VM boot gate (#29) in vm-boot and vm-switch. The Debian lane (#147,
+  # debian-packages and debian) reports but isn't needed here yet; see the
+  # comment above debian-packages.
   passed:
     name: CI passed
     needs: [matrix, signing, merge-order, tags, base, droidc, build, vm-boot, vm-switch, bringup]

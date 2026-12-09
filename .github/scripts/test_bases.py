@@ -1,0 +1,220 @@
+"""Tests for a second base in images.toml (factory#147).
+
+Run from the repo root:
+  python3 -m unittest discover -s .github/scripts -p test_bases.py
+
+The Fedora images' matrix, tags and catalog must not change because a
+Debian base exists. Two checks prove it:
+
+- Snapshot: testdata/images-fedora-only.toml is images.toml from before the
+  Debian base, and testdata/fedora-outputs.json is what the scripts made
+  from it then. Today's scripts must make exactly the same from it.
+- Isolation: today's images.toml with every non-Fedora part taken out must
+  give the Fedora entries exactly what the full file gives them.
+"""
+
+import contextlib
+import io
+import json
+import subprocess
+import sys
+import tempfile
+import tomllib
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[2]
+SCRIPTS = ROOT / ".github/scripts"
+DATA = SCRIPTS / "testdata"
+sys.path.insert(0, str(SCRIPTS))
+
+import build_failures  # noqa: E402
+import catalog  # noqa: E402
+import images  # noqa: E402
+import prune_images  # noqa: E402
+
+
+def run_matrix(text):
+    with tempfile.NamedTemporaryFile(mode="w", suffix=".toml") as f:
+        f.write(text)
+        f.flush()
+        result = subprocess.run(
+            ["python3", str(SCRIPTS / "matrix.py"), f.name], cwd=ROOT, text=True, capture_output=True
+        )
+    return result
+
+
+def outputs(text):
+    """Everything a Fedora entry could change, as the snapshot records it."""
+    result = run_matrix(text)
+    if result.returncode != 0:
+        raise AssertionError(result.stderr)
+    lines = dict(line.split("=", 1) for line in result.stdout.splitlines())
+    cat = catalog.build(tomllib.loads(text), {}, None)
+    cat.pop("generated")
+    with tempfile.NamedTemporaryFile(mode="w", suffix=".toml") as f:
+        f.write(text)
+        f.flush()
+        known = sorted(build_failures.known_refs(f.name))
+        with contextlib.redirect_stdout(io.StringIO()):
+            pkgs = prune_images.packages(f.name)
+    return {
+        "matrix": {k: json.loads(v) for k, v in lines.items()},
+        "catalog": cat,
+        "known_refs": known,
+        "packages": {k: [v[0], sorted(v[1]), sorted(v[2])] for k, v in pkgs.items()},
+    }
+
+
+def fedora_only(text):
+    """images.toml without [bases.*] and without entries on another base."""
+    data = tomllib.loads(text)
+    default = data["defaults"]["base"]
+    keep = {n for n, e in data["images"].items() if e.get("base", default) == default}
+    out, skip = [], False
+    for line in text.splitlines(keepends=True):
+        stripped = line.strip()
+        if stripped.startswith("[") and not stripped.startswith("[["):
+            name = stripped.strip("[]")
+            if name.startswith("bases."):
+                skip = True
+            elif name.startswith("images."):
+                skip = name.removeprefix("images.") not in keep
+            else:
+                skip = False
+        if not skip:
+            out.append(line)
+    return "".join(out)
+
+
+class FedoraUnchanged(unittest.TestCase):
+    def test_snapshot_from_before_the_debian_base(self):
+        before = json.loads((DATA / "fedora-outputs.json").read_text())
+        after = outputs((DATA / "images-fedora-only.toml").read_text())
+        # The only new output is the Debian lane, empty for a Fedora-only file.
+        self.assertEqual(after["matrix"].pop("debian"), {"include": []})
+        for key in ("matrix", "catalog", "known_refs", "packages"):
+            with self.subTest(key=key):
+                self.assertEqual(after[key], before[key])
+        # Key order too: GitHub shows matrix values in this order in job names.
+        for line in ("build", "merge"):
+            self.assertEqual(
+                [list(e) for e in after["matrix"][line]["include"]],
+                [list(e) for e in before["matrix"][line]["include"]],
+            )
+
+    def test_debian_entries_dont_touch_fedora_ones(self):
+        text = (ROOT / "images.toml").read_text()
+        stripped = fedora_only(text)
+        self.assertNotIn("\n[bases.", stripped)
+        self.assertNotIn("\n[images.monk-debian]", stripped)
+        full, alone = outputs(text), outputs(stripped)
+        for line in ("build", "merge"):
+            with self.subTest(line=line):
+                self.assertEqual(full["matrix"][line], alone["matrix"][line])
+        self.assertEqual(full["catalog"], alone["catalog"])
+        self.assertEqual(full["packages"], alone["packages"])
+        self.assertTrue(set(alone["known_refs"]) <= set(full["known_refs"]))
+        for entry in full["matrix"]["build"]["include"] + full["matrix"]["merge"]["include"]:
+            self.assertEqual(entry["base"], "fedora", entry["id"])
+
+
+class DebianLane(unittest.TestCase):
+    def setUp(self):
+        self.text = (ROOT / "images.toml").read_text()
+        self.data = tomllib.loads(self.text)
+
+    def debian(self, text=None):
+        result = run_matrix(text or self.text)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        line = [ln for ln in result.stdout.splitlines() if ln.startswith("debian=")][0]
+        return json.loads(line.removeprefix("debian="))["include"]
+
+    def test_monk_on_forky(self):
+        entries = self.debian()
+        monk = [e for e in entries if e["id"] == "monk-debian"]
+        self.assertEqual({e["arch"] for e in monk}, {"x86_64", "aarch64"})
+        base = self.data["bases"]["debian"]
+        for e in monk:
+            self.assertEqual((e["image"], e["tag"], e["alias"]), ("monk", "forky", "debian"))
+            self.assertEqual(e["release"], "forky")
+            self.assertEqual(e["base_image"], base["base_image"])
+            self.assertEqual(e["base_digest"], "@" + base["base_digest"])
+            self.assertEqual(e["containerfile"], "debian/Containerfile")
+            self.assertFalse(e["publish"])
+            self.assertTrue(e["experimental"])
+            self.assertEqual(e["cache"], f"debian-forky-{e['arch']}")
+        self.assertEqual({e["deb_arch"] for e in monk}, {"amd64", "arm64"})
+
+    def test_debian_never_inherits_the_fedora_base(self):
+        defaults = self.data["defaults"]
+        for name, cfg in images.entries(self.data):
+            if cfg["base"] != "debian":
+                continue
+            self.assertNotIn("base_mirror", cfg, name)
+            self.assertNotEqual(cfg["base_digest"], defaults["base_digest"])
+            self.assertNotEqual(cfg["base_image"], defaults["base_image"])
+
+    def test_not_in_the_catalog_while_unpublished(self):
+        cat = catalog.build(self.data, {}, None)
+        self.assertFalse([i for i in cat["images"] if i["base"] == "debian"])
+
+    def test_experimental_reaches_the_catalog_when_published(self):
+        data = tomllib.loads(self.text)
+        data["images"]["monk-debian"]["publish"] = True
+        entry = [i for i in catalog.build(data, {}, None)["images"] if i["id"] == "monk-debian"][0]
+        self.assertTrue(entry["experimental"])
+        self.assertEqual((entry["ref"], entry["aliases"]), ("ghcr.io/pinniped-os/monk:forky", ["debian"]))
+        self.assertNotIn("experimental", [k for i in catalog.build(self.data, {}, None)["images"] for k in i])
+
+    def assertRejected(self, text, message):
+        result = run_matrix(text)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn(message, result.stderr)
+
+    def test_debian_doesnt_publish_from_build_yml(self):
+        text = self.text.replace('experimental = true\npublish = false', 'experimental = true\npublish = true')
+        self.assertNotEqual(text, self.text)
+        self.assertRejected(text, "doesn't publish from build.yml yet")
+
+    def test_arches_per_base(self):
+        text = self.text.replace('arches = ["x86_64", "aarch64"]\nexperimental', 'arches = ["armv7"]\nexperimental')
+        self.assertEqual(self.debian(text)[0]["platform"], "linux/arm/v7")
+        text = self.text.replace('arches = ["x86_64", "aarch64"]\n\n[images.monk]',
+                                 'arches = ["x86_64", "aarch64", "armv7"]\n\n[images.monk]')
+        self.assertNotEqual(text, self.text)
+        self.assertRejected(text, "fedora doesn't build ['armv7']")
+
+    def test_apt_snapshot(self):
+        self.assertEqual({e["apt_snapshot"] for e in self.debian()}, {""})
+        text = self.text.replace('experimental = true\npublish = false',
+                                 'experimental = true\npublish = false\napt_snapshot = "20261203T000000Z"')
+        self.assertNotEqual(text, self.text)
+        self.assertEqual({e["apt_snapshot"] for e in self.debian(text)}, {"20261203T000000Z"})
+        self.assertRejected(text.replace("20261203T000000Z", "2026-12-03"), "apt_snapshot must look like")
+        self.assertRejected(self.text.replace('[images.monk]\n', '[images.monk]\napt_snapshot = "20261203T000000Z"\n'),
+                            "apt_snapshot is for the Debian base only")
+
+    def test_only_monk_on_debian_for_now(self):
+        self.assertRejected(self.text.replace('repo = "monk"\nbase = "debian"', 'repo = "weddell"\nbase = "debian"'),
+                            "builds only monk")
+
+    def test_unknown_base(self):
+        self.assertRejected(self.text.replace('base = "debian"', 'base = "centos"'), "base 'centos' has no [bases.centos]")
+
+    def test_default_base_cant_have_a_bases_table(self):
+        self.assertRejected(self.text.replace("[bases.debian]", "[bases.fedora]"), "repeats the default base")
+
+    def test_bases_hold_only_base_settings(self):
+        self.assertRejected(
+            self.text.replace('containerfile = "debian/Containerfile"', 'containerfile = "debian/Containerfile"\nregistry = "x"'),
+            "aren't base settings",
+        )
+
+    def test_one_alias_per_base_and_repo(self):
+        text = self.text + '\n[images.monk-debian2]\nrepo = "monk"\nbase = "debian"\npretty_name = "M"\ndescription = "d"\npublish = false\n'
+        self.assertRejected(text, "monk:forky is already built by another entry")
+
+
+if __name__ == "__main__":
+    unittest.main()
