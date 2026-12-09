@@ -24,6 +24,7 @@ on:
       - .github/workflows/arm32-spike.yml
       - .github/scripts/tags.py
       - .github/scripts/images.py
+      - .github/scripts/debian_changed.py
       - build_files/signing.sh
       - keys/**
   push:
@@ -35,6 +36,7 @@ on:
       - .github/workflows/arm32-spike.yml
       - .github/scripts/tags.py
       - .github/scripts/images.py
+      - .github/scripts/debian_changed.py
       - build_files/signing.sh
       - keys/**
   schedule:
@@ -49,8 +51,41 @@ permissions:
   contents: read
 
 jobs:
+  # images.toml is in the paths above for its Debian parts, but most changes
+  # to it are Fedora's (Renovate's digest bumps). Build armhf, about 4
+  # hours, only when the Debian lane changed: always on the schedule and by
+  # hand.
+  changes:
+    name: Does this change touch the Debian lane?
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      debian: ${{ steps.check.outputs.debian }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - id: check
+        env:
+          EVENT: ${{ github.event_name }}
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          if [[ "${EVENT}" != pull_request && "${EVENT}" != push ]] ||
+              [[ -z "${BASE}" || "${BASE}" =~ ^0+$ ]]; then
+            echo "debian=true" | tee -a "${GITHUB_OUTPUT}"
+            exit 0
+          fi
+          git fetch --no-tags --depth=1 origin "${BASE}"
+          mapfile -t files < <(git diff --name-only "${BASE}" HEAD)
+          old="${RUNNER_TEMP}/images.old.toml"
+          git show "${BASE}:images.toml" > "${old}" 2>/dev/null || rm -f "${old}"
+          python3 .github/scripts/debian_changed.py "${old}" images.toml "${files[@]}" |
+            tee -a "${GITHUB_OUTPUT}"
+
   image:
     name: Build, sign, install and boot monk:forky (armhf)
+    needs: changes
+    if: needs.changes.outputs.debian == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 240
     permissions:

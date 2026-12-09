@@ -80,8 +80,9 @@ Once the lane has proven itself, drop the `continue-on-error` lines and the
 report steps in `build.yml` and add `debian-packages` and `debian` back to
 "CI passed".
 
-`arm32-spike.yml`, on changes to these files or `images.toml`, weekly and
-by hand, does the same for armhf on an x86_64 runner under QEMU, the
+`arm32-spike.yml`, weekly, by hand, and on changes to these files or to the
+Debian parts of `images.toml` (`debian_changed.py` decides, so Fedora digest
+bumps don't start it), does the same for armhf on an x86_64 runner under QEMU, the
 32-bit `virt` machine (Cortex-A15, 1 GB). It boots twice, once under EDK2
 (AAVMF32, from `qemu-efi-arm`) and once under U-Boot's EFI
 (`qemu_arm/u-boot.bin` from `u-boot-qemu`). EDK2 upstream is winding down
