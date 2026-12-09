@@ -285,3 +285,90 @@ jobs:
           path: ${{ runner.temp }}/phosh-logs/
           if-no-files-found: warn
           retention-days: 7
+
+  # The Phosh test card again, on the PinePhone kernel from
+  # Pinniped-OS/packages#80 (Linux v7.3 plus the reset-core fix the Wi-Fi radio
+  # needs; factory#251). The RPM comes from that PR's CI run, pinned below,
+  # because nothing publishes it yet (packages#1). QEMU cannot show the radio
+  # working: this job shows the kernel boots to Phosh.
+  phosh-wifi-card:
+    name: Build and test the Phosh card on the Wi-Fi kernel
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 120
+    env:
+      WIFI_KERNEL_RUN: "48030688720"
+      WIFI_KERNEL_ARTIFACT: rpms-linux-sun50i-a64-aarch64
+    steps:
+      - name: Free disk space
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc \
+            /usr/local/share/boost /opt/hostedtoolcache || true
+          df -h /
+
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      - name: Install the tools
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q --no-install-recommends \
+            qemu-system-arm e2fsprogs fdisk jq podman zstd
+
+      - name: Get Fedora's U-Boot builds
+        run: spikes/pinephone/get-uboot.sh "${RUNNER_TEMP}/uboot"
+
+      - name: Get the kernel RPM
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh run download "${WIFI_KERNEL_RUN}" --repo Pinniped-OS/packages \
+            --name "${WIFI_KERNEL_ARTIFACT}" --dir "${RUNNER_TEMP}/kernel-dl"
+          find "${RUNNER_TEMP}/kernel-dl" -type f | sort
+          mkdir -p spikes/pinephone/kernel-rpms
+          find "${RUNNER_TEMP}/kernel-dl" -type f -name 'linux-sun50i-a64-*.aarch64.rpm' \
+            ! -name '*.src.rpm' -exec cp -v {} spikes/pinephone/kernel-rpms/ \;
+          test "$(find spikes/pinephone/kernel-rpms -type f | wc -l)" -eq 1
+
+      - name: Build the image and its disk
+        run: |
+          sudo podman build --pull=always -t localhost/pinephone-phosh \
+            -f spikes/pinephone/phosh/Containerfile spikes/pinephone
+          sudo podman build -t localhost/pinephone-phosh-wifi \
+            --build-arg BASE=localhost/pinephone-phosh \
+            -f spikes/pinephone/phosh/Containerfile.wifi-kernel spikes/pinephone
+          DISK_SIZE=12G spikes/pinephone/build-image.sh localhost/pinephone-phosh-wifi "${RUNNER_TEMP}/card.raw" \
+            "${RUNNER_TEMP}/uboot/u-boot-sunxi-with-spl.bin" ghcr.io/pinniped-os/hooded:45
+          df -h /
+
+      - name: Start Phosh on QEMU
+        run: |
+          spikes/pinephone/phosh-test.sh "${RUNNER_TEMP}/card.raw" \
+            "${RUNNER_TEMP}/uboot/qemu_arm64-u-boot.bin" "${RUNNER_TEMP}/phosh-logs"
+
+      - name: Check it ran the Wi-Fi kernel
+        run: |
+          grep -a -E '^kernel: .*\+sun50i-a64' "${RUNNER_TEMP}/phosh-logs/console.log"
+
+      - name: Compress the card image
+        run: |
+          mkdir -p "${RUNNER_TEMP}/card"
+          zstd -q -T0 -6 "${RUNNER_TEMP}/card.raw" -o "${RUNNER_TEMP}/card/pinephone-phosh-wifi-card.raw.zst"
+          cp "${RUNNER_TEMP}/uboot/uboot.txt" "${RUNNER_TEMP}/card/"
+          (cd "${RUNNER_TEMP}/card" && sha256sum pinephone-phosh-wifi-card.raw.zst > SHA256SUMS)
+          ls -l "${RUNNER_TEMP}/card"
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: pinephone-phosh-wifi-card
+          path: ${{ runner.temp }}/card/
+          compression-level: 0
+          retention-days: 14
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: always()
+        with:
+          name: pinephone-phosh-wifi-logs
+          path: ${{ runner.temp }}/phosh-logs/
+          if-no-files-found: warn
+          retention-days: 7
