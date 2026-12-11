@@ -52,7 +52,19 @@ chunkah="${CHUNKAH/:*@/@}"
 # those files can't change a layer by themselves.
 epoch=0
 
-log() { printf '\n== %s\n' "$*"; df -h / | tail -n 1; }
+phase_timings=()
+log() {
+    printf '\n== %s\n' "$*"
+    df -h / | tail -n 1
+    phase_started=$SECONDS
+}
+
+record_timing() {
+    local elapsed=$((SECONDS - phase_started))
+    printf 'Rechunk timing: %s (%ss)\n' "$1" "${elapsed}"
+    phase_timings+=("| $1 | ${elapsed} |")
+    phase_started=$SECONDS
+}
 
 sudo rm -rf "${work}"
 mkdir -p "${work}"
@@ -63,11 +75,13 @@ mv "${src}" "${work}/build.tar"
 # and xattrs are read as the image has them.
 log "Loading the build"
 sudo skopeo copy --quiet "oci-archive:${work}/build.tar" containers-storage:localhost/rechunk-src:latest
+record_timing "OCI archive import into Podman"
 rm -f "${work}/build.tar"
 rpms_source="$(sudo podman run --rm --network none --security-opt label=disable \
     --entrypoint rpm localhost/rechunk-src:latest -qa | wc -l)"
 sudo podman image inspect --format '{{json .Config}}' localhost/rechunk-src:latest | tee "${work}/config.json" > /dev/null
 sudo podman pull --quiet "${chunkah}" > /dev/null
+record_timing "Source checks and chunkah setup"
 
 # chunkah's --prune /sysroot/ drops the ostree repository the image build
 # leaves behind. Its labels name the commit in that repository, which the
@@ -89,6 +103,7 @@ chunk() {
 
 log "Rechunking into at most ${max_layers} layers"
 chunk chunked
+record_timing "Chunkah"
 
 layer_list() {
     local manifest
@@ -104,12 +119,14 @@ if [[ -n "${CHECK_REPEAT:-}" ]]; then
     fi
     echo "Second run gave identical layers"
     sudo rm -rf "${work}/again"
+    record_timing "Chunkah repeatability check"
 fi
 
 # The rechunked image is all that's needed from here.
 labels_source="$(jq -S '.Labels // {}' "${work}/config.json")"
 sudo podman rmi --force localhost/rechunk-src:latest "${chunkah}" > /dev/null
 sudo chown -R "$(id -u):$(id -g)" "${work}/chunked"
+record_timing "Local storage cleanup"
 
 chunked="${work}/chunked"
 digest="$(jq -r '.manifests | if length == 1 then .[0].digest else error("expected one manifest") end' "${chunked}/index.json")"
@@ -146,6 +163,7 @@ fi
 # The image itself, under docker as the release notes read it: it must
 # load (docker's layer limit), pass bootc's lint, and list every package.
 skopeo copy --quiet "oci:${chunked}" docker-daemon:localhost/rechunked:latest
+record_timing "Manifest checks and Docker import"
 docker run --rm localhost/rechunked:latest bootc container lint
 rpms="$(docker run --rm --network none --entrypoint rpm localhost/rechunked:latest -qa | wc -l)"
 docker rmi localhost/rechunked:latest > /dev/null
@@ -154,6 +172,7 @@ if [[ "${rpms}" != "${rpms_source}" || "${rpms}" -lt 100 ]]; then
     exit 1
 fi
 echo "${layers} layers, ${rpms} packages, bootc container lint passed"
+record_timing "Docker bootc and package checks"
 
 # What a client updating from the published image would download. The first
 # rechunked build shares little with today's buildx images, so this only
@@ -192,6 +211,7 @@ fi
 if [[ -n "${vm_image}" ]]; then
     log "Writing ${vm_image} for the VM boot gate"
     skopeo copy --quiet "oci:${chunked}" "oci-archive:${vm_image}"
+    record_timing "VM archive export"
 fi
 
 # Push by digest. A digest in the destination makes skopeo keep the manifest
@@ -210,6 +230,11 @@ if [[ "${served}" != "${digest}" ]]; then
     echo "::error::The registry serves ${served} for ${DEST}@${digest}"
     exit 1
 fi
+record_timing "Registry push and digest verification"
+{
+    printf '\n| Rechunk phase | Seconds |\n| --- | ---: |\n'
+    printf '%s\n' "${phase_timings[@]}"
+} >> "${summary}"
 rm -rf "${chunked}"
 echo "digest=${digest}" >> "${output}"
 echo "Pushed ${DEST}@${digest}"
