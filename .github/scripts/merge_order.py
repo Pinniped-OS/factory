@@ -161,9 +161,18 @@ class PR:
         others = [c for c in self.checks if not is_own_check(c.get("name", ""))]
         if not others:
             return "pending"
+        latest: dict[tuple[str, str], tuple[int, int]] = {}
+        for c in others:
+            if (run := workflow_check(c)) is not None:
+                key, order = run
+                latest[key] = max(latest.get(key, order), order)
+
         state = "green"
         for c in others:
             if c["type"] == "CheckRun":
+                if c.get("status") == "COMPLETED" and c.get("conclusion") == "CANCELLED":
+                    if (run := workflow_check(c)) is not None and run[1] < latest[run[0]]:
+                        continue
                 if c.get("status") != "COMPLETED" or c.get("conclusion") in WAITING_CONCLUSIONS:
                     state = "pending"
                 elif c.get("conclusion") not in GREEN_CONCLUSIONS:
@@ -196,6 +205,17 @@ class PR:
     def describe(self) -> str:
         how = "merges alone" if self.solo else f"cost {self.cost}"
         return f"{self.priority}, risk {self.risk}, {self.complexity}: {how}"
+
+
+def workflow_check(check: dict) -> tuple[tuple[str, str], tuple[int, int]] | None:
+    """Identify an Actions job and order its runs within a single workflow."""
+    if check["type"] != "CheckRun" or not check.get("workflow_id"):
+        return None
+    number = check.get("run_number")
+    attempt = check.get("run_attempt")
+    if number is None or attempt is None:
+        return None
+    return (check["workflow_id"], check["name"]), (number, attempt)
 
 
 def plan(prs: list[PR]) -> dict[int, tuple[str, str]]:
@@ -258,7 +278,10 @@ query($owner: String!, $name: String!, $base: String!, $cursor: String) {
         commits(last: 1) { nodes { commit { statusCheckRollup {
           contexts(first: 100) { nodes {
             __typename
-            ... on CheckRun { name status conclusion }
+            ... on CheckRun {
+              name status conclusion
+              checkSuite { workflowRun { runNumber runAttempt workflow { id } } }
+            }
             ... on StatusContext { context state description }
           } }
         } } } }
@@ -291,8 +314,13 @@ def fetch(repo: str, base: str) -> list[PR]:
             checks, status, status_description = [], None, ""
             for c in (rollup.get("contexts") or {}).get("nodes", []):
                 if c["__typename"] == "CheckRun":
-                    checks.append({"type": "CheckRun", "name": c["name"],
-                                   "status": c["status"], "conclusion": c["conclusion"]})
+                    check = {"type": "CheckRun", "name": c["name"],
+                             "status": c["status"], "conclusion": c["conclusion"]}
+                    run = (c.get("checkSuite") or {}).get("workflowRun") or {}
+                    if workflow := run.get("workflow"):
+                        check.update(workflow_id=workflow["id"], run_number=run["runNumber"],
+                                     run_attempt=run["runAttempt"])
+                    checks.append(check)
                 elif c["context"] == CONTEXT:
                     status = c["state"].lower()
                     status_description = c.get("description") or ""

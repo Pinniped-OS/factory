@@ -129,6 +129,32 @@ class Plan(unittest.TestCase):
         p = pr(1, checks=cancelled)
         self.assertEqual(p.blocker(), "Waiting for checks to pass")
 
+    def test_cancelled_check_can_be_replaced_by_a_newer_run(self):
+        cancelled = dict(GREEN[0], conclusion="CANCELLED", workflow_id="images",
+                         run_number=4, run_attempt=1)
+        replacement = dict(cancelled, conclusion="SUCCESS", run_number=5)
+        for checks in ([cancelled, replacement], [replacement, cancelled]):
+            self.assertEqual(pr(1, checks=checks).checks_state(), "green")
+        for changes, expected in (
+            ({"status": "IN_PROGRESS", "conclusion": None}, "pending"),
+            ({"conclusion": "FAILURE"}, "red"),
+            ({"run_number": 3}, "pending"),
+            ({"run_number": 4}, "pending"),
+            ({"run_number": 4, "run_attempt": 2}, "green"),
+            ({"workflow_id": "other"}, "pending"),
+        ):
+            with self.subTest(changes=changes):
+                self.assertEqual(
+                    pr(1, checks=[cancelled, dict(replacement, **changes)]).checks_state(),
+                    expected,
+                )
+
+    def test_other_failures_remain_blocking(self):
+        failed = dict(GREEN[0], conclusion="FAILURE", workflow_id="images",
+                      run_number=4, run_attempt=1)
+        replacement = dict(failed, conclusion="SUCCESS", run_number=5)
+        self.assertEqual(pr(1, checks=[failed, replacement]).checks_state(), "red")
+
     def test_descriptions_fit(self):
         prs = [pr(n, "priority: P2", "risk: low", "complexity: S") for n in range(1, 9)]
         for _, description in plan(prs).values():
@@ -149,7 +175,9 @@ class Fetch(unittest.TestCase):
                 {"name": "priority: P1"}, {"name": "risk: low"}, {"name": "complexity: S"}]}}]},
             "commits": {"nodes": [{"commit": {"statusCheckRollup": {"contexts": {"nodes": [
                 {"__typename": "CheckRun", "name": "CI passed", "status": "COMPLETED",
-                 "conclusion": "SUCCESS"},
+                 "conclusion": "SUCCESS", "checkSuite": {"workflowRun": {
+                     "runNumber": 42, "runAttempt": 1, "workflow": {"id": "images"},
+                 }}},
                 {"__typename": "StatusContext", "context": "Merge order", "state": "PENDING",
                  "description": "Waiting"},
             ]}}}}]},
@@ -160,6 +188,8 @@ class Fetch(unittest.TestCase):
         with mock.patch.object(merge_order, "gh", return_value=json.dumps(self.ANSWER)):
             [p] = merge_order.fetch("pinniped-os/factory", "main")
         self.assertEqual((p.number, p.auto_merge, p.status), (7, True, "pending"))
+        self.assertEqual(p.checks, [dict(GREEN[0], workflow_id="images",
+                                         run_number=42, run_attempt=1)])
         self.assertEqual(p.missing_labels(), ["priority: P1", "risk: low", "complexity: S"])
         self.assertIsNone(p.blocker())
 
