@@ -6,7 +6,8 @@
 # notify-send shows the "update ready" notification (docs/updates.md).
 set -euo pipefail
 
-dnf -y install \
+# Refresh metadata when the shared stage runs, even with a warm DNF mount.
+dnf --refresh -y install \
     bash-completion \
     distrobox \
     flatpak \
