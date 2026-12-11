@@ -91,6 +91,9 @@ for d in /etc/systemd/system /usr/lib/systemd/system; do
 done
 grep -qx 'Wants=msm-modem-uim-selection.service' /usr/lib/systemd/system/ModemManager.service.d/10-pinniped-uim-selection.conf \
     || fail "ModemManager doesn't pull in msm-modem-uim-selection"
+grep -Fqx 'ACTION!="remove", SUBSYSTEM=="wwan", KERNEL=="wwan*at*", ENV{ID_MM_PORT_IGNORE}="1"' \
+    /usr/lib/udev/rules.d/78-mm-ignore-wwan-at.rules \
+    || fail "ModemManager isn't told to ignore the rpmsg AT ports"
 
 # Upstream device trees ask for the firmware under linux-firmware's names;
 # droid-juicer writes sdm845-mainline's, so both get linked before use.
