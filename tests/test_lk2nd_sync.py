@@ -34,6 +34,7 @@ import os
 import shutil
 import sys
 import tempfile
+import threading
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
@@ -43,7 +44,10 @@ ROOT = Path(__file__).resolve().parent.parent
 PLATFORM = ROOT / "system_files/platforms/apq8064"
 SCRIPT = PLATFORM / "usr/libexec/pinniped-os/lk2nd-sync"
 CONFIG = PLATFORM / "usr/lib/pinniped-os/lk2nd-sync.conf"
-UNIT = PLATFORM / "usr/lib/systemd/system/pinniped-lk2nd-sync.service"
+UNITS = PLATFORM / "usr/lib/systemd/system"
+UNIT = UNITS / "pinniped-lk2nd-sync.service"
+PATH_UNIT = UNITS / "pinniped-lk2nd-sync-entries.path"
+PATH_SERVICE = UNITS / "pinniped-lk2nd-sync-entries.service"
 
 # Don't leave a __pycache__ next to the script in system_files.
 sys.dont_write_bytecode = True
@@ -86,6 +90,7 @@ class Case(unittest.TestCase):
             "bls_dir": self.boot, "staged_marker": self.marker, "cmdline": self.cmdline,
             "booted_root": self.sysroot, "deployment_root": f"{self.deploy}/{{id}}",
             "extlinux_dir": self.ext2, "dtb": DTB, "window": "0x07c00000",
+            "lock": self.tmp / "run/lk2nd-sync.lock",
         }
 
     # -- building the fixture ------------------------------------------
@@ -226,6 +231,37 @@ class Composefs(Case):
         self.assertEqual(read("fdt"), f"dtb for {KVER[C]}".encode())
         self.assertEqual(sync.set_of(labels[1], "lk2nd"), set_a[0])
         self.assertEqual(len(self.sets()), 2)
+
+    def test_rollback_uses_the_kept_set_when_its_tree_is_not_mounted(self):
+        # On a device only the booted deployment's tree is mounted. After an
+        # upgrade to B has booted, rollback makes A primary; A's DTB must
+        # come from the set kept for it.
+        self.composefs(A, booted=True)
+        self.installed(A)
+        self.assertEqual(self.run_sync(), 0)
+        self.composefs(B)
+        self.finalized(B, A)
+        self.assertEqual(self.run_sync(), 0, self.log)
+        # Now booted into B, with nothing else mounted.
+        shutil.rmtree(self.sysroot)
+        self.sysroot.mkdir()
+        self.deployment_tree(self.sysroot, B, (self.boot / f"bootc_composefs-{B}/vmlinuz").read_bytes())
+        self.cmdline.write_text(f"root=UUID=0000-fixture rw composefs.digest=v1-sha512-12:{B}\n")
+        self.finalized(A, B)
+        self.assertEqual(self.run_sync(deployment_root=""), 0, self.log)
+        self.assertIn("using the DTB kept", self.log)
+        default, labels, read = self.boots()
+        self.assertEqual(read("fdt"), f"dtb for {KVER[A]}".encode())
+        self.assertIn(f"v1-sha512-12:{A}", default["append"])
+        self.assertIn(f"v1-sha512-12:{B}", labels[1]["append"])
+
+        # A kept set with another initramfs is not used.
+        (self.boot / f"bootc_composefs-{A}/initrd").write_bytes(b"rebuilt initrd")
+        self.finalized(B, A)
+        self.assertEqual(self.run_sync(deployment_root=""), 0, self.log)
+        self.finalized(A, B)
+        self.assertEqual(self.run_sync(deployment_root=""), 1)
+        self.assertIn("can't be found", self.log)
 
     def test_upgrade_with_the_same_kernel_keeps_both_labels(self):
         # bootc reuses one kernel dir when vmlinuz and initrd are identical
@@ -392,6 +428,22 @@ class Composefs(Case):
         self.assertEqual(self.run_sync(staged="yes"), 0)
         self.assertEqual(self.boots()[2]("fdt"), f"dtb for {KVER[B]}".encode())
 
+    def test_runs_wait_for_the_lock(self):
+        # The path unit's run and the shutdown run must not interleave.
+        self.composefs(A, booted=True)
+        self.installed(A)
+        held = sync.locked(self.settings["lock"])
+        result = {}
+        worker = threading.Thread(target=lambda: result.setdefault("code", self.run_sync()))
+        worker.start()
+        worker.join(0.5)
+        self.assertTrue(worker.is_alive(), "the run did not wait for the lock")
+        self.assertFalse((self.ext2 / "extlinux/extlinux.conf").exists())
+        held.close()
+        worker.join(10)
+        self.assertEqual(result.get("code"), 0)
+        self.assertEqual(self.boots()[2]("fdt"), f"dtb for {KVER[A]}".encode())
+
     def test_no_entries_or_ambiguous_default(self):
         self.assertEqual(self.run_sync(), 1)
         self.composefs(A, booted=True)
@@ -489,6 +541,30 @@ class Shipped(unittest.TestCase):
         self.assertIn("ExecStop=/usr/libexec/pinniped-os/lk2nd-sync", text)
         self.assertIn("ExecStart=-/usr/libexec/pinniped-os/lk2nd-sync", text)
         self.assertIn("RemainAfterExit=yes", text)
+
+    def test_path_unit_watches_the_entries_not_its_own_output(self):
+        # composefs rollback rename-exchanges loader/entries and
+        # loader/entries.staged inside /boot/loader (rollback.rs).
+        text = PATH_UNIT.read_text()
+        self.assertIn("PathChanged=/boot/loader\n", text)
+        self.assertIn("Unit=pinniped-lk2nd-sync-entries.service", text)
+        with mock.patch.object(sync, "CONFIG_FILES", [str(CONFIG)]):
+            shipped = sync.load_config([])
+        watched = Path("/boot/loader")
+        for written in (Path(shipped["extlinux_dir"]) / "extlinux",
+                        Path(shipped["extlinux_dir"]) / shipped["sets_dir"]):
+            self.assertNotEqual(watched, written)
+            self.assertNotIn(watched, written.parents)
+        self.assertEqual(Path(shipped["bls_dir"]) / "loader", watched)
+
+    def test_path_service_is_a_plain_oneshot(self):
+        # A RemainAfterExit unit stays active, and starting it again from
+        # the path unit would do nothing.
+        text = PATH_SERVICE.read_text()
+        self.assertIn("Type=oneshot", text)
+        self.assertNotIn("RemainAfterExit", text)
+        self.assertIn("ExecStart=/usr/libexec/pinniped-os/lk2nd-sync", text)
+        self.assertIn("WantedBy=bootc-status-updated.target", text)
 
     def test_script_is_executable(self):
         self.assertTrue(os.access(SCRIPT, os.X_OK))

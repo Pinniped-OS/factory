@@ -238,20 +238,27 @@ at lk2nd commit `09fb57ef`. Also see
 We use `fdt`, naming one file, as [factory#257](https://github.com/Pinniped-OS/factory/issues/257) plans. How lk2nd chooses a file
 under `fdtdir` was not checked.
 
-**What writes it.** The [factory#257](https://github.com/Pinniped-OS/factory/issues/257) sync unit, which does not exist yet. It
+**What writes it.** The [factory#257](https://github.com/Pinniped-OS/factory/issues/257) sync script and units under
+`system_files/platforms/apq8064/`, not yet in any image; see
+[lk2nd.md](lk2nd.md). The script
 reads bootc's BLS entries, copies kernel, initramfs and DTB to the ext2
 partition and renders the label. These devices are on the Debian lane, so on
-the composefs backend `/boot` has no DTB (see above). The unit has to take the
+the composefs backend `/boot` has no DTB (see above). The script takes the
 DTB from the deployment's own root, under `/usr/lib/modules/<kver>/dtb` or
 wherever the kernel package puts it. Not checked: where Debian's rebuilt armhf
 kernel ([factory#256](https://github.com/Pinniped-OS/factory/issues/256)) installs its DTBs.
 
-**Kernel update.** The unit writes the new set, then switches the default
-label. lk2nd has no menu, so the new kernel boots with its own DTB on the
-next boot.
+**Kernel update.** At shutdown, after bootc finalizes the update, the
+script writes the new set, then switches the default label. lk2nd has no
+menu, so the new kernel boots with its own DTB on the next boot. Until
+something mounts a staged composefs deployment's tree, the script can't find
+the new DTB and refuses ([lk2nd.md](lk2nd.md#the-device-tree)).
 
-**Rollback.** The unit must keep the previous set and point the label back at
-it. [factory#257](https://github.com/Pinniped-OS/factory/issues/257) lists both as work. Nothing exists to check yet.
+**Rollback.** The script keeps the previous set as a second label. A path
+unit on `/boot/loader` runs it as soon as `bootc rollback` swaps the
+entries, and the label points back at the previous set, DTB included,
+without mounting the old deployment. Checked on an ext2 image with fixture
+entries, not on a device.
 
 ## DTB inside the boot image: bootc aboot
 

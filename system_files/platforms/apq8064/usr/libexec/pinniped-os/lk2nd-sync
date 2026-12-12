@@ -23,7 +23,11 @@ label:
      deployment's own kernel: a "devicetree" file or "fdtdir" directory in
      the entry (ostree), or else <deployment root>/usr/lib/modules/<kver>/dtb
      where <kver> is the directory whose vmlinuz has the same sha256 as the
-     entry's kernel (composefs, which writes no devicetree key).
+     entry's kernel (composefs, which writes no devicetree key). If that
+     tree is not mounted, a set the live extlinux.conf already names with
+     the same kernel and initramfs supplies the DTB: it was taken from that
+     kernel when the set was written. That is what makes a rollback work
+     while the other deployment's tree is not mounted.
   3. Check the set against lk2nd's boot memory window (lk2nd/boot/
      extlinux.c choose_addrs()), and refuse if it does not fit.
   4. Copy the three files to <extlinux_dir>/<sets_dir>/<hash>/, where <hash>
@@ -38,7 +42,9 @@ label:
 
 An interrupted run leaves the old extlinux.conf in place, and that file
 names only complete sets, so lk2nd keeps booting what it booted before.
-The next run finishes the job.
+The next run finishes the job. Runs take an exclusive lock on the "lock"
+file first, so a run started by the path unit and the one at shutdown
+never write at the same time.
 
 Configuration is read from /usr/lib/pinniped-os/lk2nd-sync.conf, then
 /etc/pinniped-os/lk2nd-sync.conf, then any --config files, section
@@ -51,6 +57,7 @@ usage or configuration error.
 
 import argparse
 import configparser
+import fcntl
 import gzip
 import hashlib
 import os
@@ -80,6 +87,7 @@ DEFAULTS = {
     "kernel_offset": "0x8000",
     "headroom": "0",
     "max_path": "200",
+    "lock": "/run/pinniped-os/lk2nd-sync.lock",
 }
 
 # lk2nd/boot/extlinux.c: MAX_TAGS_SIZE, the space for the DTB.
@@ -277,7 +285,36 @@ def find_dtb_in_dir(directory, name):
     return None
 
 
-def find_dtb(config, entry, kernel, booted_ids):
+def dtb_from_kept_set(config, kernel, initrd):
+    """The DTB in a set the live extlinux.conf names, if that set holds
+    exactly this kernel and initramfs, else None."""
+    root = Path(config["extlinux_dir"])
+    conf = root / "extlinux" / "extlinux.conf"
+    if not conf.is_file():
+        return None
+    sets_dir = config["sets_dir"]
+    name = Path(config["dtb"]).name
+    _, labels = lk2nd_parse(conf.read_text(errors="replace"))
+    kernel_sum = sha256_file(kernel)
+    initrd_sum = sha256_file(initrd) if initrd else None
+    for label in labels:
+        set_name = set_of(label, sets_dir)
+        if set_name is None or set_name.startswith("."):
+            continue
+        directory = root / sets_dir / set_name
+        kept_kernel, kept_initrd, kept_dtb = (directory / "vmlinuz",
+                                              directory / "initramfs", directory / name)
+        if not kept_kernel.is_file() or not kept_dtb.is_file():
+            continue
+        if sha256_file(kept_kernel) != kernel_sum:
+            continue
+        if (sha256_file(kept_initrd) if kept_initrd.is_file() else None) != initrd_sum:
+            continue
+        return kept_dtb
+    return None
+
+
+def find_dtb(config, entry, kernel, booted_ids, initrd=None):
     """The DTB from this deployment's own kernel, or a reason why not."""
     name = config["dtb"]
     if entry.get("devicetree"):
@@ -301,6 +338,10 @@ def find_dtb(config, entry, kernel, booted_ids):
         roots.extend(Path(config["deployment_root"].format(id=i)) for i in sorted(ids))
     roots = [r for r in roots if r.is_dir()]
     if not roots:
+        kept = dtb_from_kept_set(config, kernel, initrd)
+        if kept:
+            log(f"{entry.name}: deployment tree not mounted; using the DTB kept in {kept.parent}")
+            return kept
         raise Refuse(f"{entry.name}: no devicetree in the entry and its deployment's "
                      "tree is not mounted, so its DTB can't be found")
     kernel_sum = sha256_file(kernel)
@@ -512,7 +553,7 @@ def sync(config, dry_run=False):
         cmdline = Path(config["cmdline"]).read_text()
     except OSError:
         cmdline = ""
-    dtb = find_dtb(config, entry, kernel, deployment_ids(cmdline))
+    dtb = find_dtb(config, entry, kernel, deployment_ids(cmdline), initrd)
     check_window(config, kernel, initrd, dtb)
 
     files = {"vmlinuz": kernel}
@@ -586,6 +627,15 @@ def sync(config, dry_run=False):
     return 0
 
 
+def locked(path):
+    """Hold an exclusive lock on path until the returned file is closed."""
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    handle = open(path, "a")
+    fcntl.flock(handle, fcntl.LOCK_EX)
+    return handle
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(prog=PROG, description=__doc__.split("\n")[0])
     parser.add_argument("--config", action="append", default=[],
@@ -599,7 +649,10 @@ def main(argv=None):
         log(f"configuration: {error}")
         return 2
     try:
-        return sync(config, dry_run=args.dry_run)
+        if args.dry_run or not config["lock"]:
+            return sync(config, dry_run=args.dry_run)
+        with locked(config["lock"]):
+            return sync(config)
     except Refuse as error:
         log(f"not changing the boot entry: {error}")
         return 1

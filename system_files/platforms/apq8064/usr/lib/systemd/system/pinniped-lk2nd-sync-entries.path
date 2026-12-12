@@ -1,0 +1,25 @@
+# Re-render lk2nd's extlinux.conf as soon as bootc changes its boot entries
+# (factory#257). See docs/lk2nd.md.
+#
+# On the composefs backend, `bootc rollback` writes loader/entries.staged
+# and swaps it with loader/entries by renameat2(RENAME_EXCHANGE), both in
+# /boot/loader (bootc crates/lib/src/bootc_composefs/rollback.rs). That
+# rename fires this path unit at once, so a rollback reaches lk2nd without
+# waiting for a shutdown. `bootc upgrade` and `switch` only create
+# entries.staged here; the run they trigger changes nothing, and the
+# shutdown run in pinniped-lk2nd-sync.service picks up the finalized entry.
+#
+# Watch /boot/loader, not /boot: the script writes /boot/extlinux and
+# /boot/lk2nd, and watching those would trigger itself. If bls_dir in
+# lk2nd-sync.conf moves, override PathChanged= in a drop-in.
+# Not enabled in any image yet (#259).
+[Unit]
+Description=Watch bootc's boot entries for lk2nd
+RequiresMountsFor=/boot
+
+[Path]
+PathChanged=/boot/loader
+Unit=pinniped-lk2nd-sync-entries.service
+
+[Install]
+WantedBy=paths.target
