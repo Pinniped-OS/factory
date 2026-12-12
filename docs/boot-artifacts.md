@@ -243,8 +243,13 @@ reads bootc's BLS entries, copies kernel, initramfs and DTB to the ext2
 partition and renders the label. These devices are on the Debian lane, so on
 the composefs backend `/boot` has no DTB (see above). The unit has to take the
 DTB from the deployment's own root, under `/usr/lib/modules/<kver>/dtb` or
-wherever the kernel package puts it. Not checked: where Debian's rebuilt armhf
-kernel ([factory#256](https://github.com/Pinniped-OS/factory/issues/256)) installs its DTBs.
+wherever the kernel package puts it. Debian's own 7.3 armmp packages put
+them flat in `/usr/lib/modules/<kver>/dtb/`. The rebuilt armhf kernel
+([factory#256](https://github.com/Pinniped-OS/factory/issues/256)) is an
+upstream `bindeb-pkg` package, which puts them in
+`/usr/lib/linux-image-<kver>/qcom/`; its test image links
+`/usr/lib/modules/<kver>/dtb` there, and the unit also looks in `qcom/`. See
+[armhf-qcom-kernel.md](armhf-qcom-kernel.md).
 
 **Kernel update.** The unit writes the new set, then switches the default
 label. lk2nd has no menu, so the new kernel boots with its own DTB on the

@@ -1,0 +1,9 @@
+qcom-apq8060-dragonboard.dtb: / (qcom,apq8060-dragonboard): False schema does not allow {'device_type': ['memory'], 'reg': [[0, 0]]}
+qcom-apq8060-dragonboard.dtb: amba (simple-bus): $nodename:0: 'amba' does not match '^([a-z][a-z0-9\\-]+-bus|bus|localbus|soc|axi|ahb|apb)(@.+)?$'
+qcom-apq8060-dragonboard.dtb: led@48 (qcom,pm8058-keypad-led): Unevaluated properties are not allowed ('default-state', 'label', 'linux,default-trigger' were unexpected)
+qcom-apq8060-dragonboard.dtb: led@48 (qcom,pm8058-keypad-led): linux,default-trigger: 'oneOf' conditional failed, one must be fixed:
+qcom-apq8060-dragonboard.dtb: pmic (qcom,pm8058): led@48: Unevaluated properties are not allowed ('default-state', 'label', 'linux,default-trigger' were unexpected)
+qcom-apq8060-dragonboard.dtb: pmic (qcom,pm8058): led@48:linux,default-trigger: 'oneOf' conditional failed, one must be fixed:
+qcom-apq8060-dragonboard.dtb: ssbi@500000 (qcom,ssbi): pmic:led@48: Unevaluated properties are not allowed ('default-state', 'label', 'linux,default-trigger' were unexpected)
+qcom-apq8060-dragonboard.dtb: ssbi@500000 (qcom,ssbi): pmic:led@48:linux,default-trigger: 'oneOf' conditional failed, one must be fixed:
+qcom-apq8060-dragonboard.dtb: timer@2000000 (qcom,scss-timer): 'clocks' is a required property
