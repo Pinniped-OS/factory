@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # factory#317: sign image digests with cosign, one at a time, retrying when
-# the signing services fail. Called by the publish job in
-# .github/workflows/build.yml.
+# the signing services fail. Called by the publish jobs in
+# .github/workflows/build.yml and bringup.yml, and by arm32-spike.yml's
+# publish steps (factory#324).
 #
 # The publish job used to run one `cosign sign --recursive` on the index
 # after the tags had moved. On 2026-12-11 Rekor failed in the middle of

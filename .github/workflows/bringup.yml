@@ -177,8 +177,9 @@ jobs:
           if-no-files-found: error
           retention-days: 1
 
-  # Only after both architectures pass their tests: tag the digests as one
-  # multi-arch image, then sign it and check the signature.
+  # Only after both architectures pass their tests: sign each architecture's
+  # digest, tag the digests as one multi-arch image, then sign the index and
+  # check every signature (factory#324, the same order as build.yml).
   publish:
     name: Publish bringup
     needs: [toolbox]
@@ -221,6 +222,27 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
+      - uses: sigstore/cosign-installer@398d4b0eeef1380460a10c8013a76f728fb906ac # v3.9.1
+        with:
+          # cosign 2 writes the .sig tags that podman and bootc read.
+          cosign-release: v2.6.3
+
+      # factory#324: sign each architecture's image before any tag moves.
+      # podman checks the signature of the image for its architecture, so a
+      # tag must never point at one that isn't signed.
+      - name: Sign the per-architecture images
+        working-directory: ${{ runner.temp }}/digests
+        env:
+          COSIGN_PRIVATE_KEY: ${{ secrets.SIGNING_SECRET }}
+          COSIGN_PASSWORD: ${{ secrets.COSIGN_PASSWORD }}
+          KEY: ${{ github.workspace }}/keys/cosign.pub
+          SIGN: ${{ github.workspace }}/.github/scripts/sign-digests.sh
+        run: |
+          refs=()
+          for digest in *; do refs+=("${REPO}@sha256:${digest}"); done
+          (( ${#refs[@]} == 2 )) || { echo "::error::Expected one digest per architecture, got ${#refs[@]}"; exit 1; }
+          "${SIGN}" "${refs[@]}"
+
       - name: Create the multi-arch tag
         id: tag
         working-directory: ${{ runner.temp }}/digests
@@ -245,17 +267,22 @@ jobs:
           [[ "${digest}" == sha256:* ]] || { echo "::error::No digest for ${REPO}:${TAG}"; exit 1; }
           echo "digest=${digest}" >> "$GITHUB_OUTPUT"
 
-      - uses: sigstore/cosign-installer@398d4b0eeef1380460a10c8013a76f728fb906ac # v3.9.1
-        with:
-          # cosign 2 writes the .sig tags that podman and bootc read.
-          cosign-release: v2.6.3
-
-      - name: Sign and check the signature
+      - name: Sign the index and check every signature
         env:
           DIGEST: ${{ steps.tag.outputs.digest }}
           COSIGN_PRIVATE_KEY: ${{ secrets.SIGNING_SECRET }}
           COSIGN_PASSWORD: ${{ secrets.COSIGN_PASSWORD }}
         run: |
-          cosign sign --yes --recursive --key env://COSIGN_PRIVATE_KEY "${REPO}@${DIGEST}"
-          cosign verify --key keys/cosign.pub "${REPO}@${DIGEST}" > /dev/null
-          echo "Signed and verified ${REPO}@${DIGEST}" | tee -a "$GITHUB_STEP_SUMMARY"
+          set -euo pipefail
+          .github/scripts/sign-digests.sh "${REPO}@${DIGEST}"
+          # Check the index and every image it lists, read by digest.
+          mapfile -t children < <(docker buildx imagetools inspect --raw "${REPO}@${DIGEST}" | jq -r '.manifests[].digest')
+          if [[ ${#children[@]} -eq 0 ]]; then
+            echo "::error::${REPO}@${DIGEST} lists no images to verify"
+            exit 1
+          fi
+          for d in "${DIGEST}" "${children[@]}"; do
+            cosign verify --key keys/cosign.pub "${REPO}@${d}" > /dev/null
+            echo "Verified ${REPO}@${d}"
+          done
+          echo "Signed and verified ${REPO}@${DIGEST} and its ${#children[@]} images" | tee -a "$GITHUB_STEP_SUMMARY"
