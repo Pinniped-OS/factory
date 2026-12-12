@@ -1,0 +1,254 @@
+name: Build Fedora images
+
+on:
+  workflow_call:
+    inputs:
+      matrix:
+        description: Native Fedora build rows from images.toml
+        type: string
+        required: true
+      date:
+        description: UTC build date used for the image version
+        type: string
+        required: true
+      vm-image:
+        description: Prepare the x86_64 Monk image and its VM switch baseline
+        type: boolean
+        default: false
+    outputs:
+      baseline-ref:
+        description: Immutable published source for the VM switch test
+        value: ${{ jobs.build.outputs.baseline-ref }}
+      baseline-target:
+        description: Release tag or base alias tracked by the baseline deployment
+        value: ${{ jobs.build.outputs.baseline-target }}
+
+permissions: {}
+
+jobs:
+  build:
+    name: ${{ matrix.image }}:${{ matrix.tag }} (${{ matrix.arch }})
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 120
+    permissions:
+      contents: read
+      packages: write
+    outputs:
+      baseline-ref: ${{ steps.baseline.outputs.ref }}
+      baseline-target: ${{ steps.baseline.outputs.target }}
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(inputs.matrix) }}
+    env:
+      GATE: ${{ matrix.overlay == 'droidc' }}
+      # PUBLISH, except for images.toml entries with publish = false.
+      PUSH: ${{ github.event_name != 'pull_request' && github.event_name != 'merge_group' && github.ref == 'refs/heads/main' && matrix.publish }}
+      BUILD_TARGET: ${{ matrix.overlay == 'droidc' && 'droidc' || 'bootc' }}
+      BUILD_ARGS: |
+        BASE_IMAGE=${{ matrix.base_image }}
+        RELEASE=${{ matrix.release }}
+        BASE_DIGEST=${{ matrix.base_digest }}
+        IMAGE_BASE=${{ matrix.base }}
+        IMAGE_NAME=${{ matrix.image }}
+        IMAGE_PLATFORM=${{ matrix.overlay }}
+        IMAGE_PRETTY_NAME=${{ matrix.pretty_name }}
+        IMAGE_REF=${{ matrix.registry }}/${{ matrix.image }}
+        IMAGE_VERSION=${{ matrix.tag }}.${{ inputs.date }}
+        DROIDC_SESSION_COMPAT=${{ matrix.session_compat }}
+      BUILD_LABELS: |
+        org.opencontainers.image.title=Pinniped OS ${{ matrix.pretty_name }}
+        org.opencontainers.image.description=${{ matrix.description }}
+        org.opencontainers.image.source=https://github.com/${{ github.repository }}
+        org.opencontainers.image.revision=${{ github.sha }}
+        org.opencontainers.image.version=${{ matrix.tag }}.${{ inputs.date }}
+        org.opencontainers.image.licenses=MIT
+        org.opencontainers.image.vendor=Pinniped OS
+        io.github.pinniped-os.base=${{ matrix.base }}
+    steps:
+      - name: Free disk space
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc \
+            /usr/local/share/boost /opt/hostedtoolcache || true
+          df -h /
+
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      # Resolve the old tag before this workflow can publish a replacement.
+      # A failed lookup fails the switch gate without discarding the new image.
+      - name: Resolve the published VM switch baseline
+        id: baseline
+        if: inputs.vm-image
+        continue-on-error: true
+        env:
+          REPO: ${{ matrix.registry }}/${{ matrix.image }}
+          TAG: ${{ matrix.tag }}
+          ALIAS: ${{ matrix.alias }}
+        run: |
+          target="${REPO}:${TAG}"
+          if ! digest="$(skopeo inspect --no-tags --retry-times 3 --format '{{.Digest}}' "docker://${target}")"; then
+            # A new release may not have a tag yet. Use the base alias.
+            target="${REPO}:${ALIAS}"
+            echo "::notice::Starting the VM switch from ${target}"
+            digest="$(skopeo inspect --no-tags --retry-times 3 --format '{{.Digest}}' "docker://${target}")"
+          fi
+          {
+            echo "ref=${REPO}@${digest}"
+            echo "target=${target}"
+          } >> "${GITHUB_OUTPUT}"
+
+      # The base comes from the ghcr.io mirror, which may not be public.
+      - name: Log in to ghcr.io to pull the base
+        uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3.7.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      # -droidc tags are built into a registry on the runner first, so the
+      # gate can start them before anything reaches ghcr.io.
+      - name: Start a local registry
+        if: env.GATE == 'true'
+        run: docker run -d --name registry -p 5000:5000 registry:2
+
+      - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3.12.0
+        with:
+          driver-opts: ${{ matrix.overlay == 'droidc' && 'network=host' || '' }}
+          buildkitd-config-inline: |
+            [registry."localhost:5000"]
+              http = true
+              insecure = true
+
+      - name: Build for the droidc gate
+        if: env.GATE == 'true'
+        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6.19.2
+        with:
+          context: .
+          file: Containerfile
+          target: ${{ env.BUILD_TARGET }}
+          platforms: ${{ matrix.platform }}
+          provenance: false
+          sbom: false
+          build-args: ${{ env.BUILD_ARGS }}
+          labels: ${{ env.BUILD_LABELS }}
+          outputs: type=image,name=localhost:5000/${{ matrix.image }}:${{ matrix.tag }},push=true,registry.insecure=true
+
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        if: env.GATE == 'true'
+        with:
+          name: droidc-${{ matrix.arch }}
+          path: ${{ runner.temp }}/droidc
+
+      # factory#45: droidc unpacks the tag, a terminal session must find brew,
+      # $BROWSER and the dev tools, and Harbor's and Hooded's sessions must start.
+      - name: Start the tag under droidc
+        if: env.GATE == 'true'
+        env:
+          REF: localhost:5000/${{ matrix.image }}:${{ matrix.tag }}
+          SESSION: ${{ matrix.session }}
+          GATE_UNSIGNED: "1"
+          GATE_WORK: ${{ runner.temp }}/gate
+        run: |
+          chmod +x "${RUNNER_TEMP}/droidc/droidc"
+          if [[ "${SESSION}" == wayland ]]; then
+            sudo apt-get update -q
+            sudo apt-get install -y -q --no-install-recommends weston
+          fi
+          tests/droidc-gate.sh "${RUNNER_TEMP}/droidc/droidc" "${REF}" "${SESSION}"
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: always() && env.GATE == 'true'
+        with:
+          name: droidc-gate-${{ matrix.id }}--${{ matrix.arch }}
+          path: ${{ runner.temp }}/gate/*.log
+          if-no-files-found: ignore
+          retention-days: 7
+
+      - name: Clear the gate's files
+        if: always() && env.GATE == 'true'
+        run: |
+          sudo rm -rf "${RUNNER_TEMP}/gate"
+          df -h /
+
+      # bootc images go to an OCI archive for the rechunk step below, which
+      # pushes them; droidc tags are flattened on purpose and push from here.
+      - name: Build${{ env.PUSH == 'true' && env.BUILD_TARGET == 'droidc' && ' and push by digest' || '' }}
+        id: build
+        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6.19.2
+        with:
+          context: .
+          file: Containerfile
+          target: ${{ env.BUILD_TARGET }}
+          platforms: ${{ matrix.platform }}
+          provenance: false
+          sbom: false
+          build-args: ${{ env.BUILD_ARGS }}
+          labels: ${{ env.BUILD_LABELS }}
+          outputs: ${{ env.BUILD_TARGET == 'bootc' && format('type=oci,dest={0}/build.tar', runner.temp) || env.PUSH == 'true' && format('type=image,name={0}/{1},push-by-digest=true,name-canonical=true,push=true', matrix.registry, matrix.image) || 'type=cacheonly' }}
+
+      # Leopard's package list (factory#117), from the build above's cache,
+      # so third-party packages and their signers show up in a diff.
+      - name: Write the package list
+        if: matrix.image == 'leopard'
+        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6.19.2
+        with:
+          context: .
+          file: Containerfile
+          target: package-list
+          platforms: ${{ matrix.platform }}
+          provenance: false
+          sbom: false
+          build-args: ${{ env.BUILD_ARGS }}
+          outputs: type=local,dest=${{ runner.temp }}/package-list
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: matrix.image == 'leopard'
+        with:
+          name: packages-${{ matrix.id }}--${{ matrix.arch }}
+          path: ${{ runner.temp }}/package-list/*.txt
+          if-no-files-found: error
+
+      # factory#36: content-based layers, so an update downloads only the
+      # layers whose packages changed (.github/scripts/rechunk.sh). Runs on
+      # pull requests too, pushing to a registry on the runner, and writes
+      # the VM boot gate's image, so what is tested is what is published.
+      - name: Rechunk${{ env.PUSH == 'true' && ' and push by digest' || '' }}
+        id: rechunk
+        if: env.BUILD_TARGET == 'bootc'
+        env:
+          CHUNKAH: quay.io/coreos/chunkah:v0.7.1@sha256:71e593421c5de7dcc7c8c5c50e98d3bac572055a76f399f61a491d123c20a523
+          PREVIOUS: ${{ matrix.registry }}/${{ matrix.image }}:${{ matrix.tag }}
+          PLATFORM: ${{ matrix.platform }}
+          DEST: ${{ env.PUSH == 'true' && format('{0}/{1}', matrix.registry, matrix.image) || format('localhost:5000/{0}', matrix.image) }}
+          VM_IMAGE: ${{ inputs.vm-image && format('{0}/vm-image.tar', runner.temp) || '' }}
+          CHECK_REPEAT: ${{ inputs.vm-image && '1' || '' }}
+        run: |
+          docker buildx prune --all --force > /dev/null
+          .github/scripts/rechunk.sh "${RUNNER_TEMP}/build.tar"
+
+      # The VM boot gate (vm-boot below) boots the generic x86_64 Monk.
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: inputs.vm-image
+        with:
+          name: vm-image-monk-x86_64
+          path: ${{ runner.temp }}/vm-image.tar
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 1
+
+      - name: Save digest
+        if: env.PUSH == 'true'
+        env:
+          DIGEST: ${{ steps.rechunk.outputs.digest || steps.build.outputs.digest }}
+        run: |
+          mkdir -p "${RUNNER_TEMP}/digests"
+          touch "${RUNNER_TEMP}/digests/${DIGEST#sha256:}"
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: env.PUSH == 'true'
+        with:
+          name: digests-${{ matrix.id }}--${{ matrix.arch }}
+          path: ${{ runner.temp }}/digests/*
+          if-no-files-found: error
+          retention-days: 1
