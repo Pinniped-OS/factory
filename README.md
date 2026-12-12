@@ -168,9 +168,10 @@ pmbootstrap, for x86_64 and aarch64 hosts. It is built and signed here but isn't
 - `images.toml` lists every image, its base and its architectures. CI reads it
   through `.github/scripts/matrix.py`, so adding an image or an arch is a change
   to that one file.
-- One `Containerfile` builds every image. `build_files/build.sh` runs
-  `build_files/shared/` for all images, then `build_files/<image>/`, and copies
-  `system_files/shared/` and `system_files/<image>/` into the image.
+- The Fedora `Containerfile` builds a reusable `fedora-shared` stage from
+  the shared files and setup scripts. `build_files/build.sh` then applies
+  the selected variant, its platform overlay, and the final image metadata
+  and checks. See [measuring Fedora build cache reuse](docs/fedora-build-cache.md).
 - Files go where Linux standards put them (XDG, LSB, the systemd file
   hierarchy): image-owned defaults live under `/usr`, and `/etc` is left for
   the admin.
