@@ -232,6 +232,37 @@ class Composefs(Case):
         self.assertEqual(sync.set_of(labels[1], "lk2nd"), set_a[0])
         self.assertEqual(len(self.sets()), 2)
 
+    def test_rollback_uses_the_kept_set_when_its_tree_is_not_mounted(self):
+        # On a device only the booted deployment's tree is mounted. After an
+        # upgrade to B has booted, rollback makes A primary; A's DTB must
+        # come from the set kept for it.
+        self.composefs(A, booted=True)
+        self.installed(A)
+        self.assertEqual(self.run_sync(), 0)
+        self.composefs(B)
+        self.finalized(B, A)
+        self.assertEqual(self.run_sync(), 0, self.log)
+        # Now booted into B, with nothing else mounted.
+        shutil.rmtree(self.sysroot)
+        self.sysroot.mkdir()
+        self.deployment_tree(self.sysroot, B, (self.boot / f"bootc_composefs-{B}/vmlinuz").read_bytes())
+        self.cmdline.write_text(f"root=UUID=0000-fixture rw composefs.digest=v1-sha512-12:{B}\n")
+        self.finalized(A, B)
+        self.assertEqual(self.run_sync(deployment_root=""), 0, self.log)
+        self.assertIn("using the DTB kept", self.log)
+        default, labels, read = self.boots()
+        self.assertEqual(read("fdt"), f"dtb for {KVER[A]}".encode())
+        self.assertIn(f"v1-sha512-12:{A}", default["append"])
+        self.assertIn(f"v1-sha512-12:{B}", labels[1]["append"])
+
+        # A kept set with another initramfs is not used.
+        (self.boot / f"bootc_composefs-{A}/initrd").write_bytes(b"rebuilt initrd")
+        self.finalized(B, A)
+        self.assertEqual(self.run_sync(deployment_root=""), 0, self.log)
+        self.finalized(A, B)
+        self.assertEqual(self.run_sync(deployment_root=""), 1)
+        self.assertIn("can't be found", self.log)
+
     def test_upgrade_with_the_same_kernel_keeps_both_labels(self):
         # bootc reuses one kernel dir when vmlinuz and initrd are identical
         # (boot.rs find_vmlinuz_initrd_duplicate); only options differ.

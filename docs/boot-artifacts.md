@@ -256,8 +256,9 @@ the new DTB and refuses ([lk2nd.md](lk2nd.md#the-device-tree)).
 
 **Rollback.** The script keeps the previous set as a second label. A path
 unit on `/boot/loader` runs it as soon as `bootc rollback` swaps the
-entries, and the label points back at the previous set. Checked on an ext2
-image with fixture entries, not on a device.
+entries, and the label points back at the previous set, DTB included,
+without mounting the old deployment. Checked on an ext2 image with fixture
+entries, not on a device.
 
 ## DTB inside the boot image: bootc aboot
 

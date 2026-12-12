@@ -11,8 +11,10 @@
 #
 # The BLS entries follow bootc's composefs backend (see the fixture notes
 # in tests/test_lk2nd_sync.py). The deployments' own trees, where the
-# script finds each DTB, are plain directories here: nothing on a device
-# mounts them yet (#259).
+# script finds each DTB, are plain directories here. As on a device, only
+# the booted one is visible, except at "upgrade finalized": that step
+# also passes deployment_root, standing in for the mount of the new
+# deployment that nothing provides yet (#259).
 #
 # Needs: python3, mke2fs, e2fsck, debugfs, fuse2fs, fusermount3 or
 # fusermount, and /dev/fuse. CI runs it in a Fedora container.
@@ -121,8 +123,9 @@ swap_in_staged() {
     rm -rf "${loader}/entries.staged"
 }
 
+# run_sync <booted digest> [deployment_root]
 run_sync() {
-    local booted=$1
+    local booted=$1 others=${2:-}
     printf 'root=UUID=0000-fixture rw composefs.digest=v1-sha512-12:%s\n' \
         "${booted}" > "${work}/cmdline"
     cat > "${work}/lk2nd-sync.conf" <<EOF
@@ -131,7 +134,7 @@ bls_dir = ${mnt}
 extlinux_dir = ${mnt}
 cmdline = ${work}/cmdline
 booted_root = ${work}/deploy/${booted}
-deployment_root = ${work}/deploy/{id}
+deployment_root = ${others}
 dtb = ${dtb}
 window = 0x07c00000
 lock = ${work}/lk2nd-sync.lock
@@ -214,11 +217,12 @@ check "upgrade staged, before shutdown" "$A"
 # Shutdown: bootc-finalize-staged swaps the entries, then the sync
 # unit's ExecStop runs.
 swap_in_staged
-run_sync "$A"
+run_sync "$A" "${work}/deploy/{id}"
 check "upgrade finalized" "$B" "$A"
 
 # bootc rollback (booted into B): entries swapped at once; the path unit
-# runs the script.
+# runs the script. A's tree is not mounted, so A's DTB comes from the set
+# kept for it.
 entries "${mnt}/loader/entries.staged" "$A" "$B"
 swap_in_staged
 run_sync "$B"

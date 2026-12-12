@@ -61,9 +61,8 @@ before a clean shutdown.
 - **A path unit on `/boot/loader`.** A rollback needs no finalize step,
   so it should not wait for shutdown. bootc's own hook,
   `bootc-status-updated.path`, does not help here: bootc's generator
-  enables it only on ostree-booted systems (`generator.rs`), its target
-  has `ConditionPathExists=/run/ostree-booted`, and only the ostree
-  rollback in `deploy.rs` touches `/ostree/bootc`. Our images use the
+  enables it only on ostree-booted systems (`generator.rs`), and its
+  target has `ConditionPathExists=/run/ostree-booted`. Our images use the
   composefs backend.
   - The path unit watches `/boot/loader`, not `/boot`. The script writes
     `/boot/extlinux` and `/boot/lk2nd`, and watching those would make it
@@ -118,6 +117,11 @@ deployment's own kernel. The DTB name is configuration (`dtb`).
   mounted where `deployment_root` points. **Nothing mounts it yet**, so on
   composefs an update's DTB is not found and the script refuses. That
   mount step is open work for #259.
+- A rollback goes back to a deployment the script has already rendered.
+  If its tree is not mounted, the script reuses the DTB from the set the
+  live extlinux.conf keeps for it, but only if that set holds the same
+  kernel and initramfs as the entry. That DTB came from the same kernel
+  when the set was written.
   One lead, not tried: bootc passes `bootc internals cfs ...` through to
   composefs's `cfsctl` (bootc `crates/lib/src/cli.rs`).
 
@@ -165,6 +169,12 @@ through these steps:
 3. finalize at shutdown: the default is B, with A as the second label;
 4. rollback: the default is A, with B as the second label;
 5. a second run writes nothing.
+
+As on a device, only the booted deployment's tree is visible, so the
+rollback takes A's DTB from its kept set. Step 3 also gets the new
+deployment's tree, standing in for the mount #259 has to add. The image
+does not support `RENAME_EXCHANGE` under fuse2fs, so the check swaps the
+entries with three renames; the end state is the same.
 
 After each step it unmounts the image and runs `e2fsck -fn`. Then it reads
 `/extlinux/extlinux.conf` and every file the default label names straight
