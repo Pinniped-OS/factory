@@ -1,0 +1,50 @@
+name: Rechunk handoff benchmark
+
+# Only the disposable benchmark branch can run this experiment before merge.
+on:
+  push:
+    branches: [ci/matrix-rechunk-ab]
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: rechunk-ab-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  benchmark:
+    name: ${{ matrix.image }} on ${{ matrix.runner }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
+    permissions:
+      contents: read
+      packages: read
+    strategy:
+      fail-fast: false
+      matrix:
+        # This experiment samples the smallest and a larger Fedora image.
+        image: [monk, ringed]
+        runner: [ubuntu-24.04, ubuntu-24.04-arm]
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      - name: Free disk space
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc \
+            /usr/local/share/boost /opt/hostedtoolcache || true
+          df -h /
+
+      - name: Log in to the Fedora base mirror
+        uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3.7.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+
+      - name: Compare OCI archive and layout handoffs
+        env:
+          IMAGE: ${{ matrix.image }}
+        run: bash spikes/rechunk/benchmark.sh "${IMAGE}"

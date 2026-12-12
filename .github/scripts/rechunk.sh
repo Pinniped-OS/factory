@@ -11,7 +11,7 @@
 # didn't change comes out byte for byte the same, and clients skip it.
 # (A spike on two consecutive daily builds: 133 MB of new layers, not 563 MB.)
 #
-# Usage: rechunk.sh <buildx OCI archive>
+# Usage: rechunk.sh <buildx OCI archive or OCI layout directory>
 #
 # Environment:
 #   CHUNKAH     the pinned chunkah image, tag@digest. Only the digest is used,
@@ -38,7 +38,7 @@
 # to, so all of them describe the rechunked image.
 set -euo pipefail
 
-src="${1:?usage: rechunk.sh <buildx OCI archive>}"
+src="${1:?usage: rechunk.sh <buildx OCI archive or OCI layout directory>}"
 : "${CHUNKAH:?}" "${PREVIOUS:?}" "${PLATFORM:?}" "${DEST:?}"
 max_layers="${MAX_LAYERS:-100}"
 vm_image="${VM_IMAGE:-}"
@@ -68,15 +68,21 @@ record_timing() {
 
 sudo rm -rf "${work}"
 mkdir -p "${work}"
-mv "${src}" "${work}/build.tar"
+transport=oci-archive
+format=archive
+if [[ -d "${src}" ]]; then
+    transport=oci
+    format=layout
+fi
+mv -- "${src}" "${work}/input"
 
 # chunkah reads the image through a read-only image mount, so the build goes
 # into root's container storage first. Root, so ownership, file capabilities
 # and xattrs are read as the image has them.
 log "Loading the build"
-sudo skopeo copy --quiet "oci-archive:${work}/build.tar" containers-storage:localhost/rechunk-src:latest
-record_timing "OCI archive import into Podman"
-rm -f "${work}/build.tar"
+sudo skopeo copy --quiet "${transport}:${work}/input" containers-storage:localhost/rechunk-src:latest
+record_timing "OCI ${format} import into Podman"
+rm -r -- "${work}/input"
 rpms_source="$(sudo podman run --rm --network none --security-opt label=disable \
     --entrypoint rpm localhost/rechunk-src:latest -qa | wc -l)"
 sudo podman image inspect --format '{{json .Config}}' localhost/rechunk-src:latest | tee "${work}/config.json" > /dev/null
@@ -220,7 +226,7 @@ fi
 tls=()
 if [[ "${DEST}" == localhost:5000/* ]]; then
     tls=(--dest-tls-verify=false)
-    docker run -d --name rechunk-registry -p 5000:5000 registry:2 > /dev/null
+    docker run -d --name rechunk-registry -p 127.0.0.1:5000:5000 registry:2 > /dev/null
     sleep 2
 fi
 log "Pushing ${DEST}@${digest}"
