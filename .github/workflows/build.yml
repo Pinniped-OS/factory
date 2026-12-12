@@ -58,7 +58,7 @@ jobs:
           sed -n 's/^build=//p' <<< "${matrices}" | jq -er '
             def vm_image: .id == "monk" and .arch == "x86_64" and .overlay == "";
             (.include | map(select(vm_image))) as $monk
-            | if ($monk | length) != 1 then error("Expected one x86_64 Monk build") else $monk[0] end as $row
+            | (if ($monk | length) != 1 then error("Expected one x86_64 Monk build") else $monk[0] end) as $row
             | "monk=\({include: $monk} | tojson)",
               "monk-target=\($row.registry)/\($row.image):\($row.tag)",
               "fedora=\({include: [.include[] | select(vm_image | not)]} | tojson)"
