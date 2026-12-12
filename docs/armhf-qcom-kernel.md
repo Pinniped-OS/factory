@@ -46,7 +46,9 @@ needs about 15 GB in `WORK`.
   the pinned base after `apt-get update`, which is the kernel the next
   `monk:forky` build would install. `[bases.debian]` has no `apt_snapshot`,
   so this moves with forky. The workflow runs weekly and takes a
-  `kernel_version` input to pin one. When this was written that was
+  `kernel_version` input to pin one. That only works while forky's archive
+  still carries that version: `apt-get source` and the package lookup both
+  read the live mirror, not snapshot.debian.org. When this was written that was
   `7.3.8-1`; the published `monk:forky` (built 2026-12-09) still had
   `7.3.6+deb14-armmp`. The issue text names 7.3.6 for the same reason.
 - **Release name:** `<version>-armmp-qcom`, e.g. `7.3.8-armmp-qcom`. It keeps
@@ -86,6 +88,11 @@ Notes:
   shared memory in the first 2 MiB of RAM on these SoCs. It applies to every
   platform this kernel boots, QEMU `virt` included, which is why the QEMU
   gate matters.
+- **USB OTG** is the ChipIdea dual-role driver: with `dr_mode = "otg"` it
+  switches between host and device by the ID pin through `otg.o`, which is
+  always built (`drivers/usb/chipidea/Makefile`). `CONFIG_USB_OTG` stays
+  off. It adds only the HNP/SRP state machine (`USB_OTG_FSM`), which a
+  tablet does not need.
 - Core SoC drivers are built in, so the serial console, clocks, regulators
   and pin control work before the initramfs. Devices are modules, as Debian
   builds them. `DRM_MSM` has to be a module because Debian's `DRM` is one.
@@ -119,12 +126,12 @@ key the kernel generates, not Debian's key.
 the baseline after a kernel bump with `UPDATE=1` once the new warnings are
 read.
 
-Where the DTBs land: the upstream package puts them in
-`/usr/lib/linux-image-<kver>/qcom/`. Debian's own 7.3 packages put them,
-flat, in `/usr/lib/modules/<kver>/dtb/`, which is what `lk2nd-sync.conf`
-reads (`dtb_dirs`). The gate image links `/usr/lib/modules/<kver>/dtb` to
-the package directory, and `lk2nd-sync` also looks in a `qcom/`
-subdirectory, so both layouts resolve. This answers the open question in
+Where the DTBs land: the upstream package puts them, flat, in
+`/usr/lib/linux-image-<kver>/`, as checked with `dpkg-deb -c`. Debian's own
+7.3 packages put them, also flat, in `/usr/lib/modules/<kver>/dtb/`. That is
+what `lk2nd-sync.conf` reads (`dtb_dirs`). The gate image links
+`/usr/lib/modules/<kver>/dtb` to the package directory, so both paths
+resolve. This answers the open question in
 [boot-artifacts.md](boot-artifacts.md) for this kernel.
 
 ## QEMU gate
@@ -151,19 +158,22 @@ included ([lk2nd.md](lk2nd.md)). `sizes.py` uses `check_window()` from
 `lk2nd-sync`, so the table refuses what that script would.
 
 Local build of `7.3.8-armmp-qcom` (Debian 7.3.8-1), 2026-12-12. The
-zImage is 7,082,496 bytes (Debian's stock armmp zImage for 7.3.6 is
-7,025,152). The initramfs column is a proxy: the dracut initramfs in the
-published `monk:forky`, built for Debian's own 7.3.6 kernel. The CI gate job
+zImage is 7,086,592 bytes; it moves by a few KiB from one rebuild to the
+next. Debian's own 7.3.6 armmp zImage is 7,025,152.
+The unpacked Image is 27,819,700 bytes and BSS 392,144 (from `System.map`).
+The flo DTB is 36,671 bytes and the DragonBoard DTB 22,620. The initramfs
+column is a proxy: the dracut initramfs in the published `monk:forky`,
+built for Debian's own 7.3.6 kernel (14,409,483 bytes). The CI gate job
 prints the same table with the initramfs rebuilt for this kernel.
 
 | Device | lk2nd window (MiB) | zImage | DTB | initramfs | Total | Free | lk2nd-sync (headroom 0) | With unpacking |
 |---|---|---|---|---|---|---|---|---|
-| Nexus 7 2013 (flo) | 124.00 | 6.75 | 35.8 KiB | 13.74 | 20.53 | 103.47 | fits | fits |
-| HP TouchPad | 50.00 | 6.75 | none | 13.74 | n/a | n/a | no TouchPad device tree in the kernel tree | no TouchPad device tree in the kernel tree |
-| APQ8060 DragonBoard (TouchPad stand-in) | 50.00 | 6.75 | 22.1 KiB | 13.74 | 20.52 | 29.48 | fits | no: kernel needs 36999364 bytes with headroom, but only 35889152 fit below the initramfs and DTB |
+| Nexus 7 2013 (flo) | 124.00 | 6.76 | 35.8 KiB | 13.74 | 20.54 | 103.46 | fits | fits |
+| HP TouchPad | 50.00 | 6.76 | none | 13.74 | n/a | n/a | no TouchPad device tree in the kernel tree | no TouchPad device tree in the kernel tree |
+| APQ8060 DragonBoard (TouchPad stand-in) | 50.00 | 6.76 | 22.1 KiB | 13.74 | 20.52 | 29.48 | fits | no: kernel needs 37395604 bytes with headroom, but only 35889152 fit below the initramfs and DTB |
 
-Sizes in MiB unless marked. zImage, initramfs and DTB are the files lk2nd loads; the unpacked Image is 26.53 MiB, and TEXT_OFFSET is 0x208000, so unpacking needs about 28.53 MiB on top of the zImage.
-initramfs: proxy: the published monk:forky's dracut initramfs for Debian's 7.3.6+deb14-armmp (14,409,483 bytes); CI measures the real one
+Sizes in MiB unless marked. zImage, initramfs and DTB are the files lk2nd loads; the unpacked Image is 26.53 MiB, BSS 0.37 MiB and TEXT_OFFSET 0x208000, so unpacking needs about 28.90 MiB on top of the zImage.
+initramfs: proxy: the published monk:forky's dracut initramfs for Debian's 7.3.6+deb14-armmp (14,409,483 bytes); the CI gate job's table, with the initramfs rebuilt for this kernel, replaces it
 Nexus 7 2013 (flo): lk2nd msm8960 target
 APQ8060 DragonBoard (TouchPad stand-in): same SoC file as the TouchPad; lk2nd's default 50 MiB window
 
@@ -173,12 +183,12 @@ What it says:
   even with the unpacking estimate.
 - **TouchPad (50 MiB):** the three files fit with about 29 MiB free, so
   `lk2nd-sync` as shipped (headroom 0) accepts them. With the unpacking
-  estimate, the kernel is about 1 MiB short. Most of that is the
-  2 MiB `TEXT_OFFSET` from `ARCH_QCOM_RESERVE_SMEM` and the 26.5 MiB
-  unpacked multiplatform Image. Ways out, none tried: a smaller initramfs
-  (`hostonly`, or fewer dracut modules), a TouchPad-only kernel without the
-  other armmp platforms, or measuring the real need on a device and setting
-  `headroom`.
+  estimate, the kernel is about 1.4 MiB (1,502,356 bytes) short. That comes
+  from the 2 MiB `TEXT_OFFSET` set by `ARCH_QCOM_RESERVE_SMEM`, the 26.5 MiB
+  unpacked multiplatform Image and its BSS. Ways out, none tried:
+  - a smaller initramfs (`hostonly`, or fewer dracut modules);
+  - a TouchPad-only kernel without the other armmp platforms;
+  - measuring the real need on a device and setting `headroom`.
 
 ## Not verified
 
@@ -187,4 +197,5 @@ What it says:
   device tree, not from a boot log.
 - The QEMU gate result: it runs in CI.
 - The room an ARM zImage needs to unpack itself under lk2nd. The table's
-  estimate leaves out BSS.
+  estimate counts TEXT_OFFSET, the Image and BSS, but not the
+  decompressor's own stack and heap.

@@ -31,11 +31,11 @@ moddir="/usr/lib/modules/${kver}"
 [[ -d "${moddir}" ]]
 
 cp "/boot/vmlinuz-${kver}" "${moddir}/vmlinuz"
-# The upstream package puts DTBs in /usr/lib/linux-image-<kver>/<vendor>/;
-# Debian's own 7.3 packages use /usr/lib/modules/<kver>/dtb. A link gives
-# both, and lk2nd-sync finds qcom/<name> under it.
+# The upstream package puts the DTBs, flat, in /usr/lib/linux-image-<kver>/;
+# Debian's own 7.3 packages put them, also flat, in /usr/lib/modules/<kver>/dtb,
+# where lk2nd-sync looks. A link gives both.
 ln -sfn "../../linux-image-${kver}" "${moddir}/dtb"
-test -f "${moddir}/dtb/qcom/qcom-apq8064-asus-nexus7-flo.dtb"
+test -f "${moddir}/dtb/qcom-apq8064-asus-nexus7-flo.dtb"
 
 dracut --force --kver "${kver}" "${moddir}/initramfs.img"
 ls -l "${moddir}/vmlinuz" "${moddir}/initramfs.img"

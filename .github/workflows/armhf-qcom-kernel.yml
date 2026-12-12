@@ -28,7 +28,6 @@ on:
       - tests/debian/vm-install.sh
       - tests/debian/vm-install-init.sh
       - tests/debian/boot-test.sh
-      - system_files/platforms/apq8064/usr/libexec/pinniped-os/lk2nd-sync
       - .github/workflows/armhf-qcom-kernel.yml
   push:
     branches: [main]
@@ -40,7 +39,6 @@ on:
       - tests/debian/vm-install.sh
       - tests/debian/vm-install-init.sh
       - tests/debian/boot-test.sh
-      - system_files/platforms/apq8064/usr/libexec/pinniped-os/lk2nd-sync
       - .github/workflows/armhf-qcom-kernel.yml
   schedule:
     - cron: "45 6 * * 2" # weekly: forky's kernel moves, and the build follows it
@@ -127,6 +125,7 @@ jobs:
             out/armhf-qcom/config
             out/armhf-qcom/kernelrelease
             out/armhf-qcom/source-version
+            out/armhf-qcom/unpack.env
             out/armhf-qcom/sizes.md
           if-no-files-found: error
           retention-days: 14
@@ -227,9 +226,10 @@ jobs:
           sudo podman cp "${ctr}:/usr/lib/modules/${KREL}/initramfs.img" out/initramfs.img
           sudo podman rm "${ctr}" > /dev/null
           sudo chown "$(id -u):$(id -g)" out/initramfs.img
-          text="$(grep -q '^CONFIG_ARCH_QCOM_RESERVE_SMEM=y' out/armhf-qcom/config && echo 0x208000 || echo 0x8000)"
+          text="$(sed -n 's/^TEXT_OFFSET=//p' out/armhf-qcom/unpack.env)"
+          bss="$(sed -n 's/^BSS=//p' out/armhf-qcom/unpack.env)"
           python3 kernel/armhf-qcom/sizes.py --zimage out/armhf-qcom/zImage --image out/armhf-qcom/Image \
-            --text-offset "${text}" --initramfs out/initramfs.img \
+            --text-offset "${text}" --bss "${bss}" --initramfs out/initramfs.img \
             --initramfs-note "monk:forky's dracut initramfs (hostonly=no, zstd) rebuilt for ${KREL}" \
             --device "Nexus 7 2013 (flo)|0x07c00000|out/armhf-qcom/dtbs/qcom-apq8064-asus-nexus7-flo.dtb|lk2nd msm8960 target" \
             --device "HP TouchPad|0x03200000||no TouchPad device tree in the kernel tree" \

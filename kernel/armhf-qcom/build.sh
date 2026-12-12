@@ -18,7 +18,7 @@
 #   DTSCHEMA_VERSION  dtschema for dtbs_check (default 2026.9, as Tegra210's)
 #
 # Writes to OUT: debs/linux-image-*.deb, dtbs/*.dtb, config, zImage, Image,
-# kernelrelease, source-version, sizes.md and dtbs-check/.
+# kernelrelease, source-version, unpack.env, sizes.md and dtbs-check/.
 set -euo pipefail
 
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -115,8 +115,12 @@ ls -l "${OUT}/debs" "${OUT}/dtbs" "${OUT}/zImage" "${OUT}/Image"
 text="$(awk '$3 == "_text" {print $1}' "${obj}/System.map")"
 page_offset="$(sed -n 's/^CONFIG_PAGE_OFFSET=//p' "${obj}/.config")"
 text_offset="$(printf '%#x' $((0x${text} - page_offset)))"
+bss_start="$(awk '$3 == "__bss_start" {print $1}' "${obj}/System.map")"
+bss_stop="$(awk '$3 == "__bss_stop" {print $1}' "${obj}/System.map")"
+bss="$((0x${bss_stop} - 0x${bss_start}))"
+printf 'TEXT_OFFSET=%s\nBSS=%s\n' "${text_offset}" "${bss}" > "${OUT}/unpack.env"
 python3 "${here}/sizes.py" --zimage "${OUT}/zImage" --image "${OUT}/Image" \
-    --text-offset "${text_offset}" \
+    --text-offset "${text_offset}" --bss "${bss}" \
     --initramfs-note "not built here; the QEMU gate job measures the image's dracut initramfs" \
     --device "Nexus 7 2013 (flo)|0x07c00000|${OUT}/dtbs/qcom-apq8064-asus-nexus7-flo.dtb|lk2nd msm8960 target" \
     --device "HP TouchPad|0x03200000||no TouchPad device tree in the kernel tree" \

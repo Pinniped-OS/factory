@@ -90,7 +90,7 @@ class SizesTest(unittest.TestCase):
         dtb = self.file("board.dtb", 60 * 1024)
         devices = [("Board", window, dtb, "note"), ("No DT", window, None, "no tree")]
         return sizes.table(self.sync, self.file("zImage", zimage), self.file("Image", image),
-                           0x208000, self.file("initrd", initrd) if initrd else None,
+                           0x208000, 0, self.file("initrd", initrd) if initrd else None,
                            "test initramfs", devices)
 
     def test_fits_both_ways(self):

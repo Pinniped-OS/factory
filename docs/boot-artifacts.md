@@ -246,9 +246,9 @@ DTB from the deployment's own root, under `/usr/lib/modules/<kver>/dtb` or
 wherever the kernel package puts it. Debian's own 7.3 armmp packages put
 them flat in `/usr/lib/modules/<kver>/dtb/`. The rebuilt armhf kernel
 ([factory#256](https://github.com/Pinniped-OS/factory/issues/256)) is an
-upstream `bindeb-pkg` package, which puts them in
-`/usr/lib/linux-image-<kver>/qcom/`; its test image links
-`/usr/lib/modules/<kver>/dtb` there, and the unit also looks in `qcom/`. See
+upstream `bindeb-pkg` package, which puts them flat in
+`/usr/lib/linux-image-<kver>/`; its test image links
+`/usr/lib/modules/<kver>/dtb` there. See
 [armhf-qcom-kernel.md](armhf-qcom-kernel.md).
 
 **Kernel update.** The unit writes the new set, then switches the default

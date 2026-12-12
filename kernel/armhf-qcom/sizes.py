@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """The kernel, initramfs and DTB sizes against lk2nd's window (factory#256).
 
-  sizes.py --zimage Z --image I --text-offset 0x208000 \\
+  sizes.py --zimage Z --image I --text-offset 0x208000 --bss N \\
       [--initramfs F] [--initramfs-note TEXT] \\
       --device 'NAME|WINDOW|DTB|NOTE' ...
 
@@ -13,8 +13,9 @@ so the table refuses exactly what that script would:
   - "with unpacking" adds an estimate of the room an ARM zImage needs to
     unpack itself: it decompresses to RAM base + TEXT_OFFSET and, when that
     overlaps, first moves itself above the end of the unpacked Image. So the
-    kernel needs about TEXT_OFFSET - 0x8000 + Image bytes more than the
-    zImage. BSS is not counted, so this is a lower bound.
+    kernel needs about TEXT_OFFSET - 0x8000 + Image + BSS bytes more than
+    the zImage (BSS is cleared right after the Image). The decompressor's
+    own stack and heap are not counted, so this is a lower bound.
 
 WINDOW takes lk2nd-sync's size syntax (0x07c00000, 124M). An empty DTB
 path prints the row with the DTB marked missing.
@@ -52,8 +53,8 @@ def verdict(sync, window, kernel, initrd, dtb, headroom):
     return "fits"
 
 
-def table(sync, zimage, image, text_offset, initrd, initrd_note, devices):
-    unpack = text_offset - 0x8000 + image.stat().st_size
+def table(sync, zimage, image, text_offset, bss, initrd, initrd_note, devices):
+    unpack = text_offset - 0x8000 + image.stat().st_size + bss
     initrd_size = initrd.stat().st_size if initrd else 0
     lines = [
         "| Device | lk2nd window (MiB) | zImage | DTB | initramfs | Total | Free | "
@@ -74,8 +75,9 @@ def table(sync, zimage, image, text_offset, initrd, initrd_note, devices):
     lines += [
         "",
         "Sizes in MiB unless marked. zImage, initramfs and DTB are the files lk2nd loads; "
-        f"the unpacked Image is {mib(image.stat().st_size)} MiB, and TEXT_OFFSET is "
-        f"{text_offset:#x}, so unpacking needs about {mib(unpack)} MiB on top of the zImage.",
+        f"the unpacked Image is {mib(image.stat().st_size)} MiB, BSS {mib(bss)} MiB and "
+        f"TEXT_OFFSET {text_offset:#x}, so unpacking needs about {mib(unpack)} MiB on top "
+        "of the zImage.",
     ]
     if initrd_note:
         lines.append(f"initramfs: {initrd_note}")
@@ -98,12 +100,13 @@ def main(argv):
     parser.add_argument("--zimage", type=Path, required=True)
     parser.add_argument("--image", type=Path, required=True)
     parser.add_argument("--text-offset", type=lambda t: int(t, 0), required=True)
+    parser.add_argument("--bss", type=lambda t: int(t, 0), required=True)
     parser.add_argument("--initramfs", type=Path)
     parser.add_argument("--initramfs-note", default="")
     parser.add_argument("--device", action="append", required=True,
                         type=lambda t: parse_device(sync, t))
     args = parser.parse_args(argv)
-    sys.stdout.write(table(sync, args.zimage, args.image, args.text_offset,
+    sys.stdout.write(table(sync, args.zimage, args.image, args.text_offset, args.bss,
                            args.initramfs, args.initramfs_note, args.device))
     return 0
 
