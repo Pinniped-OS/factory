@@ -1,0 +1,16 @@
+[Unit]
+Description=Create the PinePhone test card's user (factory#251)
+ConditionPathExists=!/var/home/pinniped
+After=local-fs.target systemd-sysusers.service systemd-tmpfiles-setup.service
+Before=phrog.service
+
+[Service]
+Type=oneshot
+# An empty password: nothing secret goes into the published card image, and SSH
+# is masked. Set one with `passwd` in Console.
+ExecStart=/usr/sbin/useradd --create-home --groups wheel --shell /bin/bash --comment "Pinniped test" --password "" pinniped
+StandardOutput=journal+console
+StandardError=journal+console
+
+[Install]
+WantedBy=graphical.target

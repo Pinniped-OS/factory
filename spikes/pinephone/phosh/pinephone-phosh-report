@@ -1,0 +1,79 @@
+#!/usr/bin/bash
+# Says whether Phosh came up and what is drawing it, on the console and in
+# /var/log/pinephone-phosh.txt (on the card's root partition at
+# ostree/deploy/default/var/log). factory#251.
+set -uo pipefail
+
+report=/var/log/pinephone-phosh.txt
+
+say() {
+    echo "$*" >> "${report}"
+    echo "<2>pinephone-phosh: $*" > /dev/kmsg || true
+}
+
+details() {
+    {
+        echo "model: $(tr -d '\0' < /proc/device-tree/model 2>/dev/null || true)"
+        echo "kernel: $(uname -r)"
+        echo "--- /dev/dri"
+        ls -l /dev/dri
+        echo "--- who has it open"
+        for fd in /proc/[0-9]*/fd/*; do
+            target="$(readlink "${fd}")" || continue
+            [[ "${target}" == /dev/dri/* ]] || continue
+            pid="${fd#/proc/}"
+            pid="${pid%%/*}"
+            echo "${pid} $(cat "/proc/${pid}/comm") ${target}"
+        done
+        echo "--- modules"
+        lsmod | grep -E 'lima|sun4i|sun8i|sun6i|st7703|goodix|rtw88|axp'
+        echo "--- renderer"
+        journalctl -b --no-pager | grep -i -E 'renderer|llvmpipe|lima'
+        echo "--- memory"
+        free -m
+        echo "--- failed units"
+        systemctl --failed --no-pager
+        echo "--- test user"
+        journalctl -b -u pinephone-test-user.service --no-pager
+        echo "--- the user's session"
+        journalctl -b _UID="$(id -u pinniped)" --no-pager -n 100
+    } >> "${report}" 2>&1
+    # For the CI test, which only has the console. Not on a phone's screen.
+    if systemd-detect-virt -q; then
+        cat "${report}" > /dev/console
+    fi
+}
+
+# The account exists, has an empty password, and its service did not fail.
+check_user() {
+    local entry
+    if entry="$(getent shadow pinniped)" && [[ "$(cut -d: -f2 <<< "${entry}")" == "" ]] \
+        && ! systemctl is-failed -q pinephone-test-user.service; then
+        say "user ready"
+    else
+        say "user setup failed"
+    fi
+}
+
+: > "${report}"
+check_user
+# Up to 20 minutes: QEMU without KVM is slow.
+while ((SECONDS < 1200)); do
+    pid="$(pgrep -u pinniped -f '^/usr/libexec/phosh( |$)' | head -n 1)"
+    if [[ -n "${pid}" ]]; then
+        # Still the same process a minute later: not a crash loop.
+        sleep 60
+        if kill -0 "${pid}" 2>/dev/null; then
+            details
+            say "shell running (${SECONDS}s after the report started)"
+            exit 0
+        fi
+        say "the shell started and exited"
+    fi
+    sleep 5
+done
+
+details
+say "shell did not start"
+journalctl -b --no-pager -n 120 > /dev/console 2>&1
+exit 1

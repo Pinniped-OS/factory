@@ -1,0 +1,376 @@
+name: PinePhone
+
+# The checks behind the PinePhone microSD image (factory#250): the firmware
+# writer's unit test, the device tree schema check on the three PinePhone
+# revisions, and the generic aarch64 image installed to a disk with Fedora's
+# U-Boot written at 128 KiB, its boot entries checked for a `devicetree` line
+# and the disk booted on QEMU with U-Boot's qemu_arm64 build. Nothing is
+# published. QEMU has no Allwinner A64 model: the SPL, the PL6 revision pick
+# and the firmware offset are checked only by reading the disk, and the board
+# itself is factory#251.
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - spikes/pinephone/**
+      - .github/workflows/pinephone.yml
+  schedule:
+    - cron: "30 7 * * 1" # weekly, to catch Fedora's kernel, U-Boot or bootc changing under the image
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+env:
+  IMAGE: ghcr.io/pinniped-os/monk:45
+  # The upstream tag of the kernel the image ships (7.3.x); Fedora's device
+  # trees for this board are upstream's.
+  LINUX_TAG: v7.3
+
+jobs:
+  unit-tests:
+    name: Unit tests of write-firmware.sh, check-bls.sh and the backup result
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - name: Test
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q --no-install-recommends fdisk dosfstools jq e2fsprogs mtools
+          spikes/pinephone/test-write-firmware.sh
+          spikes/pinephone/test-check-bls.sh
+          spikes/pinephone/test-backup-finish.sh
+
+  dtbs-check:
+    name: dtbs_check on sun50i-a64-pinephone-1.0, 1.1 and 1.2
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      - name: Install the tools
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q --no-install-recommends \
+            build-essential bison flex bc libssl-dev libyaml-dev swig \
+            python3-dev python3-venv device-tree-compiler
+          python3 -m venv "${RUNNER_TEMP}/venv"
+          "${RUNNER_TEMP}/venv/bin/pip" install -q dtschema
+
+      - name: Get the kernel source and the image's device trees
+        run: |
+          git clone -q --depth 1 --branch "${LINUX_TAG}" https://github.com/torvalds/linux "${RUNNER_TEMP}/linux"
+          cid="$(docker create --platform linux/arm64 "${IMAGE}" /bin/true)"
+          mkdir -p "${RUNNER_TEMP}/modules"
+          docker cp "${cid}:/usr/lib/modules/." "${RUNNER_TEMP}/modules"
+          docker rm "${cid}"
+          ls "${RUNNER_TEMP}/modules"
+
+      - name: Check
+        run: |
+          export PATH="${RUNNER_TEMP}/venv/bin:${PATH}"
+          dtb_dir="$(echo "${RUNNER_TEMP}"/modules/*/dtb)"
+          spikes/pinephone/dtbs-check.sh "${RUNNER_TEMP}/linux" "${dtb_dir}"
+
+  image:
+    name: Install, write U-Boot, check the boot entries and boot on QEMU
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 60
+    steps:
+      - name: Free disk space
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc \
+            /usr/local/share/boost /opt/hostedtoolcache || true
+          df -h /
+
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      - name: Install the tools
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q --no-install-recommends \
+            qemu-system-arm mtools e2fsprogs fdisk jq podman
+          if [[ -e /dev/kvm ]]; then
+            echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' |
+              sudo tee /etc/udev/rules.d/99-kvm4all.rules
+            sudo udevadm control --reload-rules
+            sudo udevadm trigger --name-match=kvm
+          fi
+
+      - name: Get Fedora's U-Boot builds
+        run: spikes/pinephone/get-uboot.sh "${RUNNER_TEMP}/uboot"
+
+      - name: Pull the image and build the disk
+        run: |
+          sudo podman pull "${IMAGE}"
+          spikes/pinephone/build-image.sh "${IMAGE}" "${RUNNER_TEMP}/pinephone.raw" \
+            "${RUNNER_TEMP}/uboot/u-boot-sunxi-with-spl.bin" "${IMAGE}"
+          df -h /
+
+      - name: The firmware is at 128 KiB and the partitions are untouched
+        run: |
+          spikes/pinephone/write-firmware.sh --check "${RUNNER_TEMP}/pinephone.raw" \
+            "${RUNNER_TEMP}/uboot/u-boot-sunxi-with-spl.bin"
+          sfdisk --dump "${RUNNER_TEMP}/pinephone.raw"
+
+      - name: Boot entries, devicetree lines and the ESP
+        run: |
+          set -o pipefail
+          spikes/pinephone/check-bls.sh "${RUNNER_TEMP}/pinephone.raw" 2>&1 | tee "${RUNNER_TEMP}/bls.txt"
+
+      - name: Boot on QEMU with U-Boot's qemu_arm64
+        run: |
+          spikes/pinephone/boot-test.sh "${RUNNER_TEMP}/pinephone.raw" \
+            "${RUNNER_TEMP}/uboot/qemu_arm64-u-boot.bin" "${RUNNER_TEMP}/boot-test.log"
+
+      - name: Summary
+        if: always()
+        run: |
+          {
+            echo "### PinePhone image"
+            echo
+            echo '```'
+            cat "${RUNNER_TEMP}/uboot/uboot.txt" 2>/dev/null || true
+            echo '```'
+            echo
+            echo "Boot entries:"
+            echo '```'
+            cat "${RUNNER_TEMP}/bls.txt" 2>/dev/null || true
+            echo '```'
+          } >> "${GITHUB_STEP_SUMMARY}"
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: always()
+        with:
+          name: pinephone-image-logs
+          path: |
+            ${{ runner.temp }}/boot-test.log
+            ${{ runner.temp }}/bls.txt
+            ${{ runner.temp }}/uboot/uboot.txt
+          if-no-files-found: warn
+          retention-days: 7
+
+  backup-card:
+    name: Build and test the eMMC backup card
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 90
+    steps:
+      - name: Free disk space
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc \
+            /usr/local/share/boost /opt/hostedtoolcache || true
+          df -h /
+
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      - name: Install the tools
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q --no-install-recommends \
+            qemu-system-arm e2fsprogs fdisk jq podman zstd
+
+      - name: Get Fedora's U-Boot builds
+        run: spikes/pinephone/get-uboot.sh "${RUNNER_TEMP}/uboot"
+
+      - name: Build the backup image and its disk
+        run: |
+          sudo podman build --pull=always -t localhost/pinephone-backup \
+            spikes/pinephone/backup
+          spikes/pinephone/build-image.sh localhost/pinephone-backup "${RUNNER_TEMP}/card.raw" \
+            "${RUNNER_TEMP}/uboot/u-boot-sunxi-with-spl.bin" "${IMAGE}"
+          df -h /
+
+      - name: Back up a stand-in eMMC on QEMU
+        run: |
+          spikes/pinephone/backup-test.sh "${RUNNER_TEMP}/card.raw" \
+            "${RUNNER_TEMP}/uboot/qemu_arm64-u-boot.bin" "${RUNNER_TEMP}/backup-logs"
+
+      # The card as built, not the test's copy. It holds nothing private: it is
+      # the public image plus spikes/pinephone/backup.
+      - name: Compress the card image
+        run: |
+          mkdir -p "${RUNNER_TEMP}/card"
+          zstd -q -T0 -6 "${RUNNER_TEMP}/card.raw" -o "${RUNNER_TEMP}/card/pinephone-backup-card.raw.zst"
+          cp "${RUNNER_TEMP}/uboot/uboot.txt" "${RUNNER_TEMP}/card/"
+          (cd "${RUNNER_TEMP}/card" && sha256sum pinephone-backup-card.raw.zst > SHA256SUMS)
+          ls -l "${RUNNER_TEMP}/card"
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: pinephone-backup-card
+          path: ${{ runner.temp }}/card/
+          compression-level: 0
+          retention-days: 14
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: always()
+        with:
+          name: pinephone-backup-logs
+          path: ${{ runner.temp }}/backup-logs/
+          if-no-files-found: warn
+          retention-days: 7
+
+  phosh-card:
+    name: Build and test the Phosh test card
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 120
+    steps:
+      - name: Free disk space
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc \
+            /usr/local/share/boost /opt/hostedtoolcache || true
+          df -h /
+
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      - name: Install the tools
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q --no-install-recommends \
+            qemu-system-arm e2fsprogs fdisk jq podman zstd
+
+      - name: Get Fedora's U-Boot builds
+        run: spikes/pinephone/get-uboot.sh "${RUNNER_TEMP}/uboot"
+
+      - name: Build the Phosh image and its disk
+        run: |
+          sudo podman build --pull=always -t localhost/pinephone-phosh \
+            -f spikes/pinephone/phosh/Containerfile spikes/pinephone
+          DISK_SIZE=12G spikes/pinephone/build-image.sh localhost/pinephone-phosh "${RUNNER_TEMP}/card.raw" \
+            "${RUNNER_TEMP}/uboot/u-boot-sunxi-with-spl.bin" ghcr.io/pinniped-os/hooded:45
+          df -h /
+
+      - name: Start Phosh on QEMU
+        run: |
+          spikes/pinephone/phosh-test.sh "${RUNNER_TEMP}/card.raw" \
+            "${RUNNER_TEMP}/uboot/qemu_arm64-u-boot.bin" "${RUNNER_TEMP}/phosh-logs"
+
+      # The card as built, not the test's copy: the public image plus
+      # spikes/pinephone/phosh, with no password in it.
+      - name: Compress the card image
+        run: |
+          mkdir -p "${RUNNER_TEMP}/card"
+          zstd -q -T0 -6 "${RUNNER_TEMP}/card.raw" -o "${RUNNER_TEMP}/card/pinephone-phosh-card.raw.zst"
+          cp "${RUNNER_TEMP}/uboot/uboot.txt" "${RUNNER_TEMP}/card/"
+          (cd "${RUNNER_TEMP}/card" && sha256sum pinephone-phosh-card.raw.zst > SHA256SUMS)
+          ls -l "${RUNNER_TEMP}/card"
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: pinephone-phosh-card
+          path: ${{ runner.temp }}/card/
+          compression-level: 0
+          retention-days: 14
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: always()
+        with:
+          name: pinephone-phosh-logs
+          path: ${{ runner.temp }}/phosh-logs/
+          if-no-files-found: warn
+          retention-days: 7
+
+  # The Phosh test card again, on the PinePhone kernel from
+  # Pinniped-OS/packages#80 (Linux v7.3 plus the reset-core fix the Wi-Fi radio
+  # needs; factory#251). The RPM comes from that PR's CI run, pinned below,
+  # because nothing publishes it yet (packages#1). QEMU cannot show the radio
+  # working: this job shows the kernel boots to Phosh.
+  phosh-wifi-card:
+    name: Build and test the Phosh card on the Wi-Fi kernel
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 120
+    env:
+      WIFI_KERNEL_RUN: "48030688720"
+      WIFI_KERNEL_ARTIFACT: rpms-linux-sun50i-a64-aarch64
+    steps:
+      - name: Free disk space
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc \
+            /usr/local/share/boost /opt/hostedtoolcache || true
+          df -h /
+
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      - name: Install the tools
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q --no-install-recommends \
+            qemu-system-arm e2fsprogs fdisk jq podman zstd
+
+      - name: Get Fedora's U-Boot builds
+        run: spikes/pinephone/get-uboot.sh "${RUNNER_TEMP}/uboot"
+
+      - name: Get the kernel RPM
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh run download "${WIFI_KERNEL_RUN}" --repo Pinniped-OS/packages \
+            --name "${WIFI_KERNEL_ARTIFACT}" --dir "${RUNNER_TEMP}/kernel-dl"
+          find "${RUNNER_TEMP}/kernel-dl" -type f | sort
+          mkdir -p spikes/pinephone/kernel-rpms
+          find "${RUNNER_TEMP}/kernel-dl" -type f -name 'linux-sun50i-a64-*.aarch64.rpm' \
+            ! -name '*.src.rpm' -exec cp -v {} spikes/pinephone/kernel-rpms/ \;
+          test "$(find spikes/pinephone/kernel-rpms -type f | wc -l)" -eq 1
+
+      - name: Build the image and its disk
+        run: |
+          sudo podman build --pull=always -t localhost/pinephone-phosh \
+            -f spikes/pinephone/phosh/Containerfile spikes/pinephone
+          sudo podman build -t localhost/pinephone-phosh-wifi \
+            --build-arg BASE=localhost/pinephone-phosh \
+            -f spikes/pinephone/phosh/Containerfile.wifi-kernel spikes/pinephone
+          # 16G: the swapped-out kernel stays in an earlier layer, so this image
+          # needs more room than the stock Phosh card's 12G.
+          DISK_SIZE=16G spikes/pinephone/build-image.sh localhost/pinephone-phosh-wifi "${RUNNER_TEMP}/card.raw" \
+            "${RUNNER_TEMP}/uboot/u-boot-sunxi-with-spl.bin" ghcr.io/pinniped-os/hooded:45
+          df -h /
+
+      - name: Start Phosh on QEMU
+        run: |
+          spikes/pinephone/phosh-test.sh "${RUNNER_TEMP}/card.raw" \
+            "${RUNNER_TEMP}/uboot/qemu_arm64-u-boot.bin" "${RUNNER_TEMP}/phosh-logs"
+
+      - name: Check it ran the Wi-Fi kernel
+        run: |
+          grep -a -E '^kernel: .*\+sun50i-a64' "${RUNNER_TEMP}/phosh-logs/console.log"
+
+      - name: Compress the card image
+        run: |
+          mkdir -p "${RUNNER_TEMP}/card"
+          zstd -q -T0 -6 "${RUNNER_TEMP}/card.raw" -o "${RUNNER_TEMP}/card/pinephone-phosh-wifi-card.raw.zst"
+          cp "${RUNNER_TEMP}/uboot/uboot.txt" "${RUNNER_TEMP}/card/"
+          (cd "${RUNNER_TEMP}/card" && sha256sum pinephone-phosh-wifi-card.raw.zst > SHA256SUMS)
+          ls -l "${RUNNER_TEMP}/card"
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: pinephone-phosh-wifi-card
+          path: ${{ runner.temp }}/card/
+          compression-level: 0
+          retention-days: 14
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: always()
+        with:
+          name: pinephone-phosh-wifi-logs
+          path: ${{ runner.temp }}/phosh-logs/
+          if-no-files-found: warn
+          retention-days: 7

@@ -1,0 +1,184 @@
+# PinePhone: back up the eMMC from a microSD card (runbook)
+
+For factory#251. Steps 1 to 4 were run on Kepler's PinePhone on 2026-12-07 and
+08 (see "Seen on a PinePhone" below). Every step that boots code on the phone
+needs Kepler's explicit OK in chat first.
+
+The first boot is a card that backs up the eMMC by itself. It needs no serial
+cable, passcode or network. It also answers whether the phone's boot ROM runs
+Fedora's U-Boot from a microSD card at 128 KiB, which CI cannot test, and which
+revision the board is. The eMMC (Mobian) is only read.
+
+## What you need
+
+| Item | Notes |
+|---|---|
+| A microSD card, 64 GB for a 32 GB eMMC | Everything on it is erased. It must have room for the system and for as many bytes as the eMMC holds, plus 1 GiB; a 32 GB card is too small for a 32 GB eMMC. |
+| A computer with a card reader | About 2 GB of free space for the download, and room for the backup (6.4 GB for Kepler's phone). |
+| The phone, charged or on its charger | |
+
+A 3.3 V serial cable for the headphone jack is **not** needed for this, but is
+the only way to find out why if the card never reaches Linux.
+
+## Step 1: write the card (on the computer)
+
+Run Step 1 and Step 3 in a shell on the computer itself, not inside a distrobox
+or toolbox: a container does not have the real root access the card needs. From
+a distrobox shell, `host-spawn bash` opens one (`exit` leaves it).
+
+The `pinephone` workflow's `backup-card` job publishes the image it tested as
+the artifact `pinephone-backup-card` (kept 14 days; it holds nothing private):
+
+```bash
+gh run download RUN-ID --repo Pinniped-OS/factory --name pinephone-backup-card --dir ~/pinephone-card
+cd ~/pinephone-card
+sha256sum -c SHA256SUMS
+```
+
+Find the card and check it is the card, by size and model:
+
+```bash
+lsblk -o NAME,SIZE,TRAN,RM,MODEL,LABEL,MOUNTPOINTS
+```
+
+Then write it. Replace `/dev/sdX` with the whole card (no partition number) in
+all three commands, after unmounting anything the desktop mounted from it:
+
+```bash
+sudo wipefs --all /dev/sdX
+zstd -dc pinephone-backup-card.raw.zst | sudo dd of=/dev/sdX bs=4M conv=fsync status=progress
+zstd -dc pinephone-backup-card.raw.zst | sudo cmp -n 8589934592 - /dev/sdX && echo "card matches"
+```
+
+If the last command reports a difference, check whether the desktop mounted the
+card in between (mounting changes it): unmount it and write it again.
+
+## Step 2: back up the eMMC (Kepler's OK first)
+
+1. Power the phone off completely.
+2. Put the card in the phone's microSD slot and power on. No buttons to hold.
+3. Leave it on the charger and **do not press the power button** until the light
+   is green or red. On a PinePhone 1.2 with a 32 GB eMMC the run took 33 minutes.
+
+What you may see:
+
+- **Status light blue:** working. **Green:** done and checked. **Red:** failed or
+  stopped; the reason is on the card.
+- **Mobian's lock screen:** the phone booted from the eMMC, so the card did not
+  boot. That is a result too: power off and say so.
+
+When it is green or red, hold the power button until the phone is off, and take
+the card out. The light is not the proof: `STATUS` in Step 3 is.
+
+A card written from CI run 47947893254 or earlier powers off on a short press of
+the button, and shows **green even though it was stopped**. It can still be used:
+a card without a good backup starts again on its next boot.
+
+## Step 3: read the result (on the computer)
+
+Put the card back in the reader. Its second partition (label `root`) holds the
+results, readable by root only:
+
+```bash
+sudo sh -c 'cat /run/media/$SUDO_USER/root/ostree/deploy/default/var/pinephone-backup/STATUS'
+mkdir -p ~/pinephone-results
+sudo sh -c 'cd /run/media/$SUDO_USER/root/ostree/deploy/default/var/pinephone-backup && cp STATUS *.txt SHA256SUMS *.img.zst /home/$SUDO_USER/pinephone-results/ && chown -R $SUDO_USER: /home/$SUDO_USER/pinephone-results'
+```
+
+| File | What it says |
+|---|---|
+| `STATUS` | `OK` and a time, or `FAILED:` and why |
+| `system.txt` | the device tree model (the revision U-Boot picked), kernel, disks |
+| `SHA256SUMS`, `sizes.txt` | the eMMC, `boot0` and `boot1` as read |
+| `emmc-partition-table.txt`, `emmc-bootloader-offsets.txt` | Mobian's layout and where its bootloader sits (`eGON.BT0` at sector 16 or 256) |
+| `log.txt`, `dmesg.txt`, `journal.txt` | what happened |
+
+The backup itself is `emmc.img.zst`, `emmc-boot0.img.zst` and
+`emmc-boot1.img.zst`, copied to `~/pinephone-results` by the command above. It
+holds everything on the phone, so keep it private. It was checked against the
+eMMC on the phone; check the copy on the computer:
+
+```bash
+cd ~/pinephone-results && while read -r want name; do got=$(zstd -dc "$name.zst" | sha256sum | cut -d' ' -f1); [ "$got" = "$want" ] && echo "$name OK" || echo "$name DIFFERS"; done < SHA256SUMS
+```
+
+**Do not write anything else to the card until `STATUS` says `OK` and every
+line of that check says `OK`.** Until then the card may hold the only copy.
+
+A card that already holds a good backup never overwrites it, so booting it again
+is harmless.
+
+## Step 4: try Phosh from the card
+
+Only after Step 3's check passed, or on a different card (16 GB or larger):
+writing this image erases the backup on the card.
+
+It is Hooded, logged straight in as `pinniped` with no password. It does not
+touch the eMMC, so Mobian is still there when the card is out. Download the
+`pinephone-phosh-card` artifact and write it as in Step 1, with these names:
+
+```bash
+gh run download RUN-ID --repo Pinniped-OS/factory --name pinephone-phosh-card --dir ~/pinephone-phosh
+cd ~/pinephone-phosh
+sha256sum -c SHA256SUMS
+lsblk -o NAME,SIZE,TRAN,RM,MODEL,LABEL,MOUNTPOINTS   # find the card; unmount its partitions
+sudo wipefs --all /dev/sdX
+zstd -dc pinephone-phosh-card.raw.zst | sudo dd of=/dev/sdX bs=4M conv=fsync status=progress
+zstd -dc pinephone-phosh-card.raw.zst | sudo cmp -n 12884901888 - /dev/sdX && echo "card matches"
+```
+
+Then, with Kepler's OK, boot the phone with it. The first boot is slow. Note
+what appears on the screen, and whether touch and Wi-Fi work. Afterwards
+`ostree/deploy/default/var/log/pinephone-phosh.txt` on the card's `root`
+partition records the drivers and renderer.
+
+## Later: install to the eMMC (not ready)
+
+Kepler wants Pinniped OS on the eMMC in place of Mobian. It is **not** ready to
+do, and nothing above does it.
+
+The backup shows the phone already has **Tow-Boot** (2021.10-005, `mmcboot`
+variant) in `boot0`. According to the boot script stored there, holding
+**Volume Up** while it starts presents the eMMC to a computer over USB as a
+disk, and holding **Volume Down** boots the microSD card. Neither has been
+tried. The boot ROM tries the microSD card before the eMMC, so take the card out
+to reach Tow-Boot.
+
+It needs:
+
+- a second copy of the verified backup, somewhere other than this computer;
+- a decision to keep Tow-Boot and write only the eMMC's main area, and a check
+  that Tow-Boot 2021.10 can boot the Pinniped image from it;
+- a way to log in. The card images built so far have neither a password nor an
+  SSH key;
+- a tested way back (write `emmc.img` to the eMMC again, over Tow-Boot's USB disk
+  or from a card);
+- Kepler's "go" in chat. `boot0` and `boot1` are not written.
+
+## Seen on a PinePhone (2026-12-07)
+
+- PinePhone **1.2 with 3 GB of memory and a 32 GB eMMC**.
+- Fedora's U-Boot 2026.10 booted from the card, so the boot ROM loads the SPL
+  from 128 KiB; then GRUB and Fedora's 7.3.6 kernel with the 1.2 device tree.
+- The status light works, and the card's root partition grew.
+- A complete backup: `STATUS` said `OK`, and the eMMC, `boot0` and `boot1`
+  images copied to the computer match their hashes and sizes. It was made with
+  the card from CI run 47947893254 plus a `logind` setting ignoring the power
+  button; the phone logged two short presses during that run, and it carried on.
+  Two earlier runs without the setting were cut short by a press.
+- Tow-Boot is in `boot0`; sectors 16 and 256 of the main area are empty.
+- The phone's clock was unset (1970 in the real-time clock), so the date in
+  `STATUS` is not the real one.
+- The Phosh card boots to Phosh, drawn by `lima` on the Mali-400, and touch
+  works.
+- Wi-Fi does not: `wifi-pwrseq: error -ENOENT: reset control not ready`. From the
+  v7.3 source, `drivers/reset/core.c` rejects the radio's 3-cell `reset-gpios`;
+  Linux master falls back to plain GPIOs there. Not tested.
+- No Bluetooth adapter and no modem appeared.
+
+## Not verified (read this first)
+
+- Audio, suspend, charging and the cameras.
+- Tow-Boot's USB disk and microSD buttons.
+- Writing the backup back to the eMMC.
+- Whether the phone boots on charger power with a flat battery.

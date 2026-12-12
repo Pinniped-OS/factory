@@ -1,0 +1,4 @@
+# Every eMMC disk, partition and boot area is made read-only as it appears, so
+# nothing on this card can write to the phone. microSD cards report type "SD"
+# and are not matched.
+ACTION=="add|change", SUBSYSTEM=="block", KERNEL=="mmcblk[0-9]*", ATTRS{type}=="MMC", RUN+="/usr/sbin/blockdev --setro /dev/%k"

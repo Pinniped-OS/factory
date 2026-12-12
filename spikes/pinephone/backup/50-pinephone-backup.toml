@@ -1,0 +1,5 @@
+# tty0 puts boot messages on the phone's screen once the display driver loads;
+# ttyAMA0 is QEMU's console for the CI test and does not exist on the phone.
+# devkmsg=on stops the kernel dropping the backup's progress lines.
+kargs = ["console=tty0", "console=ttyAMA0", "printk.devkmsg=on"]
+match-architectures = ["aarch64"]
