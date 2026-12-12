@@ -5,13 +5,16 @@
 set -euo pipefail
 
 # Fedora: the QRTR bus, remote storage and file servers the modem and DSPs ask
-# for, slot handling for ABL, and the generic Adreno and WCN3990 firmware.
+# for, slot handling for ABL, NFC userspace and diagnostic tools, and the
+# generic Adreno and WCN3990 firmware.
 dnf -y install \
     qrtr \
     rmtfs \
     tqftpserv \
     pd-mapper \
     qbootctl \
+    neard \
+    neard-tools \
     qcom-firmware \
     atheros-firmware
 

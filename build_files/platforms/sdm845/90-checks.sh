@@ -74,6 +74,12 @@ for pkg in alsa-ucm-mobility-sdm845 hexagonrpc libssc bootmac q6voiced droid-jui
     rpm -q "${pkg}" >/dev/null || fail "${pkg} is not installed"
 done
 
+[[ -x /usr/bin/nfctool ]] || fail "nfctool is missing or not executable"
+[[ -x /usr/libexec/nfc/neard && -r /usr/lib/systemd/system/neard.service ]] \
+    || fail "neard or its systemd service is missing"
+grep -Fqx 'SystemdService=neard.service' /usr/share/dbus-1/system-services/org.neard.service \
+    || fail "the system bus can't activate neard"
+
 sensor_repo='copr:copr.fedorainfracloud.org:group_mobility:common'
 [[ "$(dnf -q repoquery --installed --queryformat '%{from_repo}' iio-sensor-proxy)" == "${sensor_repo}" ]] \
     || fail "iio-sensor-proxy isn't installed from the Mobility SIG Copr"
