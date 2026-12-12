@@ -1,0 +1,20 @@
+# Render bootc's boot entry into lk2nd's extlinux.conf when the entries
+# change while the system runs (factory#257). See docs/lk2nd.md.
+#
+# Started by pinniped-lk2nd-sync-entries.path on the composefs backend. On
+# the ostree backend, /boot/loader is a symlink that ostree swaps, which
+# that path unit does not see; bootc touches /ostree/bootc on rollback
+# instead, and bootc-status-updated.target (ostree only) starts this unit.
+# pinniped-lk2nd-sync.service still runs the script at boot and shutdown;
+# the script takes a lock, so two runs never switch the label at once.
+[Unit]
+Description=Render bootc's changed boot entry into lk2nd's extlinux.conf
+RequiresMountsFor=/boot
+After=pinniped-lk2nd-sync.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/libexec/pinniped-os/lk2nd-sync
+
+[Install]
+WantedBy=bootc-status-updated.target

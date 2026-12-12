@@ -18,7 +18,10 @@ The apq8064 overlay (#259) will install and enable them.
 | `usr/libexec/pinniped-os/lk2nd-sync` | Reads bootc's default BLS entry and writes extlinux.conf |
 | `usr/lib/pinniped-os/lk2nd-sync.conf` | Paths, DTB name and size window; override in `/etc/pinniped-os/lk2nd-sync.conf` |
 | `usr/lib/systemd/system/pinniped-lk2nd-sync.service` | Runs the script at boot and at every shutdown |
+| `usr/lib/systemd/system/pinniped-lk2nd-sync-entries.path` | Starts the next unit when `/boot/loader` changes |
+| `usr/lib/systemd/system/pinniped-lk2nd-sync-entries.service` | Runs the script once, for a rollback while the system runs |
 | `tests/test_lk2nd_sync.py` | Fixture tests, run by `.github/workflows/lk2nd-sync.yml` |
+| `tests/lk2nd-ext2-image.sh` | Install, upgrade and rollback on a real ext2 image, run by the same workflow |
 
 ## How an update reaches lk2nd
 
@@ -39,10 +42,54 @@ The apq8064 overlay (#259) will install and enable them.
    `ExecStart` runs the script again, which repairs a run cut short at
    shutdown.
 
-`bootc rollback` rewrites `/boot/loader/entries/` at once. lk2nd sees the
-change at the next shutdown, or at the next boot if the device lost power
-first. In that case the device boots the deployment it booted before, once
-more.
+`bootc rollback` rewrites the entries at once. On the composefs backend
+it writes `/boot/loader/entries.staged/` and swaps it with
+`/boot/loader/entries/` by `renameat2(RENAME_EXCHANGE)`
+(bootc `crates/lib/src/bootc_composefs/rollback.rs`). That swap fires
+`pinniped-lk2nd-sync-entries.path`, which starts
+`pinniped-lk2nd-sync-entries.service`, which runs the script. So lk2nd
+boots the rolled-back deployment next, even if the device loses power
+before a clean shutdown.
+
+## Why these triggers
+
+- **Shutdown, after finalize.** An upgrade or switch only becomes the
+  default entry when the finalize unit runs at shutdown. Nothing earlier
+  can render it, so `pinniped-lk2nd-sync.service` hooks the same point,
+  the way bootc's own finalize unit does: a oneshot with `ExecStop`,
+  ordered so it stops after the finalize units.
+- **A path unit on `/boot/loader`.** A rollback needs no finalize step,
+  so it should not wait for shutdown. bootc's own hook,
+  `bootc-status-updated.path`, does not help here: bootc's generator
+  enables it only on ostree-booted systems (`generator.rs`), its target
+  has `ConditionPathExists=/run/ostree-booted`, and only the ostree
+  rollback in `deploy.rs` touches `/ostree/bootc`. Our images use the
+  composefs backend.
+  - The path unit watches `/boot/loader`, not `/boot`. The script writes
+    `/boot/extlinux` and `/boot/lk2nd`, and watching those would make it
+    trigger itself.
+  - `bootc upgrade` and `switch` also fire it, when they create
+    `entries.staged`. That run finds the default entry unchanged and
+    writes nothing.
+  - It runs a separate plain oneshot. `pinniped-lk2nd-sync.service` stays
+    active after boot (`RemainAfterExit`), so starting it again would do
+    nothing.
+  - Checked in a Fedora 45 container with systemd as init: a
+    `RENAME_EXCHANGE` of two directories inside the watched directory
+    started the unit. Creating `entries.staged` started it too. On ostree,
+    swapping the `/boot/loader` symlink to another `loader.N` did **not**
+    start it.
+- **ostree.** For that reason the oneshot is also `WantedBy=`
+  `bootc-status-updated.target`, which bootc starts on ostree systems
+  after a rollback. The boot and shutdown runs cover ostree either way.
+- **Boot.** `ExecStart` runs the script again at boot, which repairs a
+  run cut short by a power cut.
+- **One at a time.** Each run takes an exclusive lock on
+  `/run/pinniped-os/lk2nd-sync.lock` first, so the path-triggered run and
+  the shutdown run never write at once.
+
+If `bls_dir` moves (for example, entries on a separate ESP), override
+`PathChanged=` in a drop-in for the path unit.
 
 The script does not run while an update is only staged. A staged composefs
 deployment has not had its `/etc` merged yet, and GRUB would not boot it
@@ -107,10 +154,40 @@ says 124 MiB, and the shipped config uses that. An ARM32 zImage also needs
 room to decompress itself. No file size shows that, so the `headroom` key
 reserves it. It is 0 until someone measures it on a device.
 
+## The ext2 image check
+
+`tests/lk2nd-ext2-image.sh` makes an ext2 image with `mke2fs`, mounts it
+with `fuse2fs` (no loop device, no root), and drives the real script
+through these steps:
+
+1. install A;
+2. upgrade to B, staged but not finalized: the default stays A;
+3. finalize at shutdown: the default is B, with A as the second label;
+4. rollback: the default is A, with B as the second label;
+5. a second run writes nothing.
+
+After each step it unmounts the image and runs `e2fsck -fn`. Then it reads
+`/extlinux/extlinux.conf` and every file the default label names straight
+from the image with `debugfs`, and compares them byte for byte with that
+deployment's kernel, initramfs and DTB. CI runs it in a Fedora container.
+
+Run it locally like this:
+
+```sh
+podman run --rm --device /dev/fuse --cap-add SYS_ADMIN -v "$PWD":/w:z,ro -w /w \
+  registry.fedoraproject.org/fedora:45 bash -c \
+  'dnf -y -q install e2fsprogs fuse2fs fuse3 python3 util-linux && bash tests/lk2nd-ext2-image.sh'
+```
+
 ## What is not verified
 
-- No QEMU or device run. The tests use fixture entries copied from the
-  formats in bootc's and ostree's source.
+- No QEMU boot and no device run. lk2nd runs only on Qualcomm hardware,
+  not on QEMU's `virt` machine. The image check above shows the files and
+  label on a real ext2 file system, not that lk2nd boots them. The tests
+  use fixture entries copied from the formats in bootc's and ostree's
+  source, not entries from a real `bootc upgrade`.
+- The units have not run on a booted bootc system. Only the path unit's
+  trigger was checked, in a container.
 - How to mount a composefs deployment's tree for its DTB (see above).
 - Whether the TouchPad will use the same script. Its lk2nd target has the
   50 MiB window.

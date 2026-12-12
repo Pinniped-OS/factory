@@ -1,19 +1,23 @@
 name: lk2nd sync
 
-# Parser and renderer tests for the lk2nd extlinux sync (#257). Kept out of
-# build.yml so it runs in seconds and only when these files change.
+# Parser and renderer tests for the lk2nd extlinux sync (#257), and the
+# same script driven through install, upgrade and rollback on a real ext2
+# image. Kept out of build.yml so it runs in a minute and only when these
+# files change.
 
 on:
   pull_request:
     paths:
       - system_files/platforms/apq8064/**
       - tests/test_lk2nd_sync.py
+      - tests/lk2nd-ext2-image.sh
       - .github/workflows/lk2nd-sync.yml
   push:
     branches: [main]
     paths:
       - system_files/platforms/apq8064/**
       - tests/test_lk2nd_sync.py
+      - tests/lk2nd-ext2-image.sh
       - .github/workflows/lk2nd-sync.yml
   # merge_group takes no paths filter, so batches always run it.
   merge_group:
@@ -31,3 +35,32 @@ jobs:
         with:
           persist-credentials: false
       - run: python3 -m unittest discover -s tests -p test_lk2nd_sync.py -v
+
+  image:
+    name: lk2nd sync on an ext2 image
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      # fuse2fs mounts the image without a loop device. It runs in plain
+      # Fedora at the factory's release; the FUSE mount needs /dev/fuse,
+      # CAP_SYS_ADMIN and no AppArmor mount rule in the way.
+      - name: Read the Fedora release from images.toml
+        id: base
+        run: |
+          python3 -c 'import tomllib
+          d = tomllib.load(open("images.toml", "rb"))["defaults"]
+          print("image=registry.fedoraproject.org/fedora:" + d["release"])' >> "$GITHUB_OUTPUT"
+      - name: Install, upgrade and roll back on an ext2 image
+        env:
+          IMAGE: ${{ steps.base.outputs.image }}
+        run: |
+          docker run --rm --device /dev/fuse --cap-add SYS_ADMIN \
+            --security-opt apparmor=unconfined \
+            -v "${PWD}:/w:ro" -w /w "${IMAGE}" bash -c \
+            'dnf -y -q install e2fsprogs fuse2fs fuse3 python3 util-linux &&
+             bash tests/lk2nd-ext2-image.sh'
