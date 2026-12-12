@@ -36,7 +36,7 @@ builder="${scratch##*/}"
 registry_started=false
 cleanup() {
     if [[ "${registry_started}" == true ]]; then
-        docker rm -f rechunk-registry > /dev/null 2>&1 || true
+        docker rm -fv rechunk-registry > /dev/null 2>&1 || true
     fi
     docker buildx rm "${builder}" > /dev/null 2>&1 || true
     sudo rm -rf -- "${scratch}"
@@ -115,7 +115,7 @@ for format in "${order[@]}"; do
     RUNNER_TEMP="${work}" GITHUB_OUTPUT="${work}/digest" DEST="localhost:5000/${image}-${format}" \
         VM_IMAGE="${vm_archive}" CHECK_REPEAT="${repeat}" .github/scripts/rechunk.sh "${paths[${format}]}"
     rechunk_seconds[${format}]=$((SECONDS - started))
-    docker rm -f rechunk-registry > /dev/null
+    docker rm -fv rechunk-registry > /dev/null
     registry_started=false
     if [[ -n "${vm_archive}" ]]; then
         archive_hash="$(sha256sum "${vm_archive}" | cut -d' ' -f1)"
@@ -133,12 +133,12 @@ done
     printf '| Warm Buildx export | %s | %s |\n' "${export_seconds[archive]}" "${export_seconds[layout]}"
     printf '| Rechunk, validate, and push locally | %s | %s |\n\n' \
         "${rechunk_seconds[archive]}" "${rechunk_seconds[layout]}"
-    printf 'Buildx image digest: `%s`\n\n' "${built_digest}"
-    printf 'Rechunked archive image: `%s`\n\n' "$(cat "${scratch}/archive/digest")"
-    printf 'Rechunked layout image: `%s`\n' "$(cat "${scratch}/layout/digest")"
+    printf 'Buildx image digest %s\n\n' "${built_digest}"
+    printf 'Rechunked archive image %s\n\n' "$(cat "${scratch}/archive/digest")"
+    printf 'Rechunked layout image %s\n' "$(cat "${scratch}/layout/digest")"
     if [[ -n "${vm_digests[archive]:-}" ]]; then
-        printf '\nVM archive image digests: `%s` and `%s`\n' "${vm_digests[archive]}" "${vm_digests[layout]}"
-        printf '\nVM tar SHA-256 values: `%s` and `%s`\n' "${archive_hashes[archive]}" "${archive_hashes[layout]}"
+        printf '\nVM archive image digests %s and %s\n' "${vm_digests[archive]}" "${vm_digests[layout]}"
+        printf '\nVM tar SHA-256 values %s and %s\n' "${archive_hashes[archive]}" "${archive_hashes[layout]}"
     fi
 } | tee -a "${summary}"
 diff -u "${scratch}/archive/digest" "${scratch}/layout/digest"
