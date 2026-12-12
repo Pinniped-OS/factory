@@ -974,6 +974,28 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
+      - uses: sigstore/cosign-installer@398d4b0eeef1380460a10c8013a76f728fb906ac # v3.9.1
+        if: steps.signing.outputs.sign == 'true'
+        with:
+          # cosign 2 writes the .sig tags that podman and bootc read.
+          cosign-release: v2.6.3
+
+      # factory#317: sign each architecture's image before any tag moves.
+      # bootc and podman check the signature of the image for their
+      # architecture, so a tag must never point at one that isn't signed.
+      - name: Sign the per-architecture images
+        if: steps.signing.outputs.sign == 'true'
+        working-directory: ${{ runner.temp }}/digests
+        env:
+          COSIGN_PRIVATE_KEY: ${{ secrets.SIGNING_SECRET }}
+          COSIGN_PASSWORD: ${{ secrets.COSIGN_PASSWORD }}
+          KEY: ${{ github.workspace }}/keys/cosign.pub
+          SIGN: ${{ github.workspace }}/.github/scripts/sign-digests.sh
+        run: |
+          refs=()
+          for digest in *; do refs+=("${REPO}@sha256:${digest}"); done
+          "${SIGN}" "${refs[@]}"
+
       - name: Create the multi-arch tag
         working-directory: ${{ runner.temp }}/digests
         env:
@@ -994,22 +1016,26 @@ jobs:
             "${refs[@]}"
           docker buildx imagetools inspect "${REPO}:${TAG}"
 
-      - uses: sigstore/cosign-installer@398d4b0eeef1380460a10c8013a76f728fb906ac # v3.9.1
-        if: steps.signing.outputs.sign == 'true'
-        with:
-          # cosign 2 writes the .sig tags that podman and bootc read.
-          cosign-release: v2.6.3
-
-      - name: Sign and check the signature
+      - name: Sign the index and check every signature
         if: steps.signing.outputs.sign == 'true'
         env:
           COSIGN_PRIVATE_KEY: ${{ secrets.SIGNING_SECRET }}
           COSIGN_PASSWORD: ${{ secrets.COSIGN_PASSWORD }}
         run: |
-          digest="$(docker buildx imagetools inspect "${REPO}:${TAG}" --format '{{json .Manifest}}' | jq -r .digest)"
-          cosign sign --yes --recursive --key env://COSIGN_PRIVATE_KEY "${REPO}@${digest}"
-          cosign verify --key keys/cosign.pub "${REPO}@${digest}" > /dev/null
-          echo "Signed and verified ${REPO}@${digest}"
+          set -euo pipefail
+          manifest="$(docker buildx imagetools inspect "${REPO}:${TAG}" --format '{{json .Manifest}}')"
+          digest="$(jq -r .digest <<< "${manifest}")"
+          .github/scripts/sign-digests.sh "${REPO}@${digest}"
+          # Check what the tag points at now, index and every image in it.
+          mapfile -t children < <(jq -r '.manifests[].digest' <<< "${manifest}")
+          if [[ ${#children[@]} -eq 0 ]]; then
+            echo "::error::${REPO}:${TAG} lists no images to verify"
+            exit 1
+          fi
+          for d in "${digest}" "${children[@]}"; do
+            cosign verify --key keys/cosign.pub "${REPO}@${d}" > /dev/null
+            echo "Verified ${REPO}@${d}"
+          done
 
   # factory#33: a package list and a record of how each published image was
   # built. Runs per architecture on the digest the build job pushed, so the
