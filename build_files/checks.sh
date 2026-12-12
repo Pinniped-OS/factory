@@ -177,4 +177,11 @@ PY
     done <<< "${backends}"
 fi
 
+# Every image with a login screen: its unit takes tty1 from the console.
+case "${IMAGE_NAME}" in
+    harbor | hooded | ribbon | ringed | harp | elephant | leopard)
+        bash "${CTX:-/ctx}/build_files/check-tty1.sh"
+        ;;
+esac
+
 echo "Image checks passed"
