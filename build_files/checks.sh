@@ -60,6 +60,17 @@ grep -qx "ExecStartPost=-/usr/bin/systemctl start --no-block pinniped-update-sta
     /usr/lib/systemd/system/bootc-fetch-apply-updates.service.d/30-pinniped-staged-notice.conf \
     || fail "bootc-fetch-apply-updates.service does not record the staged update"
 
+# The fastfetch preset shows the Pinniped mark (#238). fastfetch itself isn't in
+# the image; these are the files it reads once someone installs it.
+preset=/usr/share/fastfetch/presets/pinniped.jsonc
+logo=/usr/share/pinniped-os/fastfetch-logo.txt
+[[ -r "${preset}" ]] || fail "no ${preset}"
+[[ -r "${logo}" ]] || fail "no ${logo}"
+grep -q "\"source\": \"${logo}\"" "${preset}" || fail "${preset} does not use ${logo}"
+[[ "$(readlink -f /etc/xdg/fastfetch/config.jsonc)" == "${preset}" ]] \
+    || fail "/etc/xdg/fastfetch/config.jsonc is not the Pinniped preset"
+grep -q '^PRETTY_NAME="Pinniped OS ' /usr/lib/os-release || fail "PRETTY_NAME does not start with Pinniped OS"
+
 for tool in fd file gcc gh git jq make node npm python3 rg ssh unzip zstd; do
     command -v "${tool}" >/dev/null || fail "${tool} is missing from the shared base"
 done
