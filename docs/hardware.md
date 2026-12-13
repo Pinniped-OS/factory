@@ -81,9 +81,11 @@ Each issue linked below has the full findings.
 
 "Generic" means the normal tags (`monk:45`, `harbor:45`, `elephant:45` and so
 on). Arm boards that describe themselves with a device tree (DTB) have one
-open question that applies to every such row: bootc probably doesn't hand
-Fedora's own DTBs to the kernel, so the board likely runs on the DTB its
-firmware carries. That is inferred from source, not observed; on a first boot,
+open question that applies to every such row: on the ostree backend, ostree
+copies the kernel's `dtb/` directory into `/boot` and writes an `fdtdir` line,
+but Fedora's GRUB ignores that line, and bootc's composefs backend writes none.
+So the board likely runs on the DTB its firmware carries
+([boot-artifacts.md](boot-artifacts.md)). That is inferred from source, not observed; on a first boot,
 `cat /proc/device-tree/model` shows which one was used
 ([factory#87](https://github.com/Pinniped-OS/factory/issues/87)).
 

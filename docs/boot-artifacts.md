@@ -25,6 +25,18 @@ Sources were read on 2026-12-06 at these commits:
 | UKI specification | [`f6f91b3f`](https://github.com/uapi-group/specifications/blob/f6f91b3f6aed38686fe2f3cc33539279b9567972/specs/unified_kernel_image.md) |
 | lk2nd | [`22e5fd38`](https://github.com/msm8916-mainline/lk2nd/blob/22e5fd38771dd6ae7372f9d459842fd9c0c4e205/Documentation/boot.md) |
 
+Re-checked on 2026-12-13 against newer heads: bootc `main` at `f34f1d7e`
+(v1.17.6 is the latest release), ostree `main` at `5e825f13`, and Fedora's
+GRUB `fedora-46` at `8c33c18c`. Checked by `gh api` reads of the files named
+below, not by building anything. In bootc, `devicetree`, `fdtdir` and `dtbauto`
+still appear only in the `kernel.rs` comment, and the `.dtb` hashing in
+`boot.rs` is unchanged. In ostree, the `devicetree` and `dtb/` handling in
+`ostree-sysroot-deploy.c` is where it was (the compare from `91a4ea84` touches
+no libostree deploy code). In GRUB, `blscfg.c` still reads `devicetree` and
+never `fdtdir`. The line numbers and links below are still from the commits in
+the table. Not re-checked: the `.dtbauto` hashing question and the other
+sources in the table.
+
 ## What bootc and ostree write
 
 The answer differs by backend, so the claim in [factory#150](https://github.com/Pinniped-OS/factory/issues/150) ("bootc 1.17.5
