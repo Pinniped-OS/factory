@@ -1,0 +1,96 @@
+name: SM8450 dtbs_check
+
+# Runs `make dtbs_check` on the mainline SM8450 boards (Snapdragon 8 Gen 1):
+# the HDK, the QRD, the Galaxy S22 (r0q) and the two Xperia nagara models.
+# They share sm8450.dtsi with the SM8475 razr+ 2023 (zeekr), so a new warning
+# there points at the base the zeekr tree will sit on. The DTBs are built from
+# a pinned mainline kernel tag and the schema warnings are compared with the
+# baseline in tests/dtbs-baseline/sm8450, so only a new warning fails the job
+# (factory#137, part of #131). The harness is tests/dtbs-check.sh, shared with
+# the Tegra210 and armhf Qualcomm checks.
+#
+# The zeekr board is not here yet: mainline has no sm8475.dtsi or
+# sm8475-motorola-zeekr.dts (Pinniped-OS/packages#61 writes them). When that
+# slice lands, build the DTB from the carried patches in this job, add
+# qcom/sm8475-motorola-zeekr.dtb to the list below and add its baseline file.
+#
+# To move to a newer kernel: change KERNEL_TAG, run the job by hand with
+# a kernel_ref of the new tag, read the new and gone warnings in the log, then
+# regenerate the baseline with tests/dtbs-check.sh (UPDATE=1).
+
+on:
+  pull_request:
+    paths:
+      - ".github/workflows/dtbs-check-sm8450.yml"
+      - "tests/dtbs-check.sh"
+      - "tests/dtbs-baseline/sm8450/**"
+  workflow_dispatch:
+    inputs:
+      kernel_ref:
+        description: Kernel tag or branch to check instead of the pinned tag (the baseline may then differ)
+        type: string
+        default: ""
+
+permissions: {}
+
+jobs:
+  dtbs-check:
+    name: dtbs_check (HDK, QRD, Galaxy S22, Xperia nagara)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    env:
+      KERNEL_TAG: v7.3
+      DTSCHEMA_VERSION: "2026.9"
+      INPUT_KERNEL_REF: ${{ inputs.kernel_ref }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      - name: Install tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends flex bison python3-venv
+          python3 -m venv "${RUNNER_TEMP}/dts"
+          "${RUNNER_TEMP}/dts/bin/pip" install --quiet "dtschema==${DTSCHEMA_VERSION}"
+          echo "${RUNNER_TEMP}/dts/bin" >> "$GITHUB_PATH"
+
+      # A shallow, blobless clone with a sparse checkout: only the Makefiles,
+      # headers, Kconfig files, the bindings and the Qualcomm DTS directory.
+      - name: Fetch the kernel tree
+        run: |
+          ref=${INPUT_KERNEL_REF:-$KERNEL_TAG}
+          case "$ref" in
+            *[!A-Za-z0-9._/-]*) echo "bad kernel ref: $ref" >&2; exit 1 ;;
+          esac
+          git clone --depth 1 --filter=blob:none --no-checkout --branch "$ref" \
+            https://github.com/torvalds/linux "${RUNNER_TEMP}/linux"
+          cd "${RUNNER_TEMP}/linux"
+          git sparse-checkout init --no-cone
+          git sparse-checkout set '/Makefile' '/Kconfig' '/scripts/' '/include/' \
+            '/arch/arm64/' '!/arch/arm64/boot/dts/*/' '/arch/arm64/boot/dts/qcom/' \
+            '/arch/*/Kconfig*' '**/Kconfig*' '/Documentation/devicetree/bindings/' \
+            '/tools/include/'
+          git checkout -q
+          git log --oneline -1
+          make ARCH=arm64 defconfig
+          grep -q '^CONFIG_ARCH_QCOM=y' .config
+
+      - name: dtbs_check
+        run: |
+          tests/dtbs-check.sh "${RUNNER_TEMP}/linux" tests/dtbs-baseline/sm8450 \
+            "${RUNNER_TEMP}/dtbs-out" \
+            qcom/sm8450-hdk.dtb \
+            qcom/sm8450-qrd.dtb \
+            qcom/sm8450-samsung-r0q.dtb \
+            qcom/sm8450-sony-xperia-nagara-pdx223.dtb \
+            qcom/sm8450-sony-xperia-nagara-pdx224.dtb
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: always()
+        with:
+          name: dtbs-check-sm8450
+          path: ${{ runner.temp }}/dtbs-out
+          if-no-files-found: ignore
