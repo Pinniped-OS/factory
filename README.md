@@ -128,7 +128,7 @@ went back from isn't downloaded again: see [docs/updates.md](docs/updates.md).
 ## Tools on every image
 
 Every image, desktop or not, has git, gh, ripgrep, fd, jq, make, gcc,
-pkgconf, nodejs and npm, python3, openssh-clients, tmux, vim, htop,
+pkgconf, nodejs and npm, python3, openssh-clients, tmux, vim, htop, fastfetch,
 distrobox and Flatpak.
 
 ### Flathub
