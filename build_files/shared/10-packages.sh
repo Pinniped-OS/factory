@@ -10,6 +10,7 @@ set -euo pipefail
 dnf --refresh -y install \
     bash-completion \
     distrobox \
+    fastfetch \
     flatpak \
     fwupd \
     htop \
