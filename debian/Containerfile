@@ -8,8 +8,8 @@
 #
 # bootc isn't packaged in Debian, so it's built from a pinned release on the
 # build machine's own arch (natively, or cross for armhf, which is fast),
-# with a two-line patch that lets `bootc install` lay out an EFI disk on
-# 32-bit ARM.
+# with two small patches for 32-bit ARM: one lets `bootc install` lay out an
+# EFI disk there, the other fixes a type that doesn't build there.
 
 ARG BASE_IMAGE=docker.io/library/debian
 ARG RELEASE=forky
@@ -32,7 +32,7 @@ FROM --platform=$BUILDPLATFORM ${BASE_IMAGE}:${RELEASE}${BASE_DIGEST} AS bootc-b
 
 ARG TARGETARCH
 ARG BUILDARCH
-ARG BOOTC_VERSION=v1.17.5
+ARG BOOTC_VERSION=v1.17.6
 
 RUN --mount=type=bind,from=bootc-ctx,source=/,target=/ctx \
     /ctx/bootc/build.sh deps

@@ -263,6 +263,43 @@ jobs:
           RELEASE: ${{ steps.tags.outputs.release }}
         run: bash tests/debian/boot-test.sh out/disk.raw out/boot-uboot.log
 
+      # factory#329: an installed disk has to be able to take an update.
+      # Boots the disk once more under U-Boot's EFI with 1 GiB and runs
+      # `bootc switch` to an image that differs from this one by one file,
+      # served from the runner's registry (the guest reaches it as
+      # 10.0.2.2:5000, over plain HTTP). The target is outside
+      # ghcr.io/pinniped-os, so the image's signature policy takes it
+      # unsigned, as in build.yml's vm-switch job. Fails if the switch
+      # doesn't exit 0 or stages nothing, so an image that can't update is
+      # never published. Takes about 5 minutes; boots and the switch get
+      # generous timeouts (TCG on a shared runner).
+      - name: Switch the installed disk to a new image
+        env:
+          MEMS: "1024"
+          SWITCH_REF: localhost:5000/pinniped-os/monk:switch-test
+          INSECURE_REGISTRY: 10.0.2.2:5000
+          UPGRADE_CMD: bootc switch 10.0.2.2:5000/pinniped-os/monk:switch-test
+          SETTLE: "10"
+          BOOT_TIMEOUT: "1200"
+          UPGRADE_TIMEOUT: "1200"
+          PROBE_TIMEOUT: "1800"
+        run: |
+          set -euo pipefail
+          sudo apt-get install -y --no-install-recommends mtools
+          ctx="$(mktemp -d)"
+          echo "${GITHUB_RUN_ID}" > "${ctx}/switch-test"
+          printf 'FROM %s\nCOPY switch-test /usr/share/pinniped-os/switch-test\n' "${REF}" > "${ctx}/Dockerfile"
+          docker buildx build --platform linux/arm/v7 --provenance=false --sbom=false \
+            --output "type=image,name=${SWITCH_REF},push=true,registry.insecure=true" "${ctx}"
+          bash tests/debian/mem-floor.sh out/disk.raw out/switch
+          cat out/switch/results.md >> "${GITHUB_STEP_SUMMARY}"
+          # bootc status after the switch: the target has to be staged.
+          after="$(sed -n '/^MP UPGRADE-RC/,/^MP UPGRADE-END/p' out/switch/mem-1024.log | tr -d '\r')"
+          if ! grep -A 3 -x 'MP   staged:' <<< "${after}" | grep -F "image: ${UPGRADE_CMD##* }" > /dev/null; then
+            echo "::error::bootc switch exited 0 but staged no deployment of ${UPGRADE_CMD##* }"
+            exit 1
+          fi
+
       # Only a tested image gets here. Never publish unsigned: the image ships
       # keys/cosign.pub and refuses unsigned updates.
       - name: Check signing setup
@@ -385,5 +422,7 @@ jobs:
             out/install.log
             out/boot.log
             out/boot-uboot.log
+            out/switch/mem-*.log
+            out/switch/results.md
           if-no-files-found: ignore
           retention-days: 14

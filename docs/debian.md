@@ -43,8 +43,11 @@ Debian.
    machine's own arch: natively for amd64 and arm64, cross for armhf
    (`armv7-unknown-linux-gnueabihf`). `bootc/arm32-efi.patch` adds two
    lines that let `bootc install` lay out an EFI disk on 32-bit ARM
-   (factory#142); it changes nothing on the other arches. Its toolchain and
-   source build are separate layers, cached per arch.
+   (factory#142); it changes nothing on the other arches.
+   `bootc/arm32-ino.patch` converts an inode number to libc's `ino_t`,
+   which is 32 bits on armv7, so v1.17.6 builds there; on the other arches
+   it is a no-op. Its toolchain and source build are separate layers,
+   cached per arch.
 2. The image: Debian's kernel for the arch (`linux-image-amd64`, `-arm64`
    or `-armmp`), systemd, systemd-boot, a dracut initramfs with bootc's
    composefs root setup, Monk's shared CLI tools as far as Debian has them
@@ -53,7 +56,11 @@ Debian.
 3. `bootc container lint` runs last.
 
 Left out on purpose for now: Homebrew (no 32-bit ARM support), Flatpak and
-Flathub (no armv7 apps), distrobox and fwupd.
+Flathub (no armv7 apps), distrobox, fwupd and podman. bootc v1.17.6 and
+later run podman only for logically bound images and unified storage, which
+these images don't use, so updates work without it. bootc v1.17.5 ran it on
+every `bootc upgrade` and `bootc switch`, so a disk installed from a v1.17.5
+image can't update and needs a reinstall (factory#329).
 
 ## The CI gates
 
@@ -88,6 +95,10 @@ bumps don't start it), does the same for armhf on an x86_64 runner under QEMU, t
 (`qemu_arm/u-boot.bin` from `u-boot-qemu`). EDK2 upstream is winding down
 32-bit ARM and Debian may drop `qemu-efi-arm`; when the package is gone
 the EDK2 boot is skipped with a warning and the U-Boot boot is the gate.
+Then it boots the disk once more with 1 GB and runs `bootc switch` to the
+same image with one label added, served from the runner's registry
+(`mem-floor.sh` with `UPGRADE_CMD`). A disk that can't take an update fails
+the job, so that image is never published (factory#329).
 QEMU user emulation can't run the install: it lacks syscalls bootc needs
 (setns from a multithreaded process, the new mount API, the fs-verity
 ioctl). `boot-test-firmware.sh` tests the boot test's firmware and arch

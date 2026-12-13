@@ -32,6 +32,12 @@ fi
 # has them for this arch (build_files/shared/10-packages.sh). Left out on
 # purpose, for now on every arch: Homebrew (no 32-bit ARM support), Flatpak
 # and Flathub (no armv7 apps), distrobox (needs podman; later) and fwupd.
+#
+# podman is left out too. bootc (v1.17.6 and later, debian/Containerfile)
+# runs it only for logically bound images and unified storage, and this
+# image uses neither, so `bootc upgrade` and `bootc switch` work without it
+# (factory#329). It would add about 95 MiB on armhf. Add it here before
+# adding a bound image, distrobox or unified storage.
 apt-get update
 # networkd ships in its own package on newer Debian.
 networkd=()

@@ -42,7 +42,14 @@
 #                  through the image's signature policy: "skopeo copy
 #                  --remove-signatures docker://ghcr.io/pinniped-os/monk:forky
 #                  oci:/var/tmp/pull:forky". Needs the registry reachable.
+#                  A size whose probe doesn't report the command exiting 0
+#                  fails, so CI can use it as an update check.
 #   UPGRADE_TIMEOUT seconds for that command (default 5400)
+#   INSECURE_REGISTRY a registry (host:port) the guest may reach over plain
+#                  HTTP, written to a registries.conf.d drop-in before
+#                  UPGRADE_CMD runs. The guest reaches the host's 127.0.0.1
+#                  as 10.0.2.2, e.g. INSECURE_REGISTRY=10.0.2.2:5000 for a
+#                  registry on the host's port 5000.
 #   TCG_KARGS      kernel arguments that only make up for TCG's slowness
 #                  (default systemd.default_device_timeout_sec=600: with
 #                  several TCG guests on one host, udev can take longer than
@@ -65,6 +72,7 @@ BOOT_TIMEOUT="${BOOT_TIMEOUT:-2400}"
 UPGRADE_CMD="${UPGRADE_CMD:-}"
 TCG_KARGS="${TCG_KARGS-systemd.default_device_timeout_sec=600}"
 UPGRADE_TIMEOUT="${UPGRADE_TIMEOUT:-5400}"
+INSECURE_REGISTRY="${INSECURE_REGISTRY:-}"
 probe_default=1800
 [[ -n "${UPGRADE_CMD}" ]] && probe_default=$((1800 + UPGRADE_TIMEOUT))
 PROBE_TIMEOUT="${PROBE_TIMEOUT:-${probe_default}}"
@@ -75,6 +83,8 @@ export MTOOLS_SKIP_CHECK=1
 
 [[ -s "${UBOOT}" ]] || { echo "::error::No U-Boot for QEMU arm virt at ${UBOOT}"; exit 1; }
 [[ "${UPGRADE_CMD}" != *"'"* ]] || { echo "::error::UPGRADE_CMD can't contain single quotes"; exit 1; }
+[[ -z "${INSECURE_REGISTRY}" || "${INSECURE_REGISTRY}" =~ ^[A-Za-z0-9.-]+(:[0-9]+)?$ ]] ||
+    { echo "::error::INSECURE_REGISTRY must be host or host:port"; exit 1; }
 mkdir -p "${OUT}"
 work="$(mktemp -d -p "${OUT}" mem-floor.XXXXXX)"
 qemu_pid=""
@@ -110,6 +120,12 @@ journalctl --disk-usage
 echo END
 } 2>&1 | sed 's/^/MP /'
 EOF
+    if [[ -n "${UPGRADE_CMD}" && -n "${INSECURE_REGISTRY}" ]]; then
+        cat <<EOF
+mkdir -p /etc/containers/registries.conf.d
+printf '[[registry]]\\nlocation = "%s"\\ninsecure = true\\n' '${INSECURE_REGISTRY}' > /etc/containers/registries.conf.d/50-memprobe-insecure.conf
+EOF
+    fi
     if [[ -n "${UPGRADE_CMD}" ]]; then
         cat <<EOF
 {
@@ -242,6 +258,11 @@ for mem in ${MEMS}; do
             'Finished .*bootc-root-setup' 'pinniped login:' 'Pinniped OS Monk' 'Linux version [^ ]*armmp'; do
             grep -a -q -E "${check}" "${log}" || { result=fail; failure="missing: ${check}"; break; }
         done
+    fi
+    # With UPGRADE_CMD, the command has to have exited 0 too.
+    if [[ "${result}" == pass && -n "${UPGRADE_CMD}" ]] && ! grep -a -q '^MP UPGRADE-RC 0 ' "${log}"; then
+        result=fail
+        failure="UPGRADE_CMD failed: $(mp 'UPGRADE-RC' "${log}")"
     fi
     # The first OOM, panic or failed unit is worth knowing even on a pass.
     oom_line="$(first "${oom}" "${log}")"

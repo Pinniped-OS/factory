@@ -69,6 +69,10 @@ cd /src
 # Lets `bootc install` lay out an EFI disk on 32-bit ARM (factory#142). It
 # only adds target_arch = "arm", so it changes nothing on amd64 or arm64.
 git apply "${here}/arm32-efi.patch"
+# v1.17.6's /var migration code passes rustix's 64-bit inode number where
+# libc's ino_t is wanted, which is 32 bits on armv7, so it doesn't build
+# there. The conversion is a no-op on amd64 and arm64.
+git apply "${here}/arm32-ino.patch"
 cargo build --release --locked --target "${rust}" \
     -p bootc -p system-reinstall-bootc -p bootc-initramfs-setup
 mkdir -p target/release

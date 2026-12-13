@@ -1,0 +1,16 @@
+diff --git a/crates/lib/src/install/migrate.rs b/crates/lib/src/install/migrate.rs
+index 96dbbc83..1500d1dc 100644
+--- a/crates/lib/src/install/migrate.rs
++++ b/crates/lib/src/install/migrate.rs
+@@ -892,7 +892,10 @@ fn collect_staged_entry_labels(
+             labeler,
+             logical_path,
+             stat.st_mode,
+-            Some((stat.st_dev, stat.st_ino)),
++            Some((
++                stat.st_dev,
++                libc::ino_t::try_from(stat.st_ino).context("Inode number doesn't fit ino_t")?,
++            )),
+             stat.st_size == 0
+                 && logical_path
+                     .strip_prefix(VAR_LOGICAL_ROOT)
