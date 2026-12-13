@@ -22,6 +22,7 @@ The apq8064 overlay (#259) will install and enable them.
 | `usr/lib/systemd/system/pinniped-lk2nd-sync-entries.service` | Runs the script once, for a rollback while the system runs |
 | `tests/test_lk2nd_sync.py` | Fixture tests, run by `.github/workflows/lk2nd-sync.yml` |
 | `tests/lk2nd-ext2-image.sh` | Install, upgrade and rollback on a real ext2 image, run by the same workflow |
+| `tests/debian/lvm-ext2-install.sh` | `bootc install to-filesystem` into an ext2 boot and LVM root layout under QEMU, by hand (#258) |
 
 ## How an update reaches lk2nd
 
@@ -201,3 +202,107 @@ podman run --rm --device /dev/fuse --cap-add SYS_ADMIN -v "$PWD":/w:z,ro -w /w \
 - How to mount a composefs deployment's tree for its DTB (see above).
 - Whether the TouchPad will use the same script. Its lk2nd target has the
   50 MiB window.
+
+## bootc install onto an ext2 boot partition and an LVM root (#258)
+
+The TouchPad keeps its data on an LVM logical volume, and lk2nd needs an
+ext2 partition. #326 tested the lk2nd side on an ext2 image. This section
+is the other half: does bootc's composefs backend install into that layout,
+and does the image boot from it? The test is
+`tests/debian/lvm-ext2-install.sh`, with its guest script
+`tests/debian/lvm-ext2-install-init.sh`. It runs by hand, not in CI: under
+QEMU's 32-bit ARM `virt` machine with no KVM it takes about 25 minutes.
+
+What it does, in one installer VM (the image's own armhf kernel, the image
+as root, plus lvm2, which the image does not ship):
+
+1. Lists the image's initramfs. It has no lvm and no device-mapper parts.
+2. Runs `dracut --add lvm --add-drivers dm-mod` to make one that has them.
+3. Wraps the kernel and that initramfs in a small bootc source image, so an
+   install takes minutes. It is not the full `monk:forky` image.
+4. Lays out a 1 GiB disk three ways and runs
+   `bootc install to-filesystem --composefs-backend` into each. Root is an
+   ext4 logical volume (`-O verity`) in a volume group; `/boot` is an ext2
+   partition mounted at `/boot` in the target:
+   - a. no ESP, `--bootloader systemd`;
+   - b. no ESP, `--bootloader none`;
+   - c. a 100 MiB vfat ESP, `--bootloader systemd`.
+5. Boots the installed disk with `-kernel` and `-initrd` and the options line
+   bootc wrote. This stands in for lk2nd, which runs only on Qualcomm
+   hardware. It boots once with the lvm initramfs and once with the image's
+   stock one.
+
+### Results
+
+Versions: bootc 1.17.6 from `monk:forky`, kernel
+`7.3.8+deb14-armmp`, lvm2 2.03.31, dracut from Debian forky.
+
+| Run | Layout | Command | Result |
+| --- | --- | --- | --- |
+| 4a | ext2 boot, LVM root, no ESP | `--bootloader systemd` | Fails after the image is pulled: `Setting up composefs boot: Preparing image root for bootloader installation: ESP partition not found` |
+| 4b | the same | `--bootloader none` | Fails after the pull: `Bootloader set to none is not supported with the composefs backend unless using an aboot artifact` |
+| 4c | vfat ESP, ext2 boot, LVM root | `--bootloader systemd` | Installs. Kernel, initramfs and entry are on the ESP. The ext2 `/boot` holds only `lost+found` |
+| boot, lvm initramfs | disk from 4c | `-kernel`, `-initrd`, options from bootc | `initrd-root-device.target` is reached with no `rd.lvm` argument, `bootc-root-setup` finishes, then switch-root starts. The test image has no init, so the boot stops there |
+| boot, stock initramfs | disk from 4c | the same, with the image's own initramfs | Waits for the root device (`dev-disk-by-uuid-...`) with no time limit; killed after 15 minutes |
+
+The options line bootc wrote in 4c:
+
+```
+root=UUID=<LV filesystem> rw boot=UUID=<ext2 boot> composefs.digest=v1-sha512-12:<digest> systemd.mount-extra=UUID=<ext2 boot>:/boot:auto:ro
+```
+
+So bootc does see the separate `/boot`, and mounts it read-only after
+boot, but it does not put anything on it. Both 4a and 4b fail only after the
+full image pull, so a wrong layout costs the whole pull.
+
+Dracut's `lvm` module drops out when `lvm` is missing from the image
+(`require_binaries lvm`), so the stock initramfs has 0 lvm, dmsetup or
+dm-mod entries (603 files in all), and the rebuilt one has `usr/sbin/lvm`,
+`lvm_scan` and `dm-mod`. The image needs the `lvm2` package.
+
+### Where the boot entries go
+
+On the composefs backend bootc writes the kernel, the initramfs and the
+Boot Loader Specification entry to the ESP (or an XBOOTLDR partition), as
+vfat. It does not write them to `/boot`, even when `/boot` is a separate
+partition. `bootc_composefs/boot.rs` mounts the ESP with a fixed `vfat`
+type (`mount_esp_writable`). `--bootloader none` is refused on the composefs
+backend unless the image carries an aboot artifact (`validate_bootloader`).
+`--bootloader grub` is the only option that writes entries to `/boot`, and it
+needs bootupd, which the image does not have (no `bootupctl`). So the ext2 partition stays
+empty after a bootc install, and
+`lk2nd-sync` (which reads entries from `bls_dir`) has to read them from the
+ESP instead. That is a one-line change to `bls_dir` in `lk2nd-sync.conf`,
+plus mounting the ESP; not done here.
+
+### What this means for the TouchPad
+
+- Install route: a disk with a small vfat ESP, an ext2 boot partition for
+  lk2nd and an LVM root, installed with `--bootloader systemd`. The ESP is
+  extra on a device that never reads it.
+- The initramfs must carry lvm. Add `lvm2` to the image and the dracut `lvm`
+  module to its dracut configuration. Nothing in the image does this yet.
+- lk2nd (read, not run; commit 14de0e3 from 2026-12-09):
+  - it reads the eMMC partition table in `platform/msm_shared/partition_parser.c`:
+    MBR, and GPT when the MBR holds a protective `0xEE` entry. So GPT works,
+    and `NUM_PARTITIONS` is 128;
+  - `lk2nd/boot/boot.c` tries to mount every leaf partition as ext2 and looks
+    for `/extlinux/extlinux.conf`. It skips partitions under 16 MiB unless
+    the GPT name starts with `boot`. An LVM physical volume is not ext2, so it
+    is skipped and lk2nd never needs to understand LVM;
+  - its ext2 driver refuses read-only features other than `sparse_super` and
+    `large_file` (`lib/fs/ext2/ext2.c`). A plain `mke2fs -t ext2` image,
+    as the #326 test makes, is fine.
+  - Whether the TouchPad's own eMMC has a layout lk2nd's parser accepts is
+    not known. No device was touched.
+
+### Not verified
+
+- A full `monk:forky` install into this layout. The source image is small
+  (kernel, initramfs, systemd-boot, os-release), so the root-file-system
+  switch and everything after it is untested.
+- Anything on a device. lk2nd was read, not run.
+- `rd.lvm.lv=` was not needed here (one volume group, one logical volume);
+  a layout with several volume groups may need it.
+- ext2 `/boot` mounted by systemd on a booted system (`systemd.mount-extra`
+  with type `auto`), because the boot stopped in the initramfs.
