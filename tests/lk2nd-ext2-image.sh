@@ -9,6 +9,15 @@
 # /extlinux/extlinux.conf on the image names the right deployment's
 # kernel, initramfs and DTB, byte for byte, and the file system is clean.
 #
+# It runs twice. "boot": bootc's entries are on the ext2 partition, as on
+# the ostree backend or with grub. "esp": bootc's composefs backend writes the
+# kernel, initramfs and entries to the ESP and leaves the ext2 /boot empty
+# (factory#335). The ESP is a plain directory here, a stand-in for the
+# vfat mount: nothing in the script depends on the file system type, but
+# vfat itself is not exercised (no loop device, no root). lk2nd-sync reads
+# it through bls_dir, and the ext2 image must then hold only what the script
+# writes: /extlinux and /lk2nd.
+#
 # The BLS entries follow bootc's composefs backend (see the fixture notes
 # in tests/test_lk2nd_sync.py). The deployments' own trees, where the
 # script finds each DTB, are plain directories here. As on a device, only
@@ -25,9 +34,14 @@ set -euo pipefail
 
 here=$(cd "$(dirname "$0")" && pwd)
 script="${here}/../system_files/platforms/apq8064/usr/libexec/pinniped-os/lk2nd-sync"
-work=${1:-$(mktemp -d "${TMPDIR:-/tmp}/lk2nd-ext2.XXXXXX")}
+base=${1:-$(mktemp -d "${TMPDIR:-/tmp}/lk2nd-ext2.XXXXXX")}
+work=${base}
 img="${work}/boot.img"
 mnt="${work}/mnt"
+# Where bootc's entries, kernels and initramfs are: ${mnt} or ${work}/esp.
+bls=${mnt}
+# What the paths in an entry start with: /boot, or nothing on an ESP.
+entry_root=/boot
 dtb=qcom-apq8064-asus-nexus7-flo.dtb
 A=$(printf 'a%.0s' {1..128})
 B=$(printf 'b%.0s' {1..128})
@@ -76,11 +90,11 @@ kver() {
 deployment() {
     local digest=$1 tree k
     k=$(kver "${digest}")
-    mkdir -p "${mnt}/bootc_composefs-${digest}"
+    mkdir -p "${bls}/bootc_composefs-${digest}"
     head -c 3145728 /dev/urandom > "${work}/vmlinuz-${k}"
     head -c 5242880 /dev/urandom > "${work}/initrd-${k}"
-    cp "${work}/vmlinuz-${k}" "${mnt}/bootc_composefs-${digest}/vmlinuz"
-    cp "${work}/initrd-${k}" "${mnt}/bootc_composefs-${digest}/initrd"
+    cp "${work}/vmlinuz-${k}" "${bls}/bootc_composefs-${digest}/vmlinuz"
+    cp "${work}/initrd-${k}" "${bls}/bootc_composefs-${digest}/initrd"
     tree="${work}/deploy/${digest}/usr/lib/modules/${k}"
     mkdir -p "${tree}/dtb/qcom"
     cp "${work}/vmlinuz-${k}" "${tree}/vmlinuz"
@@ -91,8 +105,8 @@ deployment() {
 entry() {
     local digest=$1 sort_key=$2
     printf 'title Pinniped OS Monk %s\nversion %s\n' "${digest:0:2}" "${digest:0:2}"
-    printf 'linux /boot/bootc_composefs-%s/vmlinuz\n' "${digest}"
-    printf 'initrd /boot/bootc_composefs-%s/initrd\n' "${digest}"
+    printf 'linux %s/bootc_composefs-%s/vmlinuz\n' "${entry_root}" "${digest}"
+    printf 'initrd %s/bootc_composefs-%s/initrd\n' "${entry_root}" "${digest}"
     printf 'options root=UUID=0000-fixture rw composefs.digest=v1-sha512-12:%s\n' "${digest}"
     printf 'sort-key %s\n' "${sort_key}"
 }
@@ -112,7 +126,7 @@ entries() {
 # rename_exchange_bls_entries): swap entries.staged with entries, then
 # remove entries.staged.
 swap_in_staged() {
-    local loader="${mnt}/loader"
+    local loader="${bls}/loader"
     if ! mv -T --exchange "${loader}/entries.staged" "${loader}/entries" 2>/dev/null; then
         # fuse2fs or an older mv without RENAME_EXCHANGE: same end state.
         echo "note: no RENAME_EXCHANGE here, swapping the entries with three renames"
@@ -130,7 +144,7 @@ run_sync() {
         "${booted}" > "${work}/cmdline"
     cat > "${work}/lk2nd-sync.conf" <<EOF
 [lk2nd-sync]
-bls_dir = ${mnt}
+bls_dir = ${bls}
 extlinux_dir = ${mnt}
 cmdline = ${work}/cmdline
 booted_root = ${work}/deploy/${booted}
@@ -195,48 +209,74 @@ check() {
     mount_image
 }
 
-mkdir -p "${mnt}"
-truncate -s 64M "${img}"
-mke2fs -q -t ext2 -L boot -F "${img}"
-mount_image
+# scenario boot|esp
+scenario() {
+    layout=$1
+    work="${base}/${layout}"
+    img="${work}/boot.img"
+    mnt="${work}/mnt"
+    bls=${mnt}
+    entry_root=/boot
+    if [[ "${layout}" == esp ]]; then
+        bls="${work}/esp"
+        entry_root=
+    fi
+    echo "=== layout: ${layout} (bootc's entries are in ${bls##*/})"
+    mkdir -p "${work}" "${mnt}" "${bls}"
+    truncate -s 64M "${img}"
+    mke2fs -q -t ext2 -L boot -F "${img}"
+    mount_image
 
-# bootc install: one deployment, A.
-deployment "$A"
-entries "${mnt}/loader/entries" "$A"
-run_sync "$A"
-check "install" "$A"
+    # bootc install: one deployment, A.
+    deployment "$A"
+    entries "${bls}/loader/entries" "$A"
+    run_sync "$A"
+    check "install" "$A"
 
-# bootc upgrade to B: bootc writes loader/entries.staged and leaves
-# loader/entries alone until shutdown. The run the path unit starts here
-# must not change what lk2nd boots.
-deployment "$B"
-entries "${mnt}/loader/entries.staged" "$B" "$A"
-run_sync "$A"
-check "upgrade staged, before shutdown" "$A"
+    # bootc upgrade to B: bootc writes loader/entries.staged and leaves
+    # loader/entries alone until shutdown. The run the path unit starts here
+    # must not change what lk2nd boots.
+    deployment "$B"
+    entries "${bls}/loader/entries.staged" "$B" "$A"
+    run_sync "$A"
+    check "upgrade staged, before shutdown" "$A"
 
-# Shutdown: bootc-finalize-staged swaps the entries, then the sync
-# unit's ExecStop runs.
-swap_in_staged
-run_sync "$A" "${work}/deploy/{id}"
-check "upgrade finalized" "$B" "$A"
+    # Shutdown: bootc-finalize-staged swaps the entries, then the sync
+    # unit's ExecStop runs.
+    swap_in_staged
+    run_sync "$A" "${work}/deploy/{id}"
+    check "upgrade finalized" "$B" "$A"
 
-# bootc rollback (booted into B): entries swapped at once; the path unit
-# runs the script. A's tree is not mounted, so A's DTB comes from the set
-# kept for it.
-entries "${mnt}/loader/entries.staged" "$A" "$B"
-swap_in_staged
-run_sync "$B"
-check "rollback" "$A" "$B"
+    # bootc rollback (booted into B): entries swapped at once; the path unit
+    # runs the script. A's tree is not mounted, so A's DTB comes from the set
+    # kept for it.
+    entries "${bls}/loader/entries.staged" "$A" "$B"
+    swap_in_staged
+    run_sync "$B"
+    check "rollback" "$A" "$B"
 
-# Running again changes nothing.
-unmount
-before=$(debugfs -R 'cat /extlinux/extlinux.conf' "${img}" 2>/dev/null)
-mount_image
-run_sync "$B"
-unmount
-[[ "$(debugfs -R 'cat /extlinux/extlinux.conf' "${img}" 2>/dev/null)" == "${before}" ]] ||
-    fail "a second run changed extlinux.conf"
-e2fsck -fn "${img}" >/dev/null 2>&1 || fail "e2fsck after the second run"
-echo "ok: second run left extlinux.conf alone"
-echo "--- final /extlinux/extlinux.conf:"
-debugfs -R 'cat /extlinux/extlinux.conf' "${img}" 2>/dev/null
+    # Running again changes nothing.
+    unmount
+    before=$(debugfs -R 'cat /extlinux/extlinux.conf' "${img}" 2>/dev/null)
+    mount_image
+    run_sync "$B"
+    unmount
+    [[ "$(debugfs -R 'cat /extlinux/extlinux.conf' "${img}" 2>/dev/null)" == "${before}" ]] ||
+        fail "a second run changed extlinux.conf"
+    e2fsck -fn "${img}" >/dev/null 2>&1 || fail "e2fsck after the second run"
+    echo "ok: second run left extlinux.conf alone"
+
+    # On the ESP layout the ext2 partition holds only what the script wrote:
+    # no loader, no bootc_composefs-* directories.
+    if [[ "${layout}" == esp ]]; then
+        top=$(debugfs -R 'ls -p /' "${img}" 2>/dev/null | awk -F/ 'NF > 5 && $6 !~ /^\.\.?$/ { print $6 }' | sort | tr '\n' ' ')
+        [[ "${top}" == "extlinux lk2nd lost+found " ]] ||
+            fail "the ext2 partition holds more than the script wrote: ${top}"
+        echo "ok: the ext2 partition holds only: ${top}"
+    fi
+    echo "--- final /extlinux/extlinux.conf:"
+    debugfs -R 'cat /extlinux/extlinux.conf' "${img}" 2>/dev/null
+}
+
+scenario boot
+scenario esp

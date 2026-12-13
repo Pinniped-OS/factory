@@ -11,7 +11,9 @@
 #
 # Watch /boot/loader, not /boot: the script writes /boot/extlinux and
 # /boot/lk2nd, and watching those would trigger itself. If bls_dir in
-# lk2nd-sync.conf moves, override PathChanged= in a drop-in.
+# lk2nd-sync.conf moves (bootc's composefs backend writes to the ESP), the
+# drop-ins in /usr/share/pinniped-os/lk2nd-sync/esp point this unit at
+# <bls_dir>/loader instead (factory#335).
 # Not enabled in any image yet (#259).
 [Unit]
 Description=Watch bootc's boot entries for lk2nd

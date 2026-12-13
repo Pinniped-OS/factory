@@ -88,8 +88,13 @@ before a clean shutdown.
   `/run/pinniped-os/lk2nd-sync.lock` first, so the path-triggered run and
   the shutdown run never write at once.
 
-If `bls_dir` moves (for example, entries on a separate ESP), override
-`PathChanged=` in a drop-in for the path unit.
+If `bls_dir` moves (for example, entries on a separate ESP), the path unit
+has to watch the new place. `usr/share/pinniped-os/lk2nd-sync/esp/` holds the
+settings for an ESP mounted at `/efi`: a `lk2nd-sync.conf` with
+`bls_dir = /efi`, and drop-ins for the three units that set
+`PathChanged=/efi/loader` and `RequiresMountsFor=/efi`. Its README says
+where to copy them. A test checks that the three agree. The shipped default
+stays `/boot`, which is right for the ostree backend.
 
 The script does not run while an update is only staged. A staged composefs
 deployment has not had its `/etc` merged yet, and GRUB would not boot it
@@ -272,8 +277,14 @@ backend unless the image carries an aboot artifact (`validate_bootloader`).
 needs bootupd, which the image does not have (no `bootupctl`). So the ext2 partition stays
 empty after a bootc install, and
 `lk2nd-sync` (which reads entries from `bls_dir`) has to read them from the
-ESP instead. That is a one-line change to `bls_dir` in `lk2nd-sync.conf`,
-plus mounting the ESP; not done here.
+ESP instead. The settings for that are in
+`usr/share/pinniped-os/lk2nd-sync/esp/` (#335): `bls_dir = /efi`, the path
+unit watching `/efi/loader`, and the units waiting for the ESP mount. The
+paths in an ESP entry are relative to the ESP root, with no `/boot` in front;
+`lk2nd-sync` resolves both forms. The tests cover this layout, with the ESP
+as a plain directory (the ext2 image test) or a temporary directory (the unit
+tests). They do not use vfat itself. The image still has to mount the ESP at
+`/efi`, which needs the TouchPad's layout (#335, second box).
 
 ### What this means for the TouchPad
 

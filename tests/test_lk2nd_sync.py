@@ -48,6 +48,7 @@ UNITS = PLATFORM / "usr/lib/systemd/system"
 UNIT = UNITS / "pinniped-lk2nd-sync.service"
 PATH_UNIT = UNITS / "pinniped-lk2nd-sync-entries.path"
 PATH_SERVICE = UNITS / "pinniped-lk2nd-sync-entries.service"
+ESP = PLATFORM / "usr/share/pinniped-os/lk2nd-sync/esp"
 
 # Don't leave a __pycache__ next to the script in system_files.
 sys.dont_write_bytecode = True
@@ -63,12 +64,17 @@ A, B, C = ("a" * 128, "b" * 128, "c" * 128)  # sha512 composefs digests
 KVER = {A: "7.3.6-1-armmp", B: "7.3.7-1-armmp", C: "7.3.8-1-armmp"}
 
 
+# What the paths in an entry start with: "/boot" when bootc's entries are on
+# /boot, nothing when they are on an ESP and relative to its root.
+ENTRY_ROOT = "/boot"
+
+
 def composefs_entry(digest, version, sort_key, extra=""):
     """A type 1 entry in bootc's Display order (bls_config.rs:129-174)."""
     return (f"title Pinniped OS Monk {version}\n"
             f"version {version}\n"
-            f"linux /boot/bootc_composefs-{digest}/vmlinuz\n"
-            f"initrd /boot/bootc_composefs-{digest}/initrd\n"
+            f"linux {ENTRY_ROOT}/bootc_composefs-{digest}/vmlinuz\n"
+            f"initrd {ENTRY_ROOT}/bootc_composefs-{digest}/initrd\n"
             f"options root=UUID=0000-fixture rw composefs.digest=v1-sha512-12:{digest}\n"
             f"sort-key {sort_key}\n"
             f"{extra}")
@@ -454,6 +460,57 @@ class Composefs(Case):
         self.assertFalse((self.ext2 / "extlinux/extlinux.conf").exists())
 
 
+class ComposefsOnEsp(Composefs):
+    """Every composefs test again with bootc's entries on a vfat ESP.
+
+    bootc's composefs backend writes the kernel, initramfs and entries to
+    the ESP and leaves the ext2 /boot empty (factory#335). The entry paths
+    are relative to the ESP root, and bls_dir names where the ESP is mounted.
+    A decoy loader on the ext2 partition, which names the wrong deployment,
+    shows that the script reads the ESP and not /boot.
+    """
+
+    def setUp(self):
+        global ENTRY_ROOT
+        super().setUp()
+        ENTRY_ROOT = ""
+        self.addCleanup(lambda: globals().update(ENTRY_ROOT="/boot"))
+        self.boot = self.tmp / "esp"
+        self.boot.mkdir()
+        self.settings["bls_dir"] = self.boot
+        decoy = self.ext2 / "loader/entries"
+        decoy.mkdir(parents=True)
+        (decoy / "bootc_debian-cc-1.conf").write_text(
+            composefs_entry(C, "cc", "bootc-debian-0"))
+
+    def test_entries_come_from_the_esp_not_boot(self):
+        self.composefs(A, booted=True)
+        self.installed(A)
+        self.assertEqual(self.run_sync(), 0)
+        self.assertEqual(self.boots()[2]("linux"), self.boot.joinpath(
+            f"bootc_composefs-{A}/vmlinuz").read_bytes())
+        self.assertNotIn(KVER[C], self.conf_text())
+        self.assertIn(f"composefs.digest=v1-sha512-12:{A}", self.conf_text())
+
+    def test_paths_with_a_boot_prefix_still_resolve_on_the_esp(self):
+        # An entry that names /boot/... when the file is at the ESP's root.
+        global ENTRY_ROOT
+        ENTRY_ROOT = "/boot"
+        self.composefs(A, booted=True)
+        self.installed(A)
+        self.assertEqual(self.run_sync(), 0)
+        self.assertEqual(self.boots()[2]("linux"), self.boot.joinpath(
+            f"bootc_composefs-{A}/vmlinuz").read_bytes())
+
+    def test_an_unmounted_esp_is_refused_and_named(self):
+        self.composefs(A, booted=True)
+        self.installed(A)
+        self.assertEqual(self.run_sync(bls_dir=self.tmp / "not-mounted"), 1)
+        self.assertIn("is the partition", self.log.replace("\n", " "))
+        self.assertIn("mounted", self.log)
+        self.assertFalse((self.ext2 / "extlinux/extlinux.conf").exists())
+
+
 class Ostree(Case):
     def ostree_tree(self, csum, kver, dtb_mode):
         directory = self.boot / f"ostree/default-{csum}"
@@ -556,6 +613,30 @@ class Shipped(unittest.TestCase):
             self.assertNotEqual(watched, written)
             self.assertNotIn(watched, written.parents)
         self.assertEqual(Path(shipped["bls_dir"]) / "loader", watched)
+
+    def test_esp_profile_agrees_with_itself(self):
+        # bls_dir, the watched directory and the mount the units wait for
+        # must all name the same ESP, or a rollback never reaches lk2nd.
+        with mock.patch.object(sync, "CONFIG_FILES", [str(CONFIG), str(ESP / "lk2nd-sync.conf")]):
+            config = sync.load_config([])
+        esp = Path(config["bls_dir"])
+        self.assertNotEqual(esp, Path("/boot"))
+        self.assertEqual(Path(config["bls_path_root"]), esp)
+        # Still the ext2 partition lk2nd reads, and still not what is watched.
+        self.assertEqual(config["extlinux_dir"], "/boot")
+        watch = (ESP / "pinniped-lk2nd-sync-entries.path.d/esp.conf").read_text()
+        self.assertEqual([l for l in watch.splitlines() if l.startswith("PathChanged=")],
+                         ["PathChanged=", f"PathChanged={esp}/loader"])
+        for drop_in in ("pinniped-lk2nd-sync-entries.path.d", "pinniped-lk2nd-sync-entries.service.d",
+                        "pinniped-lk2nd-sync.service.d"):
+            self.assertIn(f"RequiresMountsFor={esp}\n", (ESP / drop_in / "esp.conf").read_text())
+
+    def test_default_units_still_use_boot(self):
+        # The ostree backend keeps its entries in /boot/loader.
+        for unit in (UNIT, PATH_UNIT, PATH_SERVICE):
+            self.assertIn("RequiresMountsFor=/boot\n", unit.read_text())
+        with mock.patch.object(sync, "CONFIG_FILES", [str(CONFIG)]):
+            self.assertEqual(sync.load_config([])["bls_dir"], "/boot")
 
     def test_path_service_is_a_plain_oneshot(self):
         # A RemainAfterExit unit stays active, and starting it again from

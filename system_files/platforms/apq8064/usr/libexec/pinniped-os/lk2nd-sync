@@ -214,6 +214,10 @@ def primary_entry(entries, where):
 
 def select_entry(config):
     loader = Path(config["bls_dir"]) / "loader"
+    if not loader.is_dir():
+        raise Refuse(f"{loader} does not exist: is bls_dir right, and is the "
+                     "partition that holds bootc's entries (the ESP, on the "
+                     "composefs backend) mounted?")
     staged_dir = loader / "entries.staged"
     if config["staged"] and Path(config["staged_marker"]).exists():
         staged = read_entries(staged_dir)
