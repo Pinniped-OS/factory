@@ -295,6 +295,20 @@ It needs:
     Wi-Fi/Bluetooth, 3 mic, 4 rear camera, 5 front camera, 6 headphone/UART), and
     Pine64 says to move them with the phone off. My tests with the switches down
     were invalid, and I moved them with the phone running.
+  - **The modem also works over USB** once `ehci0`/`ohci0` are disabled in the device
+    tree and nothing is blacklisted: it stays powered through a `kexec`, enumerates
+    as `2c7c:0125` Quectel EG25-G on `1c1b000.usb` with `cdc-wdm0` (`qmi_wwan`,
+    interface `wwu1i4`) and `ttyUSB0`-`ttyUSB3`, and ModemManager lists it.
+  - v1.2b schematic, page 14 (Wi-Fi/BT, RTL8723CS), read directly: `CHIP_EN` is
+    DCDC1 (3.3 V) through DIP pole SW1-B and a 10 k / 10 k divider, not a GPIO;
+    PL2 (`WL-PMU-EN`) and PL4 (`BT-RST-N`) go to chip pins `GPIO[9]` and `GPIO[11]`
+    with 100 k pull-ups to `VCC-PG`; the chip has its own 24 MHz crystal and no
+    32 kHz input (the clock tries were pointless); `VBAT` is the battery
+    directly ("MODEM/WIFI" on the power tree). Page 6 says "The IO voltage of WIFI
+    and BT modules is 3.3v" and the power tree has `DLDO4 3.3V WIFI-IO`, but the
+    kernel's device tree sets `vcc-wifi-io` to exactly 1.8 V. A device tree with
+    that rail at 3.3 V (chip IO-select `VDIO_33` is tied to 3.3 V) still found no
+    chip: `mmc2: Failed to initialize a non-removable card`.
   - Wi-Fi and Bluetooth stay silent with the switches up; the Wi-Fi power
     sequencer (PL2) matches the 1.2 device tree in the kernel source. Cause open.
 
