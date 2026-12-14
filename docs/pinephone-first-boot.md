@@ -282,19 +282,27 @@ It needs:
     same.
   - Bluetooth's serial device binds `hci_uart_h5`, the enable line (PL4) is high,
     and no `hci0` appears or error is logged.
-  - The modem power-on sequence from eg25-manager (reset and power key asserted
-    200 ms, reset released, power key released after 1 s; lines PB3 power key,
-    PC4 reset, PH9 status) left the status line low and nothing on USB, with the
-    switches in both positions. The active levels and any modem supply switch were
-    not in the sources read, so the polarity is an assumption.
-  - All three radios silent in every state tried points at the board (or at
-    something not in the device tree); a different known-good OS or unit would
-    settle it.
+  - **The modem works.** Its battery supply is switched by PL7 (`4G-PWR-BAT`,
+    line 7 on the `1f02c00.pinctrl` GPIO chip, high = on); the kernel and the device
+    tree never set it, so something has to (eg25-manager does not appear to).
+    With PL7 high, then eg25-manager's sequence (PC4 reset and PB3 power key high
+    for 200 ms, reset low, power key low after 1 s; lines 68 and 35 on
+    `1c20800.pinctrl`), the modem answered `AT` with `OK` on the UART
+    (`/dev/ttyS2`, 115200) 7 s later: Quectel EG25, `EG25GGBR07A08M2G`,
+    `AT+QGMR` `EG25GGBR07A08M2G_01.001.01.001`. My two earlier modem tests never set
+    PL7, so they proved nothing.
+  - The DIP switches: "on" is toward the top of the phone (switch 1 modem, 2
+    Wi-Fi/Bluetooth, 3 mic, 4 rear camera, 5 front camera, 6 headphone/UART), and
+    Pine64 says to move them with the phone off. My tests with the switches down
+    were invalid, and I moved them with the phone running.
+  - Wi-Fi and Bluetooth stay silent with the switches up; the Wi-Fi power
+    sequencer (PL2) matches the 1.2 device tree in the kernel source. Cause open.
 
 ## Not verified (read this first)
 
-- Wi-Fi, Bluetooth and the modem. All three failed on this phone in every
-  state tried; whether the board or the software is at fault is not known. USB
+- Wi-Fi and Bluetooth. Both failed on this phone in every valid state tried
+  (the modem needs PL7 high and answers AT over its UART); whether the board or
+  the software is at fault is not known. USB
   data is fixed (see above), tested on this one phone only.
 - Audio, suspend, charging and the cameras.
 - Tow-Boot's USB disk and microSD buttons.
