@@ -28,3 +28,10 @@ EOF
 rm -rf /var/log/dnf5.log* /var/lib/dnf
 find /var/cache -mindepth 1 -maxdepth 1 ! -name libdnf5 -exec rm -rf {} +
 find /tmp -mindepth 1 -maxdepth 1 -exec rm -rf {} + 2>/dev/null || true
+
+# bootc owns /boot: it writes the kernel, initramfs and boot entries there at
+# install and upgrade, from /usr/lib/modules. Anything a kernel package's
+# kernel-install plugins left there (a BLS entry with the build host's command
+# line, DTBs, System.map, the .hmac) only bloats the image, and bootc's
+# composefs code fails on such an entry. The base image ships /boot empty.
+find /boot -mindepth 1 -delete
