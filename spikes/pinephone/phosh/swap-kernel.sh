@@ -45,7 +45,7 @@ done
 # The drivers the base image already checks for, in this kernel; reset-gpio and
 # pwrseq_simple are the ones the Wi-Fi fix concerns.
 missing=""
-for module in sun4i-drm sun8i-mixer sun6i_mipi_dsi panel-sitronix-st7703 pwm-sun4i pwm_bl lima goodix_ts rtw88_8723cs reset-gpio pwrseq_simple; do
+for module in sun4i-drm sun8i-mixer sun6i_mipi_dsi panel-sitronix-st7703 pwm-sun4i pwm_bl lima goodix_ts rtw88_8723cs reset-gpio pwrseq_simple musb_hdrc libcomposite usb_f_ecm usb_f_acm u_ether; do
     modinfo -k "${kver}" "${module}" > /dev/null || missing="${missing} ${module}"
 done
 [[ -z "${missing}" ]] || { echo "this kernel has no module for:${missing}" >&2; exit 1; }

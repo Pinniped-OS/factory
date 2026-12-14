@@ -132,6 +132,26 @@ what appears on the screen, and whether touch and Wi-Fi work. Afterwards
 `ostree/deploy/default/var/log/pinephone-phosh.txt` on the card's `root`
 partition records the drivers and renderer.
 
+## Reaching the phone over USB
+
+The Phosh cards make the USB-C port a gadget: plug the phone into a computer and
+it presents an Ethernet adapter (`usb0` on the phone) and a serial console. The
+phone's NetworkManager shares `172.16.42.1/24` on it, so the computer gets an
+address by DHCP, and SSH listens on `172.16.42.1` only:
+
+```bash
+ssh -o UserKnownHostsFile=/dev/null -o StrictHostKeyChecking=no pinniped@172.16.42.1
+```
+
+The password is empty (press Return). A serial console is on the computer as
+`/dev/ttyACM0`, for when networking fails (`sudo screen /dev/ttyACM0 115200`;
+log in as `pinniped`). The options let you skip the host-key question: a new
+card makes new keys. This is for test cards: anyone who can plug in a cable can
+log in. **Untested on a phone**; CI checks only the files, the units and that
+sshd listens. The USB-C port also supports DisplayPort output but, as far as
+the Pine64 wiki says, no JTAG; the headphone jack's UART (DIP switch 6 off,
+3.3 V, 115200 8N1) is the other way in.
+
 ## Later: install to the eMMC (not ready)
 
 Kepler wants Pinniped OS on the eMMC in place of Mobian. It is **not** ready to

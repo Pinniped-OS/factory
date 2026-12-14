@@ -1,0 +1,62 @@
+#!/usr/bin/bash
+# Makes the PinePhone's USB-C port a USB gadget: an Ethernet function (usb0 on
+# the phone) and a serial console (ttyGS0), so a computer plugged into the
+# phone can reach it without a card swap. factory#251.
+#
+# The USB controller (musb) is fixed to device mode in the PinePhone's device
+# tree. The kernel's configfs gadget interface does the rest; this script only
+# fills it in and binds the first USB device controller (UDC) it finds, once the
+# controller's driver has loaded.
+#
+# GADGET_CONFIGFS, GADGET_UDC_DIR, GADGET_WAIT (seconds to wait for a UDC),
+# GADGET_NO_MODPROBE and GADGET_NO_MOUNT exist for test-usb-gadget.sh.
+set -euo pipefail
+
+cfg="${GADGET_CONFIGFS:-/sys/kernel/config}"
+udc_dir="${GADGET_UDC_DIR:-/sys/class/udc}"
+wait_s="${GADGET_WAIT:-120}"
+g="${cfg}/usb_gadget/pinephone"
+
+[[ -n "${GADGET_NO_MODPROBE:-}" ]] || modprobe libcomposite
+[[ -n "${GADGET_NO_MOUNT:-}" ]] || mountpoint -q "${cfg}" || mount -t configfs none "${cfg}"
+
+bound() { [[ -r "${g}/UDC" && -n "$(tr -d '[:space:]' < "${g}/UDC")" ]]; }
+if bound; then
+    echo "already bound to $(tr -d '[:space:]' < "${g}/UDC")"
+    exit 0
+fi
+
+mkdir -p "${g}"
+echo 0x1d6b > "${g}/idVendor"   # Linux Foundation
+echo 0x0104 > "${g}/idProduct"  # multifunction composite gadget
+echo 0x0200 > "${g}/bcdUSB"
+mkdir -p "${g}/strings/0x409"
+echo "Pinniped OS" > "${g}/strings/0x409/manufacturer"
+echo "PinePhone test card" > "${g}/strings/0x409/product"
+echo "pinephone-test" > "${g}/strings/0x409/serialnumber"
+
+mkdir -p "${g}/configs/c.1/strings/0x409"
+echo "Ethernet and serial" > "${g}/configs/c.1/strings/0x409/configuration"
+echo 250 > "${g}/configs/c.1/MaxPower"
+
+# Fixed addresses (locally administered), so the computer's side keeps its name.
+mkdir -p "${g}/functions/ecm.usb0"
+echo 02:70:69:6e:6e:01 > "${g}/functions/ecm.usb0/host_addr"
+echo 02:70:69:6e:6e:02 > "${g}/functions/ecm.usb0/dev_addr"
+mkdir -p "${g}/functions/acm.GS0"
+ln -sfn "${g}/functions/ecm.usb0" "${g}/configs/c.1/ecm.usb0"
+ln -sfn "${g}/functions/acm.GS0" "${g}/configs/c.1/acm.GS0"
+
+shopt -s nullglob
+for ((i = 0; i < wait_s; i++)); do
+    udcs=("${udc_dir}"/*)
+    if ((${#udcs[@]})); then
+        udc="${udcs[0]##*/}"
+        echo "${udc}" > "${g}/UDC"
+        echo "bound to ${udc}"
+        exit 0
+    fi
+    sleep 1
+done
+echo "no USB device controller appeared in ${wait_s}s" >&2
+exit 1

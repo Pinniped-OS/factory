@@ -14,23 +14,37 @@ COPY --chmod=0755 phosh/pinephone-phosh-report /usr/libexec/pinephone-phosh-repo
 COPY --chmod=0644 phosh/pinephone-phosh-report.service /usr/lib/systemd/system/pinephone-phosh-report.service
 COPY --chmod=0644 phosh/10-unlocked.conf /usr/lib/systemd/user/mobi.phosh.Shell.service.d/10-unlocked.conf
 COPY --chmod=0644 phosh/95-pinephone-test.gschema.override /usr/share/glib-2.0/schemas/95-pinephone-test.gschema.override
+COPY --chmod=0755 phosh/pinephone-usb-gadget /usr/libexec/pinephone-usb-gadget
+COPY --chmod=0644 phosh/pinephone-usb-gadget.service /usr/lib/systemd/system/pinephone-usb-gadget.service
+COPY --chmod=0600 phosh/pinniped-usb.nmconnection /etc/NetworkManager/system-connections/pinniped-usb.nmconnection
+COPY --chmod=0644 phosh/10-pinephone-usb.conf /etc/ssh/sshd_config.d/10-pinephone-usb.conf
+COPY --chmod=0644 phosh/50-pinephone-usb.sysctl.conf /usr/lib/sysctl.d/50-pinephone-usb.conf
 
 # Fail the build if the kernel lacks a driver for the phone's display, GPU,
-# backlight, touch or Wi-Fi, or if an empty password could not be used.
+# backlight, touch, Wi-Fi or USB gadget, or if an empty password could not be used.
 # The A64's Mali-400 needs Mesa's lima driver, or Phosh renders on the CPU.
 # initial_session: greetd starts Phosh once without asking, then falls back to
 # the phrog login screen. --unlocked and lock-enabled=false keep a user with no
 # password from meeting a lock screen.
 # kmscon, the text console on tty1, holds the display, so Phosh, which greetd
 # starts on the same terminal, cannot open it ("Device or resource busy").
+# USB: the phone's USB-C port is made a gadget (Ethernet usb0 and a serial
+# console), NetworkManager shares 172.16.42.1/24 on it, and SSH listens on that
+# address only, with the test user's empty password. Plug a computer in and
+# `ssh pinniped@172.16.42.1`.
 RUN set -eux; \
     kver="$(ls /usr/lib/modules)"; \
     missing=""; \
-    for module in sun4i-drm sun8i-mixer sun6i_mipi_dsi panel-sitronix-st7703 pwm-sun4i pwm_bl lima goodix_ts rtw88_8723cs; do \
+    for module in sun4i-drm sun8i-mixer sun6i_mipi_dsi panel-sitronix-st7703 pwm-sun4i pwm_bl lima goodix_ts rtw88_8723cs musb_hdrc libcomposite usb_f_ecm usb_f_acm u_ether; do \
         modinfo -k "$kver" "$module" > /dev/null || missing="$missing $module"; \
     done; \
     test -z "$missing"; \
     grep -E 'pam_unix\.so.*nullok' /etc/pam.d/system-auth; \
+    dnf -y install openssh-server dnsmasq; \
+    grep -E 'pam_unix\.so.*nullok' /etc/pam.d/password-auth; \
+    ssh-keygen -q -t ed25519 -N '' -f /tmp/sshd-check-key; \
+    /usr/sbin/sshd -t -h /tmp/sshd-check-key; \
+    rm -f /tmp/sshd-check-key /tmp/sshd-check-key.pub; \
     test -e /usr/lib64/dri/lima_dri.so; \
     test -x /usr/libexec/phosh; \
     test -f /usr/lib/systemd/user/mobi.phosh.Shell.service; \
@@ -39,7 +53,7 @@ RUN set -eux; \
     if grep -q '^\[initial_session\]' "$config"; then exit 1; fi; \
     printf '\n[initial_session]\ncommand = "env XDG_SESSION_TYPE=wayland XDG_SESSION_DESKTOP=phosh XDG_CURRENT_DESKTOP=Phosh:GNOME phosh-session"\nuser = "pinniped"\n' >> "$config"; \
     glib-compile-schemas --strict /usr/share/glib-2.0/schemas; \
-    systemctl enable pinephone-test-user.service pinephone-phosh-report.service; \
-    systemctl mask bootc-fetch-apply-updates.timer sshd.service sshd.socket kmsconvt@tty1.service; \
+    systemctl enable pinephone-test-user.service pinephone-phosh-report.service sshd.service pinephone-usb-gadget.service serial-getty@ttyGS0.service; \
+    systemctl mask bootc-fetch-apply-updates.timer sshd.socket kmsconvt@tty1.service; \
     systemctl cat phrog.service; \
     bootc container lint

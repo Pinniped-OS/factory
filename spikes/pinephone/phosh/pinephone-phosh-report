@@ -17,6 +17,12 @@ details() {
         echo "kernel: $(uname -r)"
         echo "--- /dev/dri"
         ls -l /dev/dri
+        echo "--- usb networking"
+        ls /sys/class/udc
+        cat /sys/kernel/config/usb_gadget/pinephone/UDC
+        ip -br addr show usb0
+        ss -ltn 'sport = :22'
+        systemctl status pinephone-usb-gadget.service sshd.service --no-pager -n 15
         echo "--- who has it open"
         for fd in /proc/[0-9]*/fd/*; do
             target="$(readlink "${fd}")" || continue
@@ -44,6 +50,19 @@ details() {
     fi
 }
 
+# sshd is listening on the USB link's address (it binds before the link exists).
+check_ssh() {
+    local i
+    for ((i = 0; i < 30; i++)); do
+        if grep -q '172\.16\.42\.1:22' <<< "$(ss -H -ltn 'sport = :22')"; then
+            say "usb ssh listening"
+            return
+        fi
+        sleep 2
+    done
+    say "usb ssh not listening"
+}
+
 # The account exists, has an empty password, and its service did not fail.
 check_user() {
     local entry
@@ -57,6 +76,7 @@ check_user() {
 
 : > "${report}"
 check_user
+check_ssh
 # Up to 20 minutes: QEMU without KVM is slow.
 while ((SECONDS < 1200)); do
     pid="$(pgrep -u pinniped -f '^/usr/libexec/phosh( |$)' | head -n 1)"

@@ -91,6 +91,9 @@ grep -a 'pinephone-phosh:' "${log}" || true
 if [[ "${result}" == ok ]] && ! grep -a -q 'pinephone-phosh: user ready' "${log}"; then
     result="the test user was not set up"
 fi
+if [[ "${result}" == ok ]] && ! grep -a -q 'pinephone-phosh: usb ssh listening' "${log}"; then
+    result="sshd was not listening on the USB link's address"
+fi
 if [[ "${result}" != ok ]]; then
     echo "phosh-test: ${result}; last lines of the console:" >&2
     tr -d '\r' < "${log}" | tail -n 150 | cat -v >&2
