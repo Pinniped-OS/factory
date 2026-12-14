@@ -308,7 +308,8 @@ It needs:
     and BT modules is 3.3v" and the power tree has `DLDO4 3.3V WIFI-IO`, but the
     kernel's device tree sets `vcc-wifi-io` to exactly 1.8 V. A device tree with
     that rail at 3.3 V (chip IO-select `VDIO_33` is tied to 3.3 V) still found no
-    chip: `mmc2: Failed to initialize a non-removable card`.
+    chip: `mmc2: Failed to initialize a non-removable card`; the same with a 400 ms
+    post-reset delay added also found none.
   - Wi-Fi and Bluetooth stay silent with the switches up; the Wi-Fi power
     sequencer (PL2) matches the 1.2 device tree in the kernel source. Cause open.
 
