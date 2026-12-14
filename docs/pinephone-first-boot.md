@@ -147,10 +147,24 @@ The password is empty (press Return). A serial console is on the computer as
 `/dev/ttyACM0`, for when networking fails (`sudo screen /dev/ttyACM0 115200`;
 log in as `pinniped`). The options let you skip the host-key question: a new
 card makes new keys. This is for test cards: anyone who can plug in a cable can
-log in. **Untested on a phone**; CI checks only the files, the units and that
-sshd listens. The USB-C port also supports DisplayPort output but, as far as
-the Pine64 wiki says, no JTAG; the headphone jack's UART (DIP switch 6 off,
-3.3 V, 115200 8N1) is the other way in.
+log in.
+
+**It did not work on the one PinePhone tried (2026-12-13).** The phone's side
+was fine: the gadget bound the A64's USB controller (`musb-hdrc.2.auto`), `usb0`
+existed, and sshd listened on `172.16.42.1`. The computer never saw a USB
+device, and on the phone `/sys/class/udc/*/state` stayed `not attached` and the
+controller's `mode` stayed `a_wait_vrise` (it behaves as a host waiting for
+power). The computer's port did power the phone (battery draw fell from 557 mA
+to 84 mA with the cable in). A USB dongle in the port did nothing, which proves
+little: the device tree gives host mode no VBUS supply. The PinePhone's USB-C
+port is managed by an ANX7688 chip that this kernel has no driver for; that is
+the lead, not a finding. The phone is not known to work on any other kernel.
+The controller's register dump is not exposed by this kernel.
+
+The USB-C port also supports DisplayPort output but, as far as the Pine64 wiki
+says, no JTAG. The other way in without moving the card is the headphone jack's
+UART (DIP switch 6 off, 3.3 V, 115200 8N1, tip RX, ring TX, sleeve GND; the phone
+is DTE), which needs a serial adapter cable.
 
 ## Later: install to the eMMC (not ready)
 
@@ -193,11 +207,22 @@ It needs:
   works.
 - Wi-Fi does not: `wifi-pwrseq: error -ENOENT: reset control not ready`. From the
   v7.3 source, `drivers/reset/core.c` rejects the radio's 3-cell `reset-gpios`;
-  Linux master falls back to plain GPIOs there. Not tested.
+  Linux master falls back to plain GPIOs there.
+- With that fix (a 7.3.0 kernel with commit 586a87701101, from the packages
+  repository's `linux-sun50i-a64`) the power sequencer loads, but the radio's
+  SDIO port still logs `mmc2: Failed to initialize a non-removable card`: the
+  chip never answers, so there is no `wlan0` (2026-12-13). In the device tree its
+  only control is a reset on PL2, its supply is a fixed always-on regulator, and
+  there is no post-reset delay or 32 kHz clock; mainline's Pinebook (the same
+  chip) has the same reset and no clock either. Causes not told apart: a delay, a
+  clock, the reset's polarity or order against Bluetooth's enable (PL4), the 1.8 V
+  rail, or the hardware. The battery was healthy (69%, 3.86 V under load).
 - No Bluetooth adapter and no modem appeared.
 
 ## Not verified (read this first)
 
+- Wi-Fi, Bluetooth, the modem and USB data. All four failed on this phone;
+  whether the board or the software is at fault is not known.
 - Audio, suspend, charging and the cameras.
 - Tow-Boot's USB disk and microSD buttons.
 - Writing the backup back to the eMMC.
