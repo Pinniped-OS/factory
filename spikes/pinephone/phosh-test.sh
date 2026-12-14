@@ -86,6 +86,15 @@ done
 
 # Give the shell a moment to draw.
 [[ "${result}" != ok ]] || sleep 60
+# The hardware dump runs 90 s after boot and, here, only dumps (not an A64).
+if [[ "${result}" == ok ]]; then
+    for ((i = 0; i < 60; i++)); do
+        grep -a -q 'pinephone-shotgun: done' "${log}" && break
+        sleep 10
+    done
+    grep -a 'pinephone-shotgun' "${log}" | tail -n 5 || true
+    grep -a -q 'pinephone-shotgun: done' "${log}" || result="the hardware dump did not finish"
+fi
 if kill -0 "${qemu}" 2>/dev/null; then screenshot; fi
 grep -a 'pinephone-phosh:' "${log}" || true
 if [[ "${result}" == ok ]] && ! grep -a -q 'pinephone-phosh: user ready' "${log}"; then

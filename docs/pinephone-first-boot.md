@@ -159,12 +159,56 @@ to 84 mA with the cable in). A USB dongle in the port did nothing, which proves
 little: the device tree gives host mode no VBUS supply. The PinePhone's USB-C
 port is managed by an ANX7688 chip that this kernel has no driver for; that is
 the lead, not a finding. The phone is not known to work on any other kernel.
-The controller's register dump is not exposed by this kernel.
+The controller's register dump was not at the top-level debugfs path I gave
+(`/sys/kernel/debug/musb-hdrc.2.auto/regdump`); the kernel source puts it under
+`usb/`, which the next card (below) looks at. I had the path wrong.
 
 The USB-C port also supports DisplayPort output but, as far as the Pine64 wiki
 says, no JTAG. The other way in without moving the card is the headphone jack's
 UART (DIP switch 6 off, 3.3 V, 115200 8N1, tip RX, ring TX, sleeve GND; the phone
 is DTE), which needs a serial adapter cable.
+
+## Dump and experiments after boot (`pinephone-shotgun`)
+
+Both Phosh cards run `pinephone-shotgun` 90 seconds after every boot. It needs no
+typing on the phone. **Plug the USB cable in before powering on**: the USB
+experiments wait up to three minutes for power on the port.
+
+1. **Dump** (read-only): kernel, journal, the device tree the kernel was given
+   (diffed against the card's DTB files), clocks, regulators, GPIO owners, pin
+   muxing, the AXP803's registers, power supplies, extcon, USB and SDIO state,
+   the musb registers, the USB PHY control register through `/dev/mem`, radios,
+   audio and sensors. Probes that fail say so and the run goes on.
+2. **USB experiments**, stopping at the first one that leaves the gadget
+   attached (it then stays up): `soft_connect` off and on, unbind and rebind the
+   gadget, write `peripheral`/`otg`/`host` to the controller's `mode`, rebind the
+   USB controller, rebind its PHY too, reload its modules. The gadget is
+   restored afterwards. Dynamic debug is on for the USB, PHY, extcon, MMC core
+   and sunxi-mmc code, so the dmesg of each step names the failing command.
+3. **Wi-Fi experiments**: rebind only the Wi-Fi SDIO host `1c10000.mmc`, plain,
+   then with the Bluetooth enable line PL4 held high, then low. A found SDIO
+   device ends the phase. The script names devices by address and refuses to
+   unbind anything but the Wi-Fi host, the USB controller and its PHY: never the
+   card (`1c0f000.mmc`) or the eMMC (`1c11000.mmc`); `test-shotgun.sh` checks that.
+4. **Dump again**, then `SUMMARY.txt`.
+
+Where: `var/log/pinephone-shotgun/boot-NNN/` under `ostree/deploy/default/` on
+the card's second partition (the last five boots are kept). Read `SUMMARY.txt`
+first (one line per experiment, the USB samples, and the last step started, which
+is where a hang happened), then `shotgun.log`, `dump/`, and each step's
+`dump/usb-*.dmesg` or `dump/wifi-*.dmesg`.
+
+To run something else without rebuilding the card, copy a script to
+`ostree/deploy/default/var/lib/pinephone-shotgun/override.sh` on the card's root
+partition. It runs instead, as root, on the next boot, and can start with
+`SHOTGUN_SOURCE_ONLY=1 . /usr/libexec/pinephone-shotgun` to use `grab`, `step`,
+`result`, `usb_sample` and the rest. `touch .../var/lib/pinephone-shotgun/disable`
+switches the service off. This is test-card behaviour: it runs whatever is on the
+card as root.
+
+Not included: booting variants of the device tree with `kexec` (a Wi-Fi reset
+delay, a 32 kHz clock, `dr_mode = otg`). That boots something new on the phone
+and needs its own go.
 
 ## Later: install to the eMMC (not ready)
 

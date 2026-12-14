@@ -19,6 +19,9 @@ COPY --chmod=0644 phosh/pinephone-usb-gadget.service /usr/lib/systemd/system/pin
 COPY --chmod=0600 phosh/pinniped-usb.nmconnection /etc/NetworkManager/system-connections/pinniped-usb.nmconnection
 COPY --chmod=0644 phosh/10-pinephone-usb.conf /etc/ssh/sshd_config.d/10-pinephone-usb.conf
 COPY --chmod=0644 phosh/50-pinephone-usb.sysctl.conf /usr/lib/sysctl.d/50-pinephone-usb.conf
+COPY --chmod=0755 phosh/pinephone-shotgun /usr/libexec/pinephone-shotgun
+COPY --chmod=0755 phosh/pinephone-shotgun-run /usr/libexec/pinephone-shotgun-run
+COPY --chmod=0644 phosh/pinephone-shotgun.service /usr/lib/systemd/system/pinephone-shotgun.service
 
 # Fail the build if the kernel lacks a driver for the phone's display, GPU,
 # backlight, touch, Wi-Fi or USB gadget, or if an empty password could not be used.
@@ -32,6 +35,8 @@ COPY --chmod=0644 phosh/50-pinephone-usb.sysctl.conf /usr/lib/sysctl.d/50-pineph
 # console), NetworkManager shares 172.16.42.1/24 on it, and SSH listens on that
 # address only, with the test user's empty password. Plug a computer in and
 # `ssh pinniped@172.16.42.1`.
+# pinephone-shotgun dumps the hardware state and runs experiments after boot, to
+# /var/log/pinephone-shotgun on the card (see phosh/pinephone-shotgun).
 RUN set -eux; \
     kver="$(ls /usr/lib/modules)"; \
     missing=""; \
@@ -40,7 +45,8 @@ RUN set -eux; \
     done; \
     test -z "$missing"; \
     grep -E 'pam_unix\.so.*nullok' /etc/pam.d/system-auth; \
-    dnf -y install openssh-server dnsmasq; \
+    dnf -y install openssh-server dnsmasq dtc libgpiod-utils usbutils; \
+    command -v dtc gpioinfo gpioset lsusb python3; \
     grep -E 'pam_unix\.so.*nullok' /etc/pam.d/password-auth; \
     ssh-keygen -q -t ed25519 -N '' -f /tmp/sshd-check-key; \
     /usr/sbin/sshd -t -h /tmp/sshd-check-key; \
@@ -53,7 +59,7 @@ RUN set -eux; \
     if grep -q '^\[initial_session\]' "$config"; then exit 1; fi; \
     printf '\n[initial_session]\ncommand = "env XDG_SESSION_TYPE=wayland XDG_SESSION_DESKTOP=phosh XDG_CURRENT_DESKTOP=Phosh:GNOME phosh-session"\nuser = "pinniped"\n' >> "$config"; \
     glib-compile-schemas --strict /usr/share/glib-2.0/schemas; \
-    systemctl enable pinephone-test-user.service pinephone-phosh-report.service sshd.service pinephone-usb-gadget.service serial-getty@ttyGS0.service; \
+    systemctl enable pinephone-test-user.service pinephone-phosh-report.service sshd.service pinephone-usb-gadget.service serial-getty@ttyGS0.service pinephone-shotgun.service; \
     systemctl mask bootc-fetch-apply-updates.timer sshd.socket kmsconvt@tty1.service; \
     systemctl cat phrog.service; \
     bootc container lint

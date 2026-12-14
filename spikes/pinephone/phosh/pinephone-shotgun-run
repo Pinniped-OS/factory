@@ -1,0 +1,9 @@
+#!/usr/bin/bash
+# Runs the card's override script if there is one (see pinephone-shotgun), else
+# the built-in dump and experiments. factory#251.
+o=/var/lib/pinephone-shotgun/override.sh
+if [[ -r "${o}" ]]; then
+    echo "pinephone-shotgun: running ${o}"
+    exec /usr/bin/bash "${o}"
+fi
+exec /usr/libexec/pinephone-shotgun

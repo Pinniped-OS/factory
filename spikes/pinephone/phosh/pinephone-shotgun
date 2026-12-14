@@ -1,0 +1,446 @@
+#!/usr/bin/bash
+# Dumps the PinePhone's hardware state and runs experiments that need no reboot,
+# writing everything to the card so it can be read afterwards. factory#251.
+#
+# Where: /var/log/pinephone-shotgun/boot-NNN/ (on the card: ostree/deploy/default/
+# var/log/pinephone-shotgun/). Read SUMMARY.txt first; dump/ has one file per
+# command, shotgun.log is the timeline, steps.log is what was started (the last
+# line is where a hang happened).
+#
+# Phases: dump (read-only), usb (reload the USB controller, try modes; stops at
+# the first step that leaves the gadget attached), wifi (rebind only the Wi-Fi
+# SDIO host 1c10000.mmc, with the Bluetooth enable line PL4 held high or low).
+# The experiment phases run only on an Allwinner A64. Nothing writes to the eMMC
+# (1c11000.mmc) or the card (1c0f000.mmc); devices are named by address and the
+# unbind/bind helper refuses any other.
+#
+# To change what runs without rebuilding the card, put a script at
+# /var/lib/pinephone-shotgun/override.sh on the card's root partition: it runs
+# instead of this one, as root, and may source this file for its helpers:
+#   SHOTGUN_SOURCE_ONLY=1 . /usr/libexec/pinephone-shotgun
+#   shotgun_init; grab thing some-command; ...
+# touch /var/lib/pinephone-shotgun/disable to switch the service off.
+#
+# Test hooks: SHOTGUN_SYS, SHOTGUN_PROC, SHOTGUN_ROOT, SHOTGUN_STATE,
+# SHOTGUN_NO_SLEEP, SHOTGUN_SETTLE (seconds to wait first), SHOTGUN_CABLE_WAIT, SHOTGUN_EXPERIMENTS=1
+# (run the experiments on a machine that is not an A64: for the unit test).
+
+# shellcheck disable=SC2012
+# (ls is fine: sysfs names are plain.)
+# No `set -e`: every probe reports its own failure and the run goes on.
+set -u
+
+SYS="${SHOTGUN_SYS:-/sys}"
+PROCDIR="${SHOTGUN_PROC:-/proc}"
+DBG="${SHOTGUN_DBG:-${SYS}/kernel/debug}"
+CFG="${SHOTGUN_CFG:-${SYS}/kernel/config}"
+ROOT="${SHOTGUN_ROOT:-/var/log/pinephone-shotgun}"
+STATE="${SHOTGUN_STATE:-/var/lib/pinephone-shotgun}"
+WIFI_MMC="1c10000.mmc"      # the only host the experiments may unbind
+MUSB_GLUE="1c19000.usb"
+OUT=""
+
+# nap: sleep, except in the unit test.
+nap() { [[ -n "${SHOTGUN_NO_SLEEP:-}" ]] || sleep "$1"; }
+
+log() {
+    local line
+    line="$(date -u +%FT%TZ) up=$(cut -d' ' -f1 "${PROCDIR}/uptime" 2>/dev/null) $*"
+    echo "${line}" >> "${OUT:-/dev/null}/shotgun.log" 2>/dev/null
+    echo "pinephone-shotgun: $*"
+}
+# step NAME: say that a step is starting, and sync, so a hang names itself.
+step() {
+    echo "START $(date -u +%T) $1" >> "${OUT}/steps.log"
+    sync
+    log "step $1"
+}
+# result STEP OUTCOME [DETAIL]: one line of SUMMARY.txt.
+result() { printf '%-24s %-10s %s\n' "$1" "$2" "${3:-}" >> "${OUT}/results.txt"; }
+
+# grab NAME COMMAND...: the command's output and exit status in dump/NAME.txt.
+grab() {
+    local name="$1"
+    shift
+    {
+        echo "# $*"
+        timeout "${GRAB_TIMEOUT:-20}" "$@" 2>&1
+        echo "# exit $?"
+    } > "${OUT}/dump/${name}.txt" 2>&1
+}
+# grabfile NAME PATH
+grabfile() { grab "$1" cat "$2"; }
+# attrs DIR: every small file in DIR as "name: value".
+attrs() {
+    local f
+    for f in "$1"/*; do
+        [[ -f "${f}" ]] || continue
+        printf '%s: %s\n' "${f##*/}" "$(timeout 2 cat "${f}" 2>&1 | head -c 300 | tr '\n' ' ')"
+    done
+}
+# grabattrs NAME DIR...: attrs for each directory, labelled.
+grabattrs() {
+    local name="$1" d
+    shift
+    for d in "$@"; do
+        echo "== ${d#"${SYS}"/}"
+        attrs "${d}"
+    done > "${OUT}/dump/${name}.txt" 2>&1
+}
+
+shotgun_init() {
+    mkdir -p "${ROOT}" "${STATE}"
+    local n
+    n=$(($(cat "${STATE}/count" 2>/dev/null || echo 0) + 1))
+    echo "${n}" > "${STATE}/count"
+    OUT="${ROOT}/boot-$(printf %03d "${n}")"
+    mkdir -p "${OUT}/dump"
+    : > "${OUT}/results.txt"
+    # Keep the last five boots.
+    # shellcheck disable=SC2012
+    ls -d "${ROOT}"/boot-* 2>/dev/null | head -n -5 | while read -r old; do rm -rf "${old}"; done
+    log "boot ${n}, kernel $(uname -r)"
+}
+
+is_a64() { tr '\0' ' ' < "${PROCDIR}/device-tree/compatible" 2>/dev/null | grep -q 'allwinner,sun50i-a64'; }
+
+mount_debugfs() { mountpoint -q "${DBG}" 2>/dev/null || mount -t debugfs none "${DBG}" 2>/dev/null; }
+
+# dynamic debug on for the drivers this is about; the exact failing command and
+# error code of the SDIO probe and the USB controller's choices are in there.
+ddbg() {
+    local f="${DBG}/dynamic_debug/control" spec
+    [[ -w "${f}" ]] || { log "no dynamic debug"; return; }
+    for spec in 'file drivers/mmc/core/* +p' 'file drivers/mmc/host/sunxi-mmc.c +p' \
+        'file drivers/usb/musb/* +p' 'file drivers/phy/allwinner/* +p' \
+        'file drivers/extcon/* +p' 'file drivers/power/supply/axp20x* +p' \
+        'file drivers/usb/gadget/udc/core.c +p' 'file drivers/usb/gadget/configfs.c +p'; do
+        echo "${spec}" > "${f}" 2>/dev/null
+    done
+    log "dynamic debug on"
+}
+
+phy_iscr() {
+    python3 -I - <<'PY' 2>&1
+import mmap, os, struct
+fd = os.open("/dev/mem", os.O_RDONLY | os.O_SYNC)
+m = mmap.mmap(fd, 0x1000, mmap.MAP_SHARED, mmap.PROT_READ, offset=0x1c19000)
+print("phy_ctrl 0x1c19400..: " + " ".join("%08x" % struct.unpack_from("<I", m, 0x400 + 4 * i)[0] for i in range(5)))
+PY
+}
+
+# ---------------------------------------------------------------- dump
+
+phase_dump() {
+    local name="$1" f d rev best bestn n
+    step "dump-${name}"
+    mkdir -p "${OUT}/dump"
+    grab "${name}-uname" uname -a
+    grabfile "${name}-cmdline" "${PROCDIR}/cmdline"
+    grab "${name}-dmesg" dmesg
+    grab "${name}-journal" journalctl -b --no-pager -o short-monotonic
+    [[ "${name}" == final ]] || {
+        grabfile os-release /etc/os-release
+        grabfile pinephone-kernel /usr/share/pinniped-os/pinephone-kernel
+        grab uptime sh -c 'cat /proc/uptime; date -u; cat /proc/sys/kernel/random/boot_id'
+        grab lsmod lsmod
+        grabfile iomem "${PROCDIR}/iomem"
+        grabfile interrupts "${PROCDIR}/interrupts"
+        grabfile devices "${PROCDIR}/devices"
+        grabfile meminfo "${PROCDIR}/meminfo"
+        grab model sh -c "tr '\\0' '\\n' < ${PROCDIR}/device-tree/model; tr '\\0' '\\n' < ${PROCDIR}/device-tree/compatible"
+        grab kconfig sh -c 'zcat /proc/config.gz 2>/dev/null || cat /usr/lib/modules/$(uname -r)/config 2>/dev/null || cat /boot/config-$(uname -r)'
+        # The device tree the kernel actually got, against the files on the card.
+        if command -v dtc > /dev/null && [[ -d "${PROCDIR}/device-tree" ]]; then
+            dtc -I fs -O dts "${PROCDIR}/device-tree" > "${OUT}/dump/dt-live.dts" 2>/dev/null
+            best="" bestn=999999
+            for rev in 1.0 1.1 1.2; do
+                f="/usr/lib/modules/$(uname -r)/dtb/allwinner/sun50i-a64-pinephone-${rev}.dtb"
+                [[ -s "${f}" ]] || continue
+                dtc -I dtb -O dts "${f}" > "${OUT}/dump/dt-file-${rev}.dts" 2>/dev/null
+                n="$(diff "${OUT}/dump/dt-file-${rev}.dts" "${OUT}/dump/dt-live.dts" 2>/dev/null | wc -l)"
+                echo "revision ${rev}: ${n} differing lines" >> "${OUT}/dump/dt-diff-summary.txt"
+                if ((n < bestn)); then best="${rev}" bestn="${n}"; fi
+            done
+            [[ -z "${best}" ]] || diff -u "${OUT}/dump/dt-file-${best}.dts" "${OUT}/dump/dt-live.dts" > "${OUT}/dump/dt-diff-best.txt" 2>&1
+            result dt-live-vs-file info "closest file revision ${best:-none}, ${bestn} lines differ"
+        fi
+        grab modinfo-radio sh -c 'for m in rtw88_8723cs rtw88_8723d rtw88_sdio pwrseq_simple sunxi musb_hdrc libcomposite usb_f_ecm hci_uart btrtl; do modinfo $m 2>&1 | head -4; done'
+        grab gpiodetect gpiodetect
+        grab gpioinfo gpioinfo
+        grab lsusb lsusb -t
+        grab lsusb-v lsusb -v
+        grab rfkill rfkill list
+        grab nmcli sh -c 'nmcli -f all dev; nmcli radio; nmcli -f all connection'
+        grab iw sh -c 'iw dev; iw phy'
+        grab bluetooth sh -c 'ls /sys/class/bluetooth; hciconfig -a; bluetoothctl list'
+        grab modem sh -c 'mmcli -L; ls /dev/ttyUSB* /dev/cdc-wdm* /dev/wwan* 2>&1'
+        grab sound sh -c 'aplay -l; arecord -l; cat /proc/asound/cards'
+        grab udev udevadm info -e
+        grab systemd-failed systemctl --failed --no-pager
+        grab systemd-blame systemd-analyze blame --no-pager
+        grab net sh -c 'ip -d addr; ip route; ss -tulpn'
+        grab sensors sh -c 'ls /sys/bus/iio/devices; for d in /sys/bus/iio/devices/*; do cat $d/name; done'
+        grab i2c sh -c 'ls -l /sys/bus/i2c/devices /sys/bus/rsb/devices /sys/bus/serdev/devices /sys/bus/sdio/devices /sys/bus/mmc/devices 2>&1'
+        grab mmc-hosts sh -c 'ls -l /sys/class/mmc_host/; for h in /sys/class/mmc_host/*; do echo $h; readlink -f $h/device; done'
+        grab drivers sh -c 'for d in sunxi-mmc pwrseq_simple sunxi-musb sun4i-usb-phy axp20x-rsb; do echo "== $d"; ls -l /sys/bus/platform/drivers/$d /sys/bus/rsb/drivers/$d 2>&1; done'
+        grab phy-iscr phy_iscr
+        for d in power_supply extcon udc regulator rfkill typec usb_role net mmc_host thermal backlight rtc; do
+            [[ -d "${SYS}/class/${d}" ]] || continue
+            grabattrs "class-${d}" "${SYS}/class/${d}"/*
+        done
+        grabattrs musb "${SYS}/devices/platform/soc/${MUSB_GLUE}"/musb-hdrc.*
+        grabattrs wifi-host "${SYS}/devices/platform/soc/${WIFI_MMC}"
+        mount_debugfs
+        for f in clk/clk_summary regulator/regulator_summary gpio devices_deferred wakeup_sources; do
+            grabfile "debugfs-$(echo "${f}" | tr / _)" "${DBG}/${f}"
+        done
+        for d in "${DBG}"/mmc*; do
+            [[ -d "${d}" ]] || continue
+            grab "debugfs-${d##*/}" sh -c "for f in ios state clock; do echo == \$f; cat ${d}/\$f; done"
+        done
+        for d in "${DBG}"/pinctrl/*; do
+            [[ -d "${d}" ]] || continue
+            grab "pinctrl-${d##*/}" sh -c "cat ${d}/pinmux-pins; cat ${d}/pinconf-pins"
+        done
+        # The musb register dump is under usb/, not at the top level.
+        grab musb-debugfs sh -c "find ${DBG} -path '*musb*' -type f; for f in \$(find ${DBG} -path '*musb*' -name regdump); do echo == \$f; cat \$f; done"
+        grab usb-devices sh -c "cat ${DBG}/usb/devices"
+        # The AXP803 is on RSB: its registers are in regmap debugfs, read only.
+        for d in "${DBG}"/regmap/*; do
+            [[ -d "${d}" ]] || continue
+            grep -qiE 'axp|rsb' "${d}/name" 2>/dev/null && grab "regmap-${d##*/}" sh -c "cat ${d}/name; cat ${d}/registers"
+        done
+    }
+}
+
+# ---------------------------------------------------------------- usb
+
+udc_name() { ls "${SYS}/class/udc" 2>/dev/null | head -1; }
+udc_state() { cat "${SYS}/class/udc/$(udc_name)/state" 2>/dev/null || echo none; }
+musb_mode() { cat "${SYS}/devices/platform/soc/${MUSB_GLUE}"/musb-hdrc.*/mode 2>/dev/null | head -1; }
+usb_online() {
+    local d
+    for d in "${SYS}"/class/power_supply/*; do
+        [[ "$(cat "${d}/type" 2>/dev/null)" == USB ]] && cat "${d}/online" 2>/dev/null
+    done | head -1
+}
+extcon_states() {
+    local d
+    for d in "${SYS}"/class/extcon/*; do
+        [[ -d "${d}" ]] || continue
+        echo -n "$(cat "${d}/name" 2>/dev/null):$(tr '\n' ' ' < "${d}/state" 2>/dev/null) "
+    done
+}
+usb_good() { local s; s="$(udc_state)"; [[ "${s}" != "not attached" && "${s}" != none && -n "${s}" ]]; }
+usb_sample() {
+    local line
+    line="$1: udc=$(udc_state) mode=$(musb_mode) vbus_online=$(usb_online) extcon=[$(extcon_states)] $(phy_iscr 2>&1 | head -1)"
+    echo "${line}" >> "${OUT}/usb-samples.log"
+    log "${line}"
+}
+reset_gadget() {
+    # After a controller reload the old UDC name is stale; clear it and bind
+    # again, with the gadget script if it is there, by hand if not.
+    echo "" > "${CFG}/usb_gadget/pinephone/UDC" 2>/dev/null
+    if [[ -x /usr/libexec/pinephone-usb-gadget ]]; then
+        GADGET_WAIT=20 /usr/libexec/pinephone-usb-gadget 2>&1 | tail -2
+    else
+        gadget_on
+    fi
+}
+usb_run() { # NAME COMMAND...: one experiment, then sample; returns 1 if USB came up
+    local name="$1"
+    shift
+    step "usb-${name}"
+    mark
+    "$@" > "${OUT}/dump/usb-${name}.out" 2>&1
+    nap 4
+    delta > "${OUT}/dump/usb-${name}.dmesg"
+    usb_sample "${name}"
+    if usb_good; then
+        result "usb-${name}" UP "udc=$(udc_state)"
+        log "USB IS UP after ${name}: leaving it alone"
+        return 1
+    fi
+    result "usb-${name}" no "udc=$(udc_state) mode=$(musb_mode)"
+}
+mark() { MARK="$(dmesg | wc -l)"; }
+delta() { dmesg | tail -n +"$((${MARK:-0} + 1))"; }
+
+# unbind_bind DRIVER DEVICE: only the devices this script is allowed to touch.
+allowed_dev() { [[ "$1" == "${WIFI_MMC}" || "$1" == "${MUSB_GLUE}" || "$1" == "wifi-pwrseq" || "$1" == 1c19400.phy ]]; }
+unbind_dev() { # BUS DRIVER DEVICE
+    allowed_dev "$3" || { log "refusing to unbind $3"; return 1; }
+    echo "$3" > "${SYS}/bus/$1/drivers/$2/unbind"
+}
+bind_dev() {
+    allowed_dev "$3" || { log "refusing to bind $3"; return 1; }
+    echo "$3" > "${SYS}/bus/$1/drivers/$2/bind"
+}
+
+musb_dir() { ls -d "${SYS}/devices/platform/soc/${MUSB_GLUE}"/musb-hdrc.* 2>/dev/null | head -1; }
+gadget_off() { echo "" > "${CFG}/usb_gadget/pinephone/UDC"; }
+gadget_on() { udc_name > "${CFG}/usb_gadget/pinephone/UDC"; }
+exp_softconnect() {
+    local f
+    f="${SYS}/class/udc/$(udc_name)/soft_connect"
+    echo disconnect > "${f}"
+    nap 1
+    echo connect > "${f}"
+}
+exp_unbind_udc() { gadget_off; nap 2; gadget_on; }
+exp_mode() { echo "$1" > "$(musb_dir)/mode"; }
+exp_rebind_musb() {
+    gadget_off
+    unbind_dev platform sunxi-musb "${MUSB_GLUE}"
+    nap 2
+    bind_dev platform sunxi-musb "${MUSB_GLUE}"
+    nap 2
+    reset_gadget
+}
+exp_rebind_phy() {
+    gadget_off
+    unbind_dev platform sunxi-musb "${MUSB_GLUE}"
+    unbind_dev platform sun4i-usb-phy 1c19400.phy
+    nap 2
+    bind_dev platform sun4i-usb-phy 1c19400.phy
+    bind_dev platform sunxi-musb "${MUSB_GLUE}"
+    nap 2
+    reset_gadget
+}
+exp_reload_modules() {
+    gadget_off
+    timeout 30 modprobe -r sunxi musb_hdrc
+    nap 2
+    timeout 30 modprobe sunxi
+    nap 2
+    reset_gadget
+}
+
+phase_usb() {
+    local i m
+    mount_debugfs
+    ddbg
+    step usb-wait-cable
+    for ((i = 0; i < "${SHOTGUN_CABLE_WAIT:-180}"; i++)); do
+        [[ "$(usb_online)" == 1 ]] && break
+        nap 1
+    done
+    if [[ "$(usb_online)" == 1 ]]; then
+        result usb-cable present "after ${i}s"
+    else
+        result usb-cable absent "no VBUS after ${i}s; experiments run anyway"
+    fi
+    usb_sample baseline
+    if usb_good; then
+        result usb-baseline UP "already attached"
+        return
+    fi
+    nap 5
+    usb_sample "after-5s"
+    usb_good && { result usb-late UP "came up by itself"; return; }
+    usb_run softconnect exp_softconnect || return
+    usb_run unbind-udc exp_unbind_udc || return
+    for m in peripheral otg host peripheral; do
+        usb_run "mode-${m}" exp_mode "${m}" || return
+    done
+    usb_run rebind-musb exp_rebind_musb || return
+    usb_run rebind-phy-and-musb exp_rebind_phy || return
+    usb_run reload-modules exp_reload_modules || return
+    reset_gadget > /dev/null 2>&1
+    log "usb experiments finished; gadget restored"
+}
+
+# ---------------------------------------------------------------- wifi
+
+sdio_found() { [[ -n "$(ls "${SYS}/bus/sdio/devices" 2>/dev/null)" ]]; }
+rpio_chip() { gpiodetect 2>/dev/null | awk '/1f02c00\.pinctrl/ {print $1; exit}'; }
+
+wifi_rebind() { # LABEL [HOLD-LINE-VALUE]: rebind only the Wi-Fi host, optionally holding PL4
+    local label="$1" hold="${2:-}" chip pid=""
+    step "wifi-${label}"
+    mark
+    if [[ -n "${hold}" ]]; then
+        chip="$(rpio_chip)"
+        if [[ -z "${chip}" ]]; then
+            log "no r_pio gpiochip; cannot hold PL4"
+            result "wifi-${label}" skipped "no gpiochip"
+            return
+        fi
+        gpioset -c "${chip}" "4=${hold}" > "${OUT}/dump/wifi-${label}.gpioset" 2>&1 &
+        pid=$!
+        nap 2
+        kill -0 "${pid}" 2>/dev/null || { result "wifi-${label}" skipped "PL4 busy or gpioset failed: $(head -1 "${OUT}/dump/wifi-${label}.gpioset")"; return; }
+    fi
+    unbind_dev platform sunxi-mmc "${WIFI_MMC}"
+    nap 2
+    bind_dev platform sunxi-mmc "${WIFI_MMC}"
+    nap 6
+    [[ -z "${pid}" ]] || { kill "${pid}" 2>/dev/null; wait "${pid}" 2>/dev/null; }
+    delta > "${OUT}/dump/wifi-${label}.dmesg"
+    grab "wifi-${label}-state" sh -c "ls -l ${SYS}/bus/sdio/devices ${SYS}/class/net; for f in ${DBG}/mmc*/ios; do echo \$f; cat \$f; done"
+    if sdio_found; then
+        result "wifi-${label}" UP "SDIO device present: $(ls "${SYS}/bus/sdio/devices" | tr '\n' ' ')"
+        return 1
+    fi
+    result "wifi-${label}" no "$(grep -hE 'mmc[0-9]+: .*(Failed|error|timeout|-110|-84)' "${OUT}/dump/wifi-${label}.dmesg" | head -2 | tr '\n' '|')"
+}
+
+phase_wifi() {
+    [[ -e "${SYS}/bus/platform/devices/${WIFI_MMC}" ]] || { log "no ${WIFI_MMC}"; result wifi absent "no ${WIFI_MMC}"; return; }
+    mount_debugfs
+    ddbg
+    grab wifi-gpio-owners sh -c 'gpioinfo | grep -E "PL2|PL4|PL5|PL6|PG[0-5]\b|PH6"'
+    wifi_rebind plain || return
+    wifi_rebind bt-high 1 || return
+    wifi_rebind bt-low 0 || return
+    log "wifi experiments finished"
+}
+
+# ---------------------------------------------------------------- main
+
+summary() {
+    {
+        echo "PinePhone shotgun, boot ${OUT##*-}: $(date -u +%FT%TZ), kernel $(uname -r)"
+        echo "model: $(tr '\0' ' ' < "${PROCDIR}/device-tree/model" 2>/dev/null)"
+        echo
+        cat "${OUT}/results.txt"
+        echo
+        echo "usb samples:"
+        cat "${OUT}/usb-samples.log" 2>/dev/null
+        echo
+        echo "steps started (last is where a hang happened):"
+        tail -n 3 "${OUT}/steps.log" 2>/dev/null
+    } > "${OUT}/SUMMARY.txt"
+}
+
+main() {
+    local boot_id
+    boot_id="$(cat "${PROCDIR}/sys/kernel/random/boot_id" 2>/dev/null)"
+    mkdir -p "${STATE}"
+    if [[ -n "${boot_id}" && "$(cat "${STATE}/last-boot" 2>/dev/null)" == "${boot_id}" ]]; then
+        echo "pinephone-shotgun: already ran in this boot"
+        exit 0
+    fi
+    echo "${boot_id}" > "${STATE}/last-boot"
+    nap "${SHOTGUN_SETTLE:-90}"
+    shotgun_init
+    phase_dump baseline
+    if is_a64 || [[ -n "${SHOTGUN_EXPERIMENTS:-}" ]]; then
+        phase_usb
+        phase_wifi
+    else
+        log "not an A64: no experiments"
+        result experiments skipped "not an Allwinner A64"
+    fi
+    phase_dump final
+    summary
+    sync
+    # The line the QEMU test waits for.
+    log "done"
+    { echo "pinephone-shotgun: done $(wc -l < "${OUT}/results.txt") results" > /dev/kmsg; } 2>/dev/null
+    return 0
+}
+
+[[ -n "${SHOTGUN_SOURCE_ONLY:-}" ]] || main "$@"
