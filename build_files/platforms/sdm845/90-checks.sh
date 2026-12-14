@@ -13,8 +13,30 @@ echo "kernel ${kver}"
 
 [[ -e "${mods}/vmlinuz" ]] || fail "no vmlinuz for ${kver}"
 [[ -e "${mods}/initramfs.img" ]] || fail "no initramfs for ${kver}"
-rpm -q --qf '%{VENDOR} %{PACKAGER}\n' kernel-core | grep -qi -e copr -e pocketblue \
-    || fail "kernel-core isn't the SDM845 kernel from Pocketblue's Copr"
+kernel_from="$(rpm -q --qf '%{VENDOR} %{PACKAGER}\n' kernel-core)"
+case "${SDM845_KERNEL:-copr}" in
+    copr)
+        grep -qi -e copr -e pocketblue <<<"${kernel_from}" \
+            || fail "kernel-core isn't the SDM845 kernel from Pocketblue's Copr: ${kernel_from}"
+        ;;
+    fedora)
+        grep -qi -e copr -e pocketblue <<<"${kernel_from}" \
+            && fail "SDM845_KERNEL=fedora, but kernel-core came from the Copr: ${kernel_from}"
+        grep -q '^Fedora Project' <<<"${kernel_from}" \
+            || fail "SDM845_KERNEL=fedora, but kernel-core isn't Fedora's: ${kernel_from}"
+        [[ "$(grep -c '^excludepkgs=kernel\*$' /usr/share/dnf5/repos.d/pocketblue.repo)" == 3 ]] \
+            || fail "SDM845_KERNEL=fedora, but the Pocketblue repos can still supply a kernel"
+        ;;
+    *) fail "SDM845_KERNEL must be copr or fedora, not '${SDM845_KERNEL}'" ;;
+esac
+grep -qx "SDM845_KERNEL=${SDM845_KERNEL:-copr}" /usr/share/pinniped-os/sdm845-kernel \
+    || fail "/usr/share/pinniped-os/sdm845-kernel doesn't record SDM845_KERNEL"
+if [[ -n "${SDM845_DEVICETREE:-}" ]]; then
+    cmp -s "${mods}/devicetree" "${mods}/dtb/qcom/${SDM845_DEVICETREE}.dtb" \
+        || fail "the deployment's devicetree isn't ${SDM845_DEVICETREE}.dtb"
+else
+    [[ ! -e "${mods}/devicetree" ]] || fail "devicetree is set but SDM845_DEVICETREE is empty"
+fi
 
 for board in sdm845-oneplus-enchilada sdm845-oneplus-fajita sdm845-xiaomi-beryllium-ebbg sdm845-xiaomi-beryllium-tianma; do
     [[ -s "${mods}/dtb/qcom/${board}.dtb" ]] || fail "no ${board}.dtb in ${mods}/dtb/qcom"
@@ -27,7 +49,7 @@ for mod in msm panel-samsung-sofef00 rmi_core qcom_q6v5_mss qcom_q6v5_pas ath10k
         || fail "kernel ${kver} has no ${mod} driver"
 done
 
-for unit in rmtfs tqftpserv qbootctl hexagonrpcd-sdsp droid-juicer pinniped-sdm845-remoteproc; do
+for unit in rmtfs tqftpserv qbootctl hexagonrpcd-sdsp droid-juicer pinniped-sdm845-firmware-names pinniped-sdm845-remoteproc; do
     systemctl is-enabled --quiet "${unit}.service" || fail "${unit}.service is not enabled"
 done
 systemctl is-enabled --quiet "q6voiced@$(systemd-escape oneplus,enchilada).service" \
@@ -52,6 +74,12 @@ for pkg in alsa-ucm-mobility-sdm845 hexagonrpc libssc bootmac q6voiced droid-jui
     rpm -q "${pkg}" >/dev/null || fail "${pkg} is not installed"
 done
 
+[[ -x /usr/bin/nfctool ]] || fail "nfctool is missing or not executable"
+[[ -x /usr/libexec/nfc/neard && -r /usr/lib/systemd/system/neard.service ]] \
+    || fail "neard or its systemd service is missing"
+grep -Fqx 'SystemdService=neard.service' /usr/share/dbus-1/system-services/org.neard.service \
+    || fail "the system bus can't activate neard"
+
 sensor_repo='copr:copr.fedorainfracloud.org:group_mobility:common'
 [[ "$(dnf -q repoquery --installed --queryformat '%{from_repo}' iio-sensor-proxy)" == "${sensor_repo}" ]] \
     || fail "iio-sensor-proxy isn't installed from the Mobility SIG Copr"
@@ -69,6 +97,23 @@ for d in /etc/systemd/system /usr/lib/systemd/system; do
 done
 grep -qx 'Wants=msm-modem-uim-selection.service' /usr/lib/systemd/system/ModemManager.service.d/10-pinniped-uim-selection.conf \
     || fail "ModemManager doesn't pull in msm-modem-uim-selection"
+grep -Fqx 'ACTION!="remove", SUBSYSTEM=="wwan", KERNEL=="wwan*at*", ENV{ID_MM_PORT_IGNORE}="1"' \
+    /usr/lib/udev/rules.d/78-mm-ignore-wwan-at.rules \
+    || fail "ModemManager isn't told to ignore the rpmsg AT ports"
+
+# Upstream device trees ask for the firmware under linux-firmware's names;
+# droid-juicer writes sdm845-mainline's, so both get linked before use.
+[[ -x /usr/libexec/pinniped-os/sdm845-firmware-names ]] \
+    || fail "sdm845-firmware-names is missing or not executable"
+grep -q 'Before=.*pinniped-sdm845-remoteproc.service.*display-manager.service' \
+    /usr/lib/systemd/system/pinniped-sdm845-firmware-names.service \
+    || fail "pinniped-sdm845-firmware-names doesn't run before the remote processors and the greeter"
+
+# The RTC can't be set, so the clock is kept as an offset from it.
+[[ -x /usr/libexec/pinniped-os/sdm845-clock ]] || fail "sdm845-clock is missing or not executable"
+for unit in pinniped-sdm845-clock.service pinniped-sdm845-clock-save.timer; do
+    systemctl is-enabled --quiet "${unit}" || fail "${unit} isn't enabled"
+done
 
 # The IPA has to be bound before the modem boots, once /var has its firmware.
 [[ -x /usr/libexec/pinniped-os/sdm845-remoteproc-start ]] \

@@ -21,37 +21,60 @@ ARG RELEASE=45
 ARG BASE_DIGEST=
 ARG DROIDC_SESSION_COMPAT=none
 
-# Build scripts and files, mounted into the build stage so they never
-# end up as a layer in the image.
+# Keep the shared inputs independent of variant, overlay, and release
+# metadata. Both the native CI builds and local builds can reuse this stage.
+FROM scratch AS shared-context
+COPY build_files/build.sh /build_files/build.sh
+COPY build_files/shared/ /build_files/shared/
+COPY system_files/shared/ /system_files/shared/
+
+FROM ${BASE_IMAGE}:${RELEASE}${BASE_DIGEST} AS fedora-shared
+# Set to a new value when live repositories should be resolved again.
+ARG FEDORA_PACKAGE_REFRESH=""
+RUN --mount=type=bind,from=shared-context,source=/,target=/ctx \
+    --mount=type=cache,dst=/var/cache/libdnf5 \
+    --mount=type=tmpfs,dst=/tmp \
+    /ctx/build_files/build.sh shared
+
+# The remaining build scripts and files are mounted, so they never end up
+# as a layer in the image.
 FROM scratch AS ctx
 COPY build_files /build_files
 COPY system_files /system_files
 COPY keys /keys
 
-FROM ${BASE_IMAGE}:${RELEASE}${BASE_DIGEST} AS bootc
-
+FROM fedora-shared AS fedora-variant
 ARG IMAGE_NAME
-ARG IMAGE_PLATFORM=""
-ARG IMAGE_BASE=fedora
 ARG RELEASE
+RUN --mount=type=bind,from=ctx,source=/,target=/ctx \
+    --mount=type=cache,dst=/var/cache/libdnf5 \
+    --mount=type=tmpfs,dst=/tmp \
+    /ctx/build_files/build.sh variant
+
+FROM fedora-variant AS bootc
+ARG IMAGE_NAME
+ARG RELEASE
+ARG IMAGE_PLATFORM=""
+ARG DROIDC_SESSION_COMPAT
+# SDM845 images only: copr or fedora, and an optional board whose DTB the
+# deployment boots with (build_files/platforms/sdm845/10-kernel.sh).
+ARG SDM845_KERNEL=copr
+ARG SDM845_DEVICETREE=""
+RUN --mount=type=bind,from=ctx,source=/,target=/ctx \
+    --mount=type=cache,dst=/var/cache/libdnf5 \
+    --mount=type=tmpfs,dst=/tmp \
+    /ctx/build_files/build.sh overlay
+
+# Version and branding vary without changing the installed packages.
+ARG IMAGE_BASE=fedora
 ARG IMAGE_VENDOR=pinniped-os
 ARG IMAGE_PRETTY_NAME
 ARG IMAGE_REF=""
 ARG IMAGE_VERSION=""
-ARG DROIDC_SESSION_COMPAT
-
 RUN --mount=type=bind,from=ctx,source=/,target=/ctx \
     --mount=type=cache,dst=/var/cache/libdnf5 \
     --mount=type=tmpfs,dst=/tmp \
-    IMAGE_NAME="${IMAGE_NAME}" \
-    IMAGE_PLATFORM="${IMAGE_PLATFORM}" \
-    RELEASE="${RELEASE}" \
-    IMAGE_VENDOR="${IMAGE_VENDOR}" \
-    IMAGE_PRETTY_NAME="${IMAGE_PRETTY_NAME}" \
-    IMAGE_REF="${IMAGE_REF}" \
-    IMAGE_VERSION="${IMAGE_VERSION}" \
-    DROIDC_SESSION_COMPAT="${DROIDC_SESSION_COMPAT}" \
-    /ctx/build_files/build.sh
+    /ctx/build_files/build.sh finalize
 
 RUN bootc container lint
 
@@ -79,6 +102,18 @@ LABEL containers.droidc.session="Phosh:GNOME" \
       containers.droidc.session.exec='["env","WLR_BACKENDS=wayland","phosh-session"]'
 
 FROM droidc-${DROIDC_SESSION_COMPAT} AS droidc
+
+# The bootc image's package list, for CI to keep as an artifact and diff
+# (--target package-list --output type=local). packages.txt is in
+# release_notes.py's format; signers.txt adds each package's signing key.
+FROM bootc AS package-list-build
+RUN mkdir /package-list && \
+    rpm -qa --qf '%{NAME} %{EPOCHNUM}:%{VERSION}-%{RELEASE}.%{ARCH}\n' | sort > /package-list/packages.txt && \
+    rpm -qa --qf '%{NAME}.%{ARCH} %|RSAHEADER?{%{RSAHEADER:pgpsig}}:{%|DSAHEADER?{%{DSAHEADER:pgpsig}}:{none}|}|\n' \
+        | sort > /package-list/signers.txt
+
+FROM scratch AS package-list
+COPY --from=package-list-build /package-list/ /
 
 # Last, so a build with no --target is the bootable image.
 FROM bootc

@@ -11,6 +11,8 @@
 # 3. dtbs_check an upstream SM8450 board, and prove the checker catches a
 #    broken tree.
 # 4. Boot the kernel in QEMU, directly and through UEFI, to a test init.
+#    On an aarch64 machine with a usable /dev/kvm (pass --device /dev/kvm
+#    to the container) QEMU runs under KVM; everywhere else it is TCG.
 # 5. Android boot images: header v4 boot and init_boot (the razr's GKI
 #    layout) and v2 with a DTB, unpacked again and compared; AVB footers
 #    and a verification-off vbmeta.
@@ -28,6 +30,14 @@ mkdir -p "${logs}"
 group() { echo "::group::$*"; }
 endgroup() { echo "::endgroup::"; }
 fail() { echo "::error::$*" >&2; exit 1; }
+
+# The kernel target is arm64 on every machine: an x86_64 box cross compiles,
+# an aarch64 box builds with its own gcc.
+if [[ "$(uname -m)" == aarch64 ]]; then
+    cross=""
+else
+    cross="aarch64-linux-gnu-"
+fi
 
 read -r ktag ksha kurl < <(grep -v '^#' "${here}/kernel.ref" | grep '^v')
 read -r _ ltag lsha lurl < <(grep '^lk2nd ' "${here}/kernel.ref")
@@ -107,7 +117,7 @@ rm -f "${dts}/pinniped-selftest.dts"
 endgroup
 
 group "Test init and initramfs"
-aarch64-linux-gnu-gcc -O2 -static -nostdlib -ffreestanding -fno-stack-protector \
+"${cross}gcc" -O2 -static -nostdlib -ffreestanding -fno-stack-protector \
     -mgeneral-regs-only -no-pie -Wl,--build-id=none -o "${work}/init" "${here}/init.c"
 file "${work}/init" | grep -q 'ARM aarch64' || fail "test init isn't aarch64"
 gcc -O2 -o "${work}/gen_init_cpio" usr/gen_init_cpio.c
@@ -121,16 +131,35 @@ endgroup
 
 marker=PINNIPED-BRINGUP-BOOT-OK
 append="console=ttyAMA0 rdinit=/init panic=-1"
+
+# KVM only works when the guest and the host are both arm64, and only if the
+# container was given /dev/kvm. Probe it with a guest that never starts
+# (-S): a working QEMU waits and is killed by timeout (124); a broken KVM
+# exits at once. TCG is the fallback and the x86_64 host's only choice.
+machine=(-M virt -cpu max)
+accel=tcg
+if [[ "$(uname -m)" == aarch64 && -c /dev/kvm ]]; then
+    rc=0
+    timeout 5 qemu-system-aarch64 -M virt,gic-version=host -cpu host -enable-kvm -smp 2 -m 256 \
+        -S -nographic -monitor none -serial none < /dev/null > /dev/null 2>&1 || rc=$?
+    if (( rc == 124 )); then
+        machine=(-M "virt,gic-version=host" -cpu host -enable-kvm)
+        accel=kvm
+    else
+        echo "::warning::/dev/kvm is there but QEMU can't use it (exit ${rc}), booting under TCG"
+    fi
+fi
+echo "QEMU acceleration: ${accel}"
 boot() {
     local name="$1"
     shift
     local log="${logs}/qemu-${name}.log"
-    timeout 900 qemu-system-aarch64 -M virt -cpu max -smp 2 -m 1024 \
+    timeout 900 qemu-system-aarch64 "${machine[@]}" -smp 2 -m 1024 \
         -nographic -no-reboot -monitor none -serial "file:${log}" \
         -kernel "${out}/arch/arm64/boot/Image" -initrd "${work}/initramfs.cpio" \
         -append "${append}" "$@" < /dev/null || true
     if grep -q "${marker}" "${log}"; then
-        echo "${name}: booted to init"
+        echo "${name}: booted to init (${accel})"
         grep -m1 'Linux version' "${log}" || true
     else
         tail -n 60 "${log}" || true

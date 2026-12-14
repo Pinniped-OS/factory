@@ -1,0 +1,33 @@
+# The Fedora Mobility SIG's Surface Copr (factory#86): the linux-surface
+# kernel, iptsd for IPTS touch and pen, and libwacom with linux-surface's
+# Surface tablet data. Built from LorbusChris/linux (branch copr-surface) and
+# LorbusChris/pocketblue-packages, x86_64 only.
+#
+# The signing key is vendored next to this file and pinned by fingerprint in
+# build_files/platforms/surface/10-kernel.sh:
+#   45B9 AD5D 4867 592C 8305  2413 FB97 7AED E96D 56F5, expires 2031-08-15
+# (https://download.copr.fedorainfracloud.org/results/@mobility/surface/pubkey.gpg)
+#
+# includepkgs is the whole allowlist: dnf can't see any other package here,
+# not as an install, a dependency or a replacement. priority makes the Copr
+# win over Fedora's builds of the same names even when Fedora's are newer,
+# which they usually are: the kernel follows linux-surface out of tree.
+# The scripts also install with --from-repo, and 90-checks.sh fails the build
+# if Fedora's kernel or libwacom got in anyway.
+# A missing repository fails the build rather than quietly falling back.
+#
+# Installed systems get the repository too, so `dnf` on a -surface system
+# sees the same packages from the same place. bootc images update as a whole
+# image, so a system picks up a newer kernel by updating the image.
+
+[copr:copr.fedorainfracloud.org:group_mobility:surface]
+name=Fedora Mobility SIG Copr: surface
+baseurl=https://download.copr.fedorainfracloud.org/results/@mobility/surface/fedora-$releasever-$basearch/
+type=rpm-md
+gpgcheck=1
+gpgkey=file:///usr/share/pinniped-os/rpm-gpg/RPM-GPG-KEY-copr-mobility-surface
+repo_gpgcheck=0
+enabled=1
+skip_if_unavailable=False
+priority=50
+includepkgs=kernel,kernel-core,kernel-modules,kernel-modules-core,kernel-modules-extra,iptsd,libwacom,libwacom-data,libwacom-utils

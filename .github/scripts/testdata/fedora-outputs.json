@@ -1,0 +1,1190 @@
+{
+ "matrix": {
+  "build": {
+   "include": [
+    {
+     "id": "monk",
+     "image": "monk",
+     "overlay": "",
+     "tag": "45",
+     "alias": "fedora",
+     "base": "fedora",
+     "pretty_name": "Monk",
+     "description": "Pinniped OS with no desktop: a terminal-only bootc image",
+     "base_image": "ghcr.io/pinniped-os/fedora-bootc",
+     "release": "45",
+     "base_digest": "@sha256:27650ded85a0319c30d8978a1c10c89084de07fbbb125f85bb054910be081244",
+     "registry": "ghcr.io/pinniped-os",
+     "session": "",
+     "session_compat": "none",
+     "publish": true,
+     "arch": "x86_64",
+     "platform": "linux/amd64",
+     "runner": "ubuntu-24.04"
+    },
+    {
+     "id": "monk",
+     "image": "monk",
+     "overlay": "",
+     "tag": "45",
+     "alias": "fedora",
+     "base": "fedora",
+     "pretty_name": "Monk",
+     "description": "Pinniped OS with no desktop: a terminal-only bootc image",
+     "base_image": "ghcr.io/pinniped-os/fedora-bootc",
+     "release": "45",
+     "base_digest": "@sha256:27650ded85a0319c30d8978a1c10c89084de07fbbb125f85bb054910be081244",
+     "registry": "ghcr.io/pinniped-os",
+     "session": "",
+     "session_compat": "none",
+     "publish": true,
+     "arch": "aarch64",
+     "platform": "linux/arm64",
+     "runner": "ubuntu-24.04-arm"
+    },
+    {
+     "id": "harbor",
+     "image": "harbor",
+     "overlay": "",
+     "tag": "45",
+     "alias": "fedora",
+     "base": "fedora",
+     "pretty_name": "Harbor",
+     "description": "Pinniped OS with the GNOME desktop",
+     "base_image": "ghcr.io/pinniped-os/fedora-bootc",
+     "release": "45",
+     "base_digest": "@sha256:27650ded85a0319c30d8978a1c10c89084de07fbbb125f85bb054910be081244",
+     "registry": "ghcr.io/pinniped-os",
+     "session": "",
+     "session_compat": "none",
+     "publish": true,
+     "arch": "x86_64",
+     "platform": "linux/amd64",
+     "runner": "ubuntu-24.04"
+    },
+    {
+     "id": "harbor",
+     "image": "harbor",
+     "overlay": "",
+     "tag": "45",
+     "alias": "fedora",
+     "base": "fedora",
+     "pretty_name": "Harbor",
+     "description": "Pinniped OS with the GNOME desktop",
+     "base_image": "ghcr.io/pinniped-os/fedora-bootc",
+     "release": "45",
+     "base_digest": "@sha256:27650ded85a0319c30d8978a1c10c89084de07fbbb125f85bb054910be081244",
+     "registry": "ghcr.io/pinniped-os",
+     "session": "",
+     "session_compat": "none",
+     "publish": true,
+     "arch": "aarch64",
+     "platform": "linux/arm64",
+     "runner": "ubuntu-24.04-arm"
+    },
+    {
+     "id": "hooded",
+     "image": "hooded",
+     "overlay": "",
+     "tag": "45",
+     "alias": "fedora",
+     "base": "fedora",
+     "pretty_name": "Hooded",
+     "description": "Pinniped OS with the Phosh mobile shell, for phones and small touch screens",
+     "base_image": "ghcr.io/pinniped-os/fedora-bootc",
+     "release": "45",
+     "base_digest": "@sha256:27650ded85a0319c30d8978a1c10c89084de07fbbb125f85bb054910be081244",
+     "registry": "ghcr.io/pinniped-os",
+     "session": "",
+     "session_compat": "none",
+     "publish": true,
+     "arch": "x86_64",
+     "platform": "linux/amd64",
+     "runner": "ubuntu-24.04"
+    },
+    {
+     "id": "hooded",
+     "image": "hooded",
+     "overlay": "",
+     "tag": "45",
+     "alias": "fedora",
+     "base": "fedora",
+     "pretty_name": "Hooded",
+     "description": "Pinniped OS with the Phosh mobile shell, for phones and small touch screens",
+     "base_image": "ghcr.io/pinniped-os/fedora-bootc",
+     "release": "45",
+     "base_digest": "@sha256:27650ded85a0319c30d8978a1c10c89084de07fbbb125f85bb054910be081244",
+     "registry": "ghcr.io/pinniped-os",
+     "session": "",
+     "session_compat": "none",
+     "publish": true,
+     "arch": "aarch64",
+     "platform": "linux/arm64",
+     "runner": "ubuntu-24.04-arm"
+    },
+    {
+     "id": "ribbon",
+     "image": "ribbon",
+     "overlay": "",
+     "tag": "45",
+     "alias": "fedora",
+     "base": "fedora",
+     "pretty_name": "Ribbon",
+     "description": "Pinniped OS with GNOME Mobile, GNOME Shell's phone and tablet shell",
+     "base_image": "ghcr.io/pinniped-os/fedora-bootc",
+     "release": "45",
+     "base_digest": "@sha256:27650ded85a0319c30d8978a1c10c89084de07fbbb125f85bb054910be081244",
+     "registry": "ghcr.io/pinniped-os",
+     "session": "",
+     "session_compat": "none",
+     "publish": true,
+     "arch": "x86_64",
+     "platform": "linux/amd64",
+     "runner": "ubuntu-24.04"
+    },
+    {
+     "id": "ribbon",
+     "image": "ribbon",
+     "overlay": "",
+     "tag": "45",
+     "alias": "fedora",
+     "base": "fedora",
+     "pretty_name": "Ribbon",
+     "description": "Pinniped OS with GNOME Mobile, GNOME Shell's phone and tablet shell",
+     "base_image": "ghcr.io/pinniped-os/fedora-bootc",
+     "release": "45",
+     "base_digest": "@sha256:27650ded85a0319c30d8978a1c10c89084de07fbbb125f85bb054910be081244",
+     "registry": "ghcr.io/pinniped-os",
+     "session": "",
+     "session_compat": "none",
+     "publish": true,
+     "arch": "aarch64",
+     "platform": "linux/arm64",
+     "runner": "ubuntu-24.04-arm"
+    },
+    {
+     "id": "ringed",
+     "image": "ringed",
+     "overlay": "",
+     "tag": "45",
+     "alias": "fedora",
+     "base": "fedora",
+     "pretty_name": "Ringed",
+     "description": "Pinniped OS with the KDE Plasma desktop",
+     "base_image": "ghcr.io/pinniped-os/fedora-bootc",
+     "release": "45",
+     "base_digest": "@sha256:27650ded85a0319c30d8978a1c10c89084de07fbbb125f85bb054910be081244",
+     "registry": "ghcr.io/pinniped-os",
+     "session": "",
+     "session_compat": "none",
+     "publish": true,
+     "arch": "x86_64",
+     "platform": "linux/amd64",
+     "runner": "ubuntu-24.04"
+    },
+    {
+     "id": "ringed",
+     "image": "ringed",
+     "overlay": "",
+     "tag": "45",
+     "alias": "fedora",
+     "base": "fedora",
+     "pretty_name": "Ringed",
+     "description": "Pinniped OS with the KDE Plasma desktop",
+     "base_image": "ghcr.io/pinniped-os/fedora-bootc",
+     "release": "45",
+     "base_digest": "@sha256:27650ded85a0319c30d8978a1c10c89084de07fbbb125f85bb054910be081244",
+     "registry": "ghcr.io/pinniped-os",
+     "session": "",
+     "session_compat": "none",
+     "publish": true,
+     "arch": "aarch64",
+     "platform": "linux/arm64",
+     "runner": "ubuntu-24.04-arm"
+    },
+    {
+     "id": "harp",
+     "image": "harp",
+     "overlay": "",
+     "tag": "45",
+     "alias": "fedora",
+     "base": "fedora",
+     "pretty_name": "Harp",
+     "description": "Pinniped OS with Plasma Mobile, for phones and tablets",
+     "base_image": "ghcr.io/pinniped-os/fedora-bootc",
+     "release": "45",
+     "base_digest": "@sha256:27650ded85a0319c30d8978a1c10c89084de07fbbb125f85bb054910be081244",
+     "registry": "ghcr.io/pinniped-os",
+     "session": "",
+     "session_compat": "none",
+     "publish": true,
+     "arch": "x86_64",
+     "platform": "linux/amd64",
+     "runner": "ubuntu-24.04"
+    },
+    {
+     "id": "harp",
+     "image": "harp",
+     "overlay": "",
+     "tag": "45",
+     "alias": "fedora",
+     "base": "fedora",
+     "pretty_name": "Harp",
+     "description": "Pinniped OS with Plasma Mobile, for phones and tablets",
+     "base_image": "ghcr.io/pinniped-os/fedora-bootc",
+     "release": "45",
+     "base_digest": "@sha256:27650ded85a0319c30d8978a1c10c89084de07fbbb125f85bb054910be081244",
+     "registry": "ghcr.io/pinniped-os",
+     "session": "",
+     "session_compat": "none",
+     "publish": true,
+     "arch": "aarch64",
+     "platform": "linux/arm64",
+     "runner": "ubuntu-24.04-arm"
+    },
+    {
+     "id": "elephant",
+     "image": "elephant",
+     "overlay": "",
+     "tag": "45",
+     "alias": "fedora",
+     "base": "fedora",
+     "pretty_name": "Elephant",
+     "description": "Pinniped OS with Plasma Bigscreen, for TVs",
+     "base_image": "ghcr.io/pinniped-os/fedora-bootc",
+     "release": "45",
+     "base_digest": "@sha256:27650ded85a0319c30d8978a1c10c89084de07fbbb125f85bb054910be081244",
+     "registry": "ghcr.io/pinniped-os",
+     "session": "",
+     "session_compat": "none",
+     "publish": true,
+     "arch": "x86_64",
+     "platform": "linux/amd64",
+     "runner": "ubuntu-24.04"
+    },
+    {
+     "id": "elephant",
+     "image": "elephant",
+     "overlay": "",
+     "tag": "45",
+     "alias": "fedora",
+     "base": "fedora",
+     "pretty_name": "Elephant",
+     "description": "Pinniped OS with Plasma Bigscreen, for TVs",
+     "base_image": "ghcr.io/pinniped-os/fedora-bootc",
+     "release": "45",
+     "base_digest": "@sha256:27650ded85a0319c30d8978a1c10c89084de07fbbb125f85bb054910be081244",
+     "registry": "ghcr.io/pinniped-os",
+     "session": "",
+     "session_compat": "none",
+     "publish": true,
+     "arch": "aarch64",
+     "platform": "linux/arm64",
+     "runner": "ubuntu-24.04-arm"
+    },
+    {
+     "id": "leopard",
+     "image": "leopard",
+     "overlay": "",
+     "tag": "45",
+     "alias": "fedora",
+     "base": "fedora",
+     "pretty_name": "Leopard",
+     "description": "Pinniped OS with a Steam game mode session on gamescope, for handhelds and TVs",
+     "base_image": "ghcr.io/pinniped-os/fedora-bootc",
+     "release": "45",
+     "base_digest": "@sha256:27650ded85a0319c30d8978a1c10c89084de07fbbb125f85bb054910be081244",
+     "registry": "ghcr.io/pinniped-os",
+     "session": "",
+     "session_compat": "none",
+     "publish": true,
+     "arch": "x86_64",
+     "platform": "linux/amd64",
+     "runner": "ubuntu-24.04"
+    },
+    {
+     "id": "leopard",
+     "image": "leopard",
+     "overlay": "",
+     "tag": "45",
+     "alias": "fedora",
+     "base": "fedora",
+     "pretty_name": "Leopard",
+     "description": "Pinniped OS with a Steam game mode session on gamescope, for handhelds and TVs",
+     "base_image": "ghcr.io/pinniped-os/fedora-bootc",
+     "release": "45",
+     "base_digest": "@sha256:27650ded85a0319c30d8978a1c10c89084de07fbbb125f85bb054910be081244",
+     "registry": "ghcr.io/pinniped-os",
+     "session": "",
+     "session_compat": "none",
+     "publish": true,
+     "arch": "aarch64",
+     "platform": "linux/arm64",
+     "runner": "ubuntu-24.04-arm"
+    },
+    {
+     "id": "monk-droidc",
+     "image": "monk",
+     "overlay": "droidc",
+     "tag": "45-droidc",
+     "alias": "fedora-droidc",
+     "base": "fedora",
+     "pretty_name": "Monk",
+     "description": "Pinniped OS Monk tuned for droidc and Selkie on Android",
+     "base_image": "ghcr.io/pinniped-os/fedora-bootc",
+     "release": "45",
+     "base_digest": "@sha256:27650ded85a0319c30d8978a1c10c89084de07fbbb125f85bb054910be081244",
+     "registry": "ghcr.io/pinniped-os",
+     "session": "none",
+     "session_compat": "none",
+     "publish": true,
+     "arch": "aarch64",
+     "platform": "linux/arm64",
+     "runner": "ubuntu-24.04-arm"
+    },
+    {
+     "id": "monk-droidc",
+     "image": "monk",
+     "overlay": "droidc",
+     "tag": "45-droidc",
+     "alias": "fedora-droidc",
+     "base": "fedora",
+     "pretty_name": "Monk",
+     "description": "Pinniped OS Monk tuned for droidc and Selkie on Android",
+     "base_image": "ghcr.io/pinniped-os/fedora-bootc",
+     "release": "45",
+     "base_digest": "@sha256:27650ded85a0319c30d8978a1c10c89084de07fbbb125f85bb054910be081244",
+     "registry": "ghcr.io/pinniped-os",
+     "session": "none",
+     "session_compat": "none",
+     "publish": true,
+     "arch": "x86_64",
+     "platform": "linux/amd64",
+     "runner": "ubuntu-24.04"
+    },
+    {
+     "id": "harbor-droidc",
+     "image": "harbor",
+     "overlay": "droidc",
+     "tag": "45-droidc",
+     "alias": "fedora-droidc",
+     "base": "fedora",
+     "pretty_name": "Harbor",
+     "description": "Pinniped OS Harbor (GNOME) tuned for droidc and Selkie on Android tablets",
+     "base_image": "ghcr.io/pinniped-os/fedora-bootc",
+     "release": "45",
+     "base_digest": "@sha256:27650ded85a0319c30d8978a1c10c89084de07fbbb125f85bb054910be081244",
+     "registry": "ghcr.io/pinniped-os",
+     "session": "screencast",
+     "session_compat": "none",
+     "publish": true,
+     "arch": "aarch64",
+     "platform": "linux/arm64",
+     "runner": "ubuntu-24.04-arm"
+    },
+    {
+     "id": "harbor-droidc",
+     "image": "harbor",
+     "overlay": "droidc",
+     "tag": "45-droidc",
+     "alias": "fedora-droidc",
+     "base": "fedora",
+     "pretty_name": "Harbor",
+     "description": "Pinniped OS Harbor (GNOME) tuned for droidc and Selkie on Android tablets",
+     "base_image": "ghcr.io/pinniped-os/fedora-bootc",
+     "release": "45",
+     "base_digest": "@sha256:27650ded85a0319c30d8978a1c10c89084de07fbbb125f85bb054910be081244",
+     "registry": "ghcr.io/pinniped-os",
+     "session": "screencast",
+     "session_compat": "none",
+     "publish": true,
+     "arch": "x86_64",
+     "platform": "linux/amd64",
+     "runner": "ubuntu-24.04"
+    },
+    {
+     "id": "hooded-droidc",
+     "image": "hooded",
+     "overlay": "droidc",
+     "tag": "45-droidc",
+     "alias": "fedora-droidc",
+     "base": "fedora",
+     "pretty_name": "Hooded",
+     "description": "Pinniped OS Hooded (Phosh) tuned for droidc and Selkie on Android phones",
+     "base_image": "ghcr.io/pinniped-os/fedora-bootc",
+     "release": "45",
+     "base_digest": "@sha256:27650ded85a0319c30d8978a1c10c89084de07fbbb125f85bb054910be081244",
+     "registry": "ghcr.io/pinniped-os",
+     "session": "wayland",
+     "session_compat": "phosh",
+     "publish": true,
+     "arch": "aarch64",
+     "platform": "linux/arm64",
+     "runner": "ubuntu-24.04-arm"
+    },
+    {
+     "id": "hooded-droidc",
+     "image": "hooded",
+     "overlay": "droidc",
+     "tag": "45-droidc",
+     "alias": "fedora-droidc",
+     "base": "fedora",
+     "pretty_name": "Hooded",
+     "description": "Pinniped OS Hooded (Phosh) tuned for droidc and Selkie on Android phones",
+     "base_image": "ghcr.io/pinniped-os/fedora-bootc",
+     "release": "45",
+     "base_digest": "@sha256:27650ded85a0319c30d8978a1c10c89084de07fbbb125f85bb054910be081244",
+     "registry": "ghcr.io/pinniped-os",
+     "session": "wayland",
+     "session_compat": "phosh",
+     "publish": true,
+     "arch": "x86_64",
+     "platform": "linux/amd64",
+     "runner": "ubuntu-24.04"
+    },
+    {
+     "id": "monk-rpi",
+     "image": "monk",
+     "overlay": "rpi",
+     "tag": "45-rpi",
+     "alias": "fedora-rpi",
+     "base": "fedora",
+     "pretty_name": "Monk",
+     "description": "Pinniped OS Monk for Raspberry Pi 4 and 5",
+     "base_image": "ghcr.io/pinniped-os/fedora-bootc",
+     "release": "45",
+     "base_digest": "@sha256:27650ded85a0319c30d8978a1c10c89084de07fbbb125f85bb054910be081244",
+     "registry": "ghcr.io/pinniped-os",
+     "session": "",
+     "session_compat": "none",
+     "publish": false,
+     "arch": "aarch64",
+     "platform": "linux/arm64",
+     "runner": "ubuntu-24.04-arm"
+    },
+    {
+     "id": "harbor-rpi",
+     "image": "harbor",
+     "overlay": "rpi",
+     "tag": "45-rpi",
+     "alias": "fedora-rpi",
+     "base": "fedora",
+     "pretty_name": "Harbor",
+     "description": "Pinniped OS Harbor for Raspberry Pi 4 and 5",
+     "base_image": "ghcr.io/pinniped-os/fedora-bootc",
+     "release": "45",
+     "base_digest": "@sha256:27650ded85a0319c30d8978a1c10c89084de07fbbb125f85bb054910be081244",
+     "registry": "ghcr.io/pinniped-os",
+     "session": "",
+     "session_compat": "none",
+     "publish": false,
+     "arch": "aarch64",
+     "platform": "linux/arm64",
+     "runner": "ubuntu-24.04-arm"
+    },
+    {
+     "id": "hooded-sdm845",
+     "image": "hooded",
+     "overlay": "sdm845",
+     "tag": "45-sdm845",
+     "alias": "fedora-sdm845",
+     "base": "fedora",
+     "pretty_name": "Hooded",
+     "description": "Pinniped OS Hooded (Phosh) for SDM845 phones: OnePlus 6, 6T and Poco F1",
+     "base_image": "ghcr.io/pinniped-os/fedora-bootc",
+     "release": "45",
+     "base_digest": "@sha256:27650ded85a0319c30d8978a1c10c89084de07fbbb125f85bb054910be081244",
+     "registry": "ghcr.io/pinniped-os",
+     "session": "",
+     "session_compat": "none",
+     "publish": true,
+     "arch": "aarch64",
+     "platform": "linux/arm64",
+     "runner": "ubuntu-24.04-arm"
+    },
+    {
+     "id": "harbor-surface",
+     "image": "harbor",
+     "overlay": "surface",
+     "tag": "45-surface",
+     "alias": "fedora-surface",
+     "base": "fedora",
+     "pretty_name": "Harbor",
+     "description": "Pinniped OS Harbor (GNOME) for Microsoft Surface tablets and laptops",
+     "base_image": "ghcr.io/pinniped-os/fedora-bootc",
+     "release": "45",
+     "base_digest": "@sha256:27650ded85a0319c30d8978a1c10c89084de07fbbb125f85bb054910be081244",
+     "registry": "ghcr.io/pinniped-os",
+     "session": "",
+     "session_compat": "none",
+     "publish": false,
+     "arch": "x86_64",
+     "platform": "linux/amd64",
+     "runner": "ubuntu-24.04"
+    },
+    {
+     "id": "ringed-surface",
+     "image": "ringed",
+     "overlay": "surface",
+     "tag": "45-surface",
+     "alias": "fedora-surface",
+     "base": "fedora",
+     "pretty_name": "Ringed",
+     "description": "Pinniped OS Ringed (KDE Plasma) for Microsoft Surface tablets and laptops",
+     "base_image": "ghcr.io/pinniped-os/fedora-bootc",
+     "release": "45",
+     "base_digest": "@sha256:27650ded85a0319c30d8978a1c10c89084de07fbbb125f85bb054910be081244",
+     "registry": "ghcr.io/pinniped-os",
+     "session": "",
+     "session_compat": "none",
+     "publish": false,
+     "arch": "x86_64",
+     "platform": "linux/amd64",
+     "runner": "ubuntu-24.04"
+    }
+   ]
+  },
+  "merge": {
+   "include": [
+    {
+     "id": "monk",
+     "image": "monk",
+     "overlay": "",
+     "tag": "45",
+     "alias": "fedora",
+     "base": "fedora",
+     "pretty_name": "Monk",
+     "description": "Pinniped OS with no desktop: a terminal-only bootc image",
+     "base_image": "ghcr.io/pinniped-os/fedora-bootc",
+     "release": "45",
+     "base_digest": "@sha256:27650ded85a0319c30d8978a1c10c89084de07fbbb125f85bb054910be081244",
+     "registry": "ghcr.io/pinniped-os",
+     "session": "",
+     "session_compat": "none",
+     "publish": true,
+     "arches": "x86_64 aarch64"
+    },
+    {
+     "id": "harbor",
+     "image": "harbor",
+     "overlay": "",
+     "tag": "45",
+     "alias": "fedora",
+     "base": "fedora",
+     "pretty_name": "Harbor",
+     "description": "Pinniped OS with the GNOME desktop",
+     "base_image": "ghcr.io/pinniped-os/fedora-bootc",
+     "release": "45",
+     "base_digest": "@sha256:27650ded85a0319c30d8978a1c10c89084de07fbbb125f85bb054910be081244",
+     "registry": "ghcr.io/pinniped-os",
+     "session": "",
+     "session_compat": "none",
+     "publish": true,
+     "arches": "x86_64 aarch64"
+    },
+    {
+     "id": "hooded",
+     "image": "hooded",
+     "overlay": "",
+     "tag": "45",
+     "alias": "fedora",
+     "base": "fedora",
+     "pretty_name": "Hooded",
+     "description": "Pinniped OS with the Phosh mobile shell, for phones and small touch screens",
+     "base_image": "ghcr.io/pinniped-os/fedora-bootc",
+     "release": "45",
+     "base_digest": "@sha256:27650ded85a0319c30d8978a1c10c89084de07fbbb125f85bb054910be081244",
+     "registry": "ghcr.io/pinniped-os",
+     "session": "",
+     "session_compat": "none",
+     "publish": true,
+     "arches": "x86_64 aarch64"
+    },
+    {
+     "id": "ribbon",
+     "image": "ribbon",
+     "overlay": "",
+     "tag": "45",
+     "alias": "fedora",
+     "base": "fedora",
+     "pretty_name": "Ribbon",
+     "description": "Pinniped OS with GNOME Mobile, GNOME Shell's phone and tablet shell",
+     "base_image": "ghcr.io/pinniped-os/fedora-bootc",
+     "release": "45",
+     "base_digest": "@sha256:27650ded85a0319c30d8978a1c10c89084de07fbbb125f85bb054910be081244",
+     "registry": "ghcr.io/pinniped-os",
+     "session": "",
+     "session_compat": "none",
+     "publish": true,
+     "arches": "x86_64 aarch64"
+    },
+    {
+     "id": "ringed",
+     "image": "ringed",
+     "overlay": "",
+     "tag": "45",
+     "alias": "fedora",
+     "base": "fedora",
+     "pretty_name": "Ringed",
+     "description": "Pinniped OS with the KDE Plasma desktop",
+     "base_image": "ghcr.io/pinniped-os/fedora-bootc",
+     "release": "45",
+     "base_digest": "@sha256:27650ded85a0319c30d8978a1c10c89084de07fbbb125f85bb054910be081244",
+     "registry": "ghcr.io/pinniped-os",
+     "session": "",
+     "session_compat": "none",
+     "publish": true,
+     "arches": "x86_64 aarch64"
+    },
+    {
+     "id": "harp",
+     "image": "harp",
+     "overlay": "",
+     "tag": "45",
+     "alias": "fedora",
+     "base": "fedora",
+     "pretty_name": "Harp",
+     "description": "Pinniped OS with Plasma Mobile, for phones and tablets",
+     "base_image": "ghcr.io/pinniped-os/fedora-bootc",
+     "release": "45",
+     "base_digest": "@sha256:27650ded85a0319c30d8978a1c10c89084de07fbbb125f85bb054910be081244",
+     "registry": "ghcr.io/pinniped-os",
+     "session": "",
+     "session_compat": "none",
+     "publish": true,
+     "arches": "x86_64 aarch64"
+    },
+    {
+     "id": "elephant",
+     "image": "elephant",
+     "overlay": "",
+     "tag": "45",
+     "alias": "fedora",
+     "base": "fedora",
+     "pretty_name": "Elephant",
+     "description": "Pinniped OS with Plasma Bigscreen, for TVs",
+     "base_image": "ghcr.io/pinniped-os/fedora-bootc",
+     "release": "45",
+     "base_digest": "@sha256:27650ded85a0319c30d8978a1c10c89084de07fbbb125f85bb054910be081244",
+     "registry": "ghcr.io/pinniped-os",
+     "session": "",
+     "session_compat": "none",
+     "publish": true,
+     "arches": "x86_64 aarch64"
+    },
+    {
+     "id": "leopard",
+     "image": "leopard",
+     "overlay": "",
+     "tag": "45",
+     "alias": "fedora",
+     "base": "fedora",
+     "pretty_name": "Leopard",
+     "description": "Pinniped OS with a Steam game mode session on gamescope, for handhelds and TVs",
+     "base_image": "ghcr.io/pinniped-os/fedora-bootc",
+     "release": "45",
+     "base_digest": "@sha256:27650ded85a0319c30d8978a1c10c89084de07fbbb125f85bb054910be081244",
+     "registry": "ghcr.io/pinniped-os",
+     "session": "",
+     "session_compat": "none",
+     "publish": true,
+     "arches": "x86_64 aarch64"
+    },
+    {
+     "id": "monk-droidc",
+     "image": "monk",
+     "overlay": "droidc",
+     "tag": "45-droidc",
+     "alias": "fedora-droidc",
+     "base": "fedora",
+     "pretty_name": "Monk",
+     "description": "Pinniped OS Monk tuned for droidc and Selkie on Android",
+     "base_image": "ghcr.io/pinniped-os/fedora-bootc",
+     "release": "45",
+     "base_digest": "@sha256:27650ded85a0319c30d8978a1c10c89084de07fbbb125f85bb054910be081244",
+     "registry": "ghcr.io/pinniped-os",
+     "session": "none",
+     "session_compat": "none",
+     "publish": true,
+     "arches": "aarch64 x86_64"
+    },
+    {
+     "id": "harbor-droidc",
+     "image": "harbor",
+     "overlay": "droidc",
+     "tag": "45-droidc",
+     "alias": "fedora-droidc",
+     "base": "fedora",
+     "pretty_name": "Harbor",
+     "description": "Pinniped OS Harbor (GNOME) tuned for droidc and Selkie on Android tablets",
+     "base_image": "ghcr.io/pinniped-os/fedora-bootc",
+     "release": "45",
+     "base_digest": "@sha256:27650ded85a0319c30d8978a1c10c89084de07fbbb125f85bb054910be081244",
+     "registry": "ghcr.io/pinniped-os",
+     "session": "screencast",
+     "session_compat": "none",
+     "publish": true,
+     "arches": "aarch64 x86_64"
+    },
+    {
+     "id": "hooded-droidc",
+     "image": "hooded",
+     "overlay": "droidc",
+     "tag": "45-droidc",
+     "alias": "fedora-droidc",
+     "base": "fedora",
+     "pretty_name": "Hooded",
+     "description": "Pinniped OS Hooded (Phosh) tuned for droidc and Selkie on Android phones",
+     "base_image": "ghcr.io/pinniped-os/fedora-bootc",
+     "release": "45",
+     "base_digest": "@sha256:27650ded85a0319c30d8978a1c10c89084de07fbbb125f85bb054910be081244",
+     "registry": "ghcr.io/pinniped-os",
+     "session": "wayland",
+     "session_compat": "phosh",
+     "publish": true,
+     "arches": "aarch64 x86_64"
+    },
+    {
+     "id": "hooded-sdm845",
+     "image": "hooded",
+     "overlay": "sdm845",
+     "tag": "45-sdm845",
+     "alias": "fedora-sdm845",
+     "base": "fedora",
+     "pretty_name": "Hooded",
+     "description": "Pinniped OS Hooded (Phosh) for SDM845 phones: OnePlus 6, 6T and Poco F1",
+     "base_image": "ghcr.io/pinniped-os/fedora-bootc",
+     "release": "45",
+     "base_digest": "@sha256:27650ded85a0319c30d8978a1c10c89084de07fbbb125f85bb054910be081244",
+     "registry": "ghcr.io/pinniped-os",
+     "session": "",
+     "session_compat": "none",
+     "publish": true,
+     "arches": "aarch64"
+    }
+   ]
+  }
+ },
+ "catalog": {
+  "schema": 1,
+  "source": "https://github.com/Pinniped-OS/factory",
+  "revision": null,
+  "registry": "ghcr.io/pinniped-os",
+  "release": "45",
+  "key": "https://raw.githubusercontent.com/Pinniped-OS/factory/main/keys/cosign.pub",
+  "images": [
+   {
+    "id": "monk",
+    "repo": "monk",
+    "tag": "45",
+    "ref": "ghcr.io/pinniped-os/monk:45",
+    "digest": null,
+    "base": "fedora",
+    "release": "45",
+    "aliases": [
+     "fedora"
+    ],
+    "pretty_name": "Monk",
+    "description": "Pinniped OS with no desktop: a terminal-only bootc image",
+    "platform": null,
+    "form_factors": [],
+    "any_device": true,
+    "arches": [
+     "x86_64",
+     "aarch64"
+    ],
+    "signed": true
+   },
+   {
+    "id": "harbor",
+    "repo": "harbor",
+    "tag": "45",
+    "ref": "ghcr.io/pinniped-os/harbor:45",
+    "digest": null,
+    "base": "fedora",
+    "release": "45",
+    "aliases": [
+     "fedora"
+    ],
+    "pretty_name": "Harbor",
+    "description": "Pinniped OS with the GNOME desktop",
+    "platform": null,
+    "form_factors": [
+     "foldable",
+     "tablet",
+     "desktop",
+     "xr",
+     "car"
+    ],
+    "any_device": false,
+    "arches": [
+     "x86_64",
+     "aarch64"
+    ],
+    "signed": true
+   },
+   {
+    "id": "hooded",
+    "repo": "hooded",
+    "tag": "45",
+    "ref": "ghcr.io/pinniped-os/hooded:45",
+    "digest": null,
+    "base": "fedora",
+    "release": "45",
+    "aliases": [
+     "fedora"
+    ],
+    "pretty_name": "Hooded",
+    "description": "Pinniped OS with the Phosh mobile shell, for phones and small touch screens",
+    "platform": null,
+    "form_factors": [
+     "phone",
+     "foldable"
+    ],
+    "any_device": false,
+    "arches": [
+     "x86_64",
+     "aarch64"
+    ],
+    "signed": true
+   },
+   {
+    "id": "ribbon",
+    "repo": "ribbon",
+    "tag": "45",
+    "ref": "ghcr.io/pinniped-os/ribbon:45",
+    "digest": null,
+    "base": "fedora",
+    "release": "45",
+    "aliases": [
+     "fedora"
+    ],
+    "pretty_name": "Ribbon",
+    "description": "Pinniped OS with GNOME Mobile, GNOME Shell's phone and tablet shell",
+    "platform": null,
+    "form_factors": [
+     "phone",
+     "tablet"
+    ],
+    "any_device": false,
+    "arches": [
+     "x86_64",
+     "aarch64"
+    ],
+    "signed": true
+   },
+   {
+    "id": "ringed",
+    "repo": "ringed",
+    "tag": "45",
+    "ref": "ghcr.io/pinniped-os/ringed:45",
+    "digest": null,
+    "base": "fedora",
+    "release": "45",
+    "aliases": [
+     "fedora"
+    ],
+    "pretty_name": "Ringed",
+    "description": "Pinniped OS with the KDE Plasma desktop",
+    "platform": null,
+    "form_factors": [
+     "desktop"
+    ],
+    "any_device": false,
+    "arches": [
+     "x86_64",
+     "aarch64"
+    ],
+    "signed": true
+   },
+   {
+    "id": "harp",
+    "repo": "harp",
+    "tag": "45",
+    "ref": "ghcr.io/pinniped-os/harp:45",
+    "digest": null,
+    "base": "fedora",
+    "release": "45",
+    "aliases": [
+     "fedora"
+    ],
+    "pretty_name": "Harp",
+    "description": "Pinniped OS with Plasma Mobile, for phones and tablets",
+    "platform": null,
+    "form_factors": [
+     "phone",
+     "tablet"
+    ],
+    "any_device": false,
+    "arches": [
+     "x86_64",
+     "aarch64"
+    ],
+    "signed": true
+   },
+   {
+    "id": "elephant",
+    "repo": "elephant",
+    "tag": "45",
+    "ref": "ghcr.io/pinniped-os/elephant:45",
+    "digest": null,
+    "base": "fedora",
+    "release": "45",
+    "aliases": [
+     "fedora"
+    ],
+    "pretty_name": "Elephant",
+    "description": "Pinniped OS with Plasma Bigscreen, for TVs",
+    "platform": null,
+    "form_factors": [
+     "tv"
+    ],
+    "any_device": false,
+    "arches": [
+     "x86_64",
+     "aarch64"
+    ],
+    "signed": true
+   },
+   {
+    "id": "leopard",
+    "repo": "leopard",
+    "tag": "45",
+    "ref": "ghcr.io/pinniped-os/leopard:45",
+    "digest": null,
+    "base": "fedora",
+    "release": "45",
+    "aliases": [
+     "fedora"
+    ],
+    "pretty_name": "Leopard",
+    "description": "Pinniped OS with a Steam game mode session on gamescope, for handhelds and TVs",
+    "platform": null,
+    "form_factors": [
+     "tv",
+     "desktop"
+    ],
+    "any_device": false,
+    "arches": [
+     "x86_64",
+     "aarch64"
+    ],
+    "signed": true
+   },
+   {
+    "id": "monk-droidc",
+    "repo": "monk",
+    "tag": "45-droidc",
+    "ref": "ghcr.io/pinniped-os/monk:45-droidc",
+    "digest": null,
+    "base": "fedora",
+    "release": "45",
+    "aliases": [
+     "fedora-droidc"
+    ],
+    "pretty_name": "Monk",
+    "description": "Pinniped OS Monk tuned for droidc and Selkie on Android",
+    "platform": "droidc",
+    "form_factors": [],
+    "any_device": true,
+    "arches": [
+     "aarch64",
+     "x86_64"
+    ],
+    "signed": true,
+    "session": "none"
+   },
+   {
+    "id": "harbor-droidc",
+    "repo": "harbor",
+    "tag": "45-droidc",
+    "ref": "ghcr.io/pinniped-os/harbor:45-droidc",
+    "digest": null,
+    "base": "fedora",
+    "release": "45",
+    "aliases": [
+     "fedora-droidc"
+    ],
+    "pretty_name": "Harbor",
+    "description": "Pinniped OS Harbor (GNOME) tuned for droidc and Selkie on Android tablets",
+    "platform": "droidc",
+    "form_factors": [
+     "foldable",
+     "tablet",
+     "desktop",
+     "xr",
+     "car"
+    ],
+    "any_device": false,
+    "arches": [
+     "aarch64",
+     "x86_64"
+    ],
+    "signed": true,
+    "session": "screencast"
+   },
+   {
+    "id": "hooded-droidc",
+    "repo": "hooded",
+    "tag": "45-droidc",
+    "ref": "ghcr.io/pinniped-os/hooded:45-droidc",
+    "digest": null,
+    "base": "fedora",
+    "release": "45",
+    "aliases": [
+     "fedora-droidc"
+    ],
+    "pretty_name": "Hooded",
+    "description": "Pinniped OS Hooded (Phosh) tuned for droidc and Selkie on Android phones",
+    "platform": "droidc",
+    "form_factors": [
+     "phone",
+     "foldable"
+    ],
+    "any_device": false,
+    "arches": [
+     "aarch64",
+     "x86_64"
+    ],
+    "signed": true,
+    "session": "wayland"
+   },
+   {
+    "id": "hooded-sdm845",
+    "repo": "hooded",
+    "tag": "45-sdm845",
+    "ref": "ghcr.io/pinniped-os/hooded:45-sdm845",
+    "digest": null,
+    "base": "fedora",
+    "release": "45",
+    "aliases": [
+     "fedora-sdm845"
+    ],
+    "pretty_name": "Hooded",
+    "description": "Pinniped OS Hooded (Phosh) for SDM845 phones: OnePlus 6, 6T and Poco F1",
+    "platform": "sdm845",
+    "form_factors": [
+     "phone",
+     "foldable"
+    ],
+    "any_device": false,
+    "arches": [
+     "aarch64"
+    ],
+    "signed": true
+   }
+  ]
+ },
+ "known_refs": [
+  "elephant:45",
+  "harbor:45",
+  "harbor:45-droidc",
+  "harbor:45-rpi",
+  "harbor:45-surface",
+  "harp:45",
+  "hooded:45",
+  "hooded:45-droidc",
+  "hooded:45-sdm845",
+  "leopard:45",
+  "monk:45",
+  "monk:45-droidc",
+  "monk:45-rpi",
+  "ribbon:45",
+  "ringed:45",
+  "ringed:45-surface"
+ ],
+ "packages": {
+  "monk": [
+   "ghcr.io/pinniped-os",
+   [
+    "45",
+    "45-droidc"
+   ],
+   [
+    "45",
+    "45-droidc",
+    "fedora",
+    "fedora-droidc"
+   ]
+  ],
+  "harbor": [
+   "ghcr.io/pinniped-os",
+   [
+    "45",
+    "45-droidc"
+   ],
+   [
+    "45",
+    "45-droidc",
+    "fedora",
+    "fedora-droidc"
+   ]
+  ],
+  "hooded": [
+   "ghcr.io/pinniped-os",
+   [
+    "45",
+    "45-droidc",
+    "45-sdm845"
+   ],
+   [
+    "45",
+    "45-droidc",
+    "45-sdm845",
+    "fedora",
+    "fedora-droidc",
+    "fedora-sdm845"
+   ]
+  ],
+  "ribbon": [
+   "ghcr.io/pinniped-os",
+   [
+    "45"
+   ],
+   [
+    "45",
+    "fedora"
+   ]
+  ],
+  "ringed": [
+   "ghcr.io/pinniped-os",
+   [
+    "45"
+   ],
+   [
+    "45",
+    "fedora"
+   ]
+  ],
+  "harp": [
+   "ghcr.io/pinniped-os",
+   [
+    "45"
+   ],
+   [
+    "45",
+    "fedora"
+   ]
+  ],
+  "elephant": [
+   "ghcr.io/pinniped-os",
+   [
+    "45"
+   ],
+   [
+    "45",
+    "fedora"
+   ]
+  ],
+  "leopard": [
+   "ghcr.io/pinniped-os",
+   [
+    "45"
+   ],
+   [
+    "45",
+    "fedora"
+   ]
+  ]
+ }
+}

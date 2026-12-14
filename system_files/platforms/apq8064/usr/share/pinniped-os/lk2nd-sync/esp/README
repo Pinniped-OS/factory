@@ -1,0 +1,15 @@
+Settings for lk2nd-sync when bootc writes its boot entries to an ESP
+(factory#335). Not installed in any image yet (#259, the TouchPad layout).
+
+bootc's composefs backend writes the kernel, initramfs and BLS entries to a
+vfat ESP and leaves the ext2 /boot empty. Copy these files to switch
+lk2nd-sync from /boot to the ESP, mounted at /efi:
+
+  lk2nd-sync.conf                     -> /etc/pinniped-os/lk2nd-sync.conf
+  pinniped-lk2nd-sync-entries.path.d  -> /etc/systemd/system/
+  pinniped-lk2nd-sync-entries.service.d
+  pinniped-lk2nd-sync.service.d
+
+If the ESP is mounted somewhere else, change bls_dir, PathChanged= and
+RequiresMountsFor= together. tests/test_lk2nd_sync.py checks that they agree.
+The ext2 partition lk2nd reads stays at /boot (extlinux_dir).

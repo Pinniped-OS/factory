@@ -1,0 +1,25 @@
+{
+  "id": "example-sdm845-phone",
+  "description": "Placeholder for a Snapdragon 845 phone booted through lk2nd from the boot partition. Not a real unit.",
+  "substrate": "hardware",
+  "example": true,
+  "hold": true,
+  "hold_reason": "Example entry. Copy it to a private catalogue and fill it in for a real unit.",
+  "boot_chain": ["pbl", "xbl", "abl", "lk2nd", "linux"],
+  "power": {"method": "manual", "notes": "Hold power for 10 seconds to force off."},
+  "recovery": {
+    "mode": "fastboot",
+    "entry": "From off, hold volume down and power until the fastboot screen shows.",
+    "notes": "EDL (9008) is the last resort and stays manual."
+  },
+  "console": {
+    "kind": "usb-serial-gadget",
+    "nonce_channels": ["serial", "kmsg", "tty1"],
+    "notes": "Serial over the USB gadget once Linux is up; nothing earlier."
+  },
+  "flash": {"tool": "fastboot", "allowed_partitions": ["boot", "dtbo", "userdata"]},
+  "forbidden_partitions": ["vbmeta*", "devcfg", "hyp", "keymaster", "cmnlib*", "aop", "bluetooth", "dsp", "modem", "misc", "frp"],
+  "backups_verified": {"verified": false, "date": null, "notes": "Back up every partition, then read the copies back, before setting this."},
+  "account_locks": {"checked": false, "locks": []},
+  "notes": "Fields are placeholders."
+}

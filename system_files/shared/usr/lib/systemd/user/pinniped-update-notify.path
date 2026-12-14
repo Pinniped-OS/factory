@@ -1,0 +1,11 @@
+[Unit]
+Description=Watch for a staged Pinniped OS update
+Documentation=https://github.com/Pinniped-OS/factory/blob/main/docs/updates.md
+PartOf=graphical-session.target
+
+[Path]
+PathChanged=/run/pinniped-os/staged-update.json
+Unit=pinniped-update-notify.service
+
+[Install]
+WantedBy=graphical-session.target

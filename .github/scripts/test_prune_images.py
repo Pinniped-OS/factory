@@ -2,11 +2,14 @@
 
 import argparse
 import hashlib
+import http.client
 import io
 import json
 import os
+import socket
 import subprocess
 import unittest
+import urllib.error
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from unittest.mock import patch
@@ -312,6 +315,118 @@ class Packages(unittest.TestCase):
                     patch("sys.stderr", new_callable=io.StringIO):
                 prune_images.main(argv)
 
+
+
+class Response:
+    def __init__(self, body=b"{}", headers=None):
+        self.body, self.headers = body, headers or {}
+
+    def read(self):
+        return self.body
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        return False
+
+
+def http_error(code, retry_after=None):
+    headers = {"Retry-After": retry_after} if retry_after else {}
+    return urllib.error.HTTPError("https://x/y", code, "err", headers, io.BytesIO())
+
+
+class Retry(unittest.TestCase):
+    """_request retries reads that fail transiently, with the sleep patched."""
+
+    def run_request(self, outcomes, method="GET"):
+        """Returns (result or exception, urlopen calls, sleeps)."""
+        sleeps = []
+        with patch.object(prune_images.urllib.request, "urlopen", side_effect=outcomes) as urlopen, \
+                patch.object(prune_images.time, "sleep", sleeps.append), \
+                patch("sys.stdout", new_callable=io.StringIO):
+            try:
+                result = prune_images._request("https://x/y?q=1", method=method)
+            except Exception as e:  # noqa: BLE001
+                result = e
+        return result, urlopen.call_count, sleeps
+
+    def test_transient_failures_are_retried_with_backoff(self):
+        for failure in (socket.timeout("The read operation timed out"),
+                        urllib.error.URLError("connection refused"),
+                        ConnectionResetError(),
+                        http.client.IncompleteRead(b"x"),
+                        http_error(429), http_error(500), http_error(503)):
+            with self.subTest(failure=failure):
+                result, calls, sleeps = self.run_request([failure, failure, Response(b"ok")])
+                self.assertEqual(result[0], b"ok")
+                self.assertEqual((calls, sleeps), (3, [1, 2]))
+
+    def test_gives_up_after_the_attempts_and_raises_the_last_error(self):
+        result, calls, sleeps = self.run_request([socket.timeout("timed out")] * 10)
+        self.assertIsInstance(result, socket.timeout)
+        self.assertEqual((calls, sleeps), (prune_images.ATTEMPTS, [1, 2, 4]))
+
+    def test_other_client_errors_are_not_retried(self):
+        for code in (400, 401, 403, 404):
+            with self.subTest(code=code):
+                result, calls, sleeps = self.run_request([http_error(code), Response()])
+                self.assertEqual(result.code, code)
+                self.assertEqual((calls, sleeps), (1, []))
+
+    def test_retry_after_is_honoured_and_capped(self):
+        _, _, sleeps = self.run_request([http_error(429, "7"), http_error(503, "86400"), Response()])
+        self.assertEqual(sleeps, [7, prune_images.MAX_WAIT])
+        _, _, sleeps = self.run_request([http_error(503, "Wed, 21 Oct 2026 07:28:00 GMT"), Response()])
+        self.assertEqual(sleeps, [1])
+
+    def test_delete_is_not_retried(self):
+        for failure in (socket.timeout("timed out"), http_error(503)):
+            with self.subTest(failure=failure):
+                result, calls, sleeps = self.run_request([failure, Response()], method="DELETE")
+                self.assertIs(result, failure)
+                self.assertEqual((calls, sleeps), (1, []))
+
+    def test_registry_get_retries_and_still_renews_the_token_on_401(self):
+        with patch.object(prune_images.Registry, "_token", return_value="old"):
+            client = prune_images.Registry("ghcr.io", "pinniped-os/monk")
+        calls = []
+
+        def urlopen(req, timeout):
+            calls.append(req.get_header("Authorization"))
+            if len(calls) == 1:
+                raise socket.timeout("timed out")
+            if len(calls) == 2:
+                raise http_error(401)
+            return Response(b"ok")
+        with patch.object(prune_images.urllib.request, "urlopen", urlopen), \
+                patch.object(prune_images.Registry, "_token", return_value="new"), \
+                patch.object(prune_images.time, "sleep"), \
+                patch("sys.stdout", new_callable=io.StringIO):
+            body, _ = client._get("https://ghcr.io/v2/x")
+        self.assertEqual(body, b"ok")
+        self.assertEqual(calls, ["Bearer old", "Bearer old", "Bearer new"])
+
+    def test_package_that_keeps_timing_out_deletes_nothing(self):
+        p = Package()
+        p.image("now", ["45"], age_days=1)
+        deleted = []
+        registry = FakeRegistry(p)
+
+        def tags():
+            return prune_images._request("https://ghcr.io/v2/x/tags/list")[0]
+        registry.tags = tags
+        args = argparse.Namespace(delete=True, max_age_days=90, keep=1, max_delete=1000, org="")
+        with patch.object(prune_images, "list_versions", return_value=p.versions), \
+                patch.object(prune_images, "Registry", registry), \
+                patch.object(prune_images, "delete_version", lambda *a: deleted.append(a)), \
+                patch.object(prune_images.urllib.request, "urlopen", side_effect=socket.timeout("timed out")), \
+                patch.object(prune_images.time, "sleep"), \
+                patch("sys.stdout", new_callable=io.StringIO) as out:
+            ok = prune_images.prune_package("monk", "ghcr.io/pinniped-os", {"45"}, {"45"}, args, "t", "a", [])
+        self.assertFalse(ok)
+        self.assertEqual(deleted, [])
+        self.assertIn("timed out; deleting nothing", out.getvalue())
 
 
 class FakeRegistry:

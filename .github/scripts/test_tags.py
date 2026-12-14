@@ -4,6 +4,7 @@ import tomllib
 import unittest
 from pathlib import Path
 
+import images
 import tags
 from tags import TagError, alias_tag, check, dated_tag, release_tag
 
@@ -66,10 +67,8 @@ class ImagesToml(unittest.TestCase):
 
     def test_every_entry(self):
         data = tomllib.loads((ROOT / "images.toml").read_text())
-        defaults = data["defaults"]
         seen = {}
-        for name, image in data["images"].items():
-            cfg = {**defaults, **image}
+        for name, cfg in images.entries(data):
             base, release = cfg["base"], str(cfg["release"])
             overlay = cfg.get("platform", "")
             repo = cfg.get("repo", name)
@@ -80,10 +79,8 @@ class ImagesToml(unittest.TestCase):
 
     def test_published_fedora_tags_still_built(self):
         data = tomllib.loads((ROOT / "images.toml").read_text())
-        defaults = data["defaults"]
         refs = set()
-        for name, image in data["images"].items():
-            cfg = {**defaults, **image}
+        for name, cfg in images.entries(data):
             if cfg.get("publish", True):
                 refs.add(f"{cfg.get('repo', name)}:{release_tag(cfg['base'], str(cfg['release']), cfg.get('platform', ''))}")
         for ref in ("monk:45", "harbor:45", "hooded:45", "monk:45-droidc", "harbor:45-droidc", "hooded:45-droidc"):

@@ -7,11 +7,70 @@ fail() { echo "check failed: $*" >&2; exit 1; }
 [[ -x /usr/share/homebrew/.linuxbrew/Homebrew/bin/brew ]] || fail "no Homebrew seed"
 [[ -L /usr/share/homebrew/.linuxbrew/bin/brew ]] || fail "no brew link in the Homebrew seed"
 [[ -x /usr/libexec/pinniped-os/brew-setup ]] || fail "no brew-setup"
+# What would make the seed, or the dnf history, differ between two builds.
+brew_git=/usr/share/homebrew/.linuxbrew/Homebrew/.git
+packs=("${brew_git}"/objects/pack/*.pack)
+[[ ${#packs[@]} == 1 && -f "${packs[0]}" ]] || fail "the Homebrew seed should have exactly one git pack"
+for path in logs FETCH_HEAD objects/info/commit-graph objects/info/commit-graphs; do
+    [[ ! -e "${brew_git}/${path}" ]] || fail "the Homebrew seed has .git/${path}"
+done
+history=/usr/lib/sysimage/libdnf5/transaction_history.sqlite
+[[ -f "${history}" ]] || fail "no dnf history database, so dnf history would fail"
+[[ ! -e "${history}-wal" && ! -e "${history}-shm" ]] || fail "the dnf history wasn't reset"
 systemctl is-enabled --quiet pinniped-brew-setup.service || fail "pinniped-brew-setup.service is not enabled"
 command -v flatpak >/dev/null || fail "flatpak is missing from the shared base"
 [[ -r /usr/share/flatpak/remotes.d/flathub.flatpakrepo ]] || fail "no Flathub remote file"
 [[ -x /usr/libexec/pinniped-os/flathub-setup ]] || fail "no flathub-setup"
 systemctl is-enabled --quiet pinniped-flathub-setup.service || fail "pinniped-flathub-setup.service is not enabled"
+
+# Once images are signed, the image must check their signatures in a way
+# bootc switch --enforce-container-sigpolicy accepts.
+if [[ -f "${CTX:-/ctx}/keys/cosign.pub" ]]; then
+    python3 "${CTX:-/ctx}/build_files/check-signing.py"
+    cmp -s "${CTX:-/ctx}/keys/cosign.pub" /etc/pki/containers/pinniped-os.pub \
+        || fail "/etc/pki/containers/pinniped-os.pub is not keys/cosign.pub"
+fi
+
+# After a bootc rollback, automatic updates must not stage the image the
+# user rolled back from (#235, docs/updates.md).
+guard=/usr/libexec/pinniped-os/update-guard
+[[ -x "${guard}" ]] || fail "no ${guard}"
+python3 -c 'import ast, sys; ast.parse(open(sys.argv[1]).read())' "${guard}" \
+    || fail "${guard} is not valid Python"
+command -v skopeo >/dev/null || fail "skopeo is missing; ${guard} asks the registry with it"
+systemctl is-enabled --quiet pinniped-update-guard.service \
+    || fail "pinniped-update-guard.service is not enabled"
+grep -qx "ExecCondition=${guard} check" \
+    /usr/lib/systemd/system/bootc-fetch-apply-updates.service.d/20-pinniped-rollback-pause.conf \
+    || fail "bootc-fetch-apply-updates.service does not run ${guard} check as its ExecCondition"
+
+# A staged update is announced: login message and desktop notification
+# (#234, docs/updates.md).
+notify=/usr/libexec/pinniped-os/update-notify
+[[ -x "${notify}" ]] || fail "no ${notify}"
+python3 -c 'import ast, sys; ast.parse(open(sys.argv[1]).read())' "${notify}" \
+    || fail "${notify} is not valid Python"
+command -v notify-send >/dev/null || fail "notify-send is missing; ${notify} notifies with it"
+systemctl is-enabled --quiet pinniped-update-staged.path \
+    || fail "pinniped-update-staged.path is not enabled"
+for unit in pinniped-update-notify.path pinniped-update-notify.service; do
+    systemctl --global is-enabled --quiet "${unit}" || fail "user unit ${unit} is not enabled"
+done
+grep -qx "ExecStartPost=-/usr/bin/systemctl start --no-block pinniped-update-staged.service" \
+    /usr/lib/systemd/system/bootc-fetch-apply-updates.service.d/30-pinniped-staged-notice.conf \
+    || fail "bootc-fetch-apply-updates.service does not record the staged update"
+
+# The fastfetch preset shows the Pinniped mark (#238). fastfetch is in the shared
+# package list; these are the files it reads.
+preset=/usr/share/fastfetch/presets/pinniped.jsonc
+logo=/usr/share/pinniped-os/fastfetch-logo.txt
+command -v fastfetch >/dev/null || fail "fastfetch is missing from the shared base"
+[[ -r "${preset}" ]] || fail "no ${preset}"
+[[ -r "${logo}" ]] || fail "no ${logo}"
+grep -q "\"source\": \"${logo}\"" "${preset}" || fail "${preset} does not use ${logo}"
+[[ "$(readlink -f /etc/xdg/fastfetch/config.jsonc)" == "${preset}" ]] \
+    || fail "/etc/xdg/fastfetch/config.jsonc is not the Pinniped preset"
+grep -q '^PRETTY_NAME="Pinniped OS ' /usr/lib/os-release || fail "PRETTY_NAME does not start with Pinniped OS"
 
 for tool in fd file gcc gh git jq make node npm python3 rg ssh unzip zstd; do
     command -v "${tool}" >/dev/null || fail "${tool} is missing from the shared base"
@@ -26,6 +85,14 @@ for loc in de_DE.utf8 es_ES.utf8 ja_JP.utf8 pt_BR.utf8 zh_CN.utf8; do
     locale -a | grep -qx "${loc}" || fail "locale ${loc} is missing"
 done
 
+if [[ "${IMAGE_NAME}" == harbor || "${IMAGE_NAME}" == hooded || "${IMAGE_NAME}" == ribbon ]]; then
+    systemctl is-enabled --quiet bootc-fetch-apply-updates.timer \
+        || fail "bootc-fetch-apply-updates.timer is not enabled"
+    rpm -q bazaar >/dev/null || fail "bazaar is not installed"
+    [[ ! -e /etc/yum.repos.d/pinniped-bazaar.repo ]] || fail "the Bazaar Copr repo file was left in the image"
+    python3 "${CTX:-/ctx}/build_files/check-gtk-desktop.py" "${IMAGE_NAME}"
+fi
+
 if [[ "${IMAGE_NAME}" == hooded ]]; then
     python3 "${CTX:-/ctx}/build_files/check-wallpapers.py"
     [[ "$(readlink -f /etc/systemd/system/display-manager.service)" == /usr/lib/systemd/system/phrog.service ]] \
@@ -34,6 +101,19 @@ if [[ "${IMAGE_NAME}" == hooded ]]; then
         if systemctl is-enabled --quiet "${service}"; then
             fail "${service} must not be enabled"
         fi
+    done
+    # greetd takes tty1. A console started there too holds the display, and
+    # phoc fails with "Device or resource busy". Fedora enables kmsconvt@tty1
+    # by preset, so phrog.service must replace it and any other console enabled
+    # on that VT.
+    phrog_unit="$(systemctl cat phrog.service)" || fail "systemctl cat phrog.service failed"
+    consoles="$(find /etc/systemd/system /usr/lib/systemd/system \
+        -path '*.wants/*@tty1.service' -printf '%f\n')"
+    for unit in kmsconvt@tty1.service ${consoles}; do
+        for key in Conflicts After; do
+            grep -qE "^${key}=(.*[[:space:]])?${unit}([[:space:]]|$)" <<< "${phrog_unit}" \
+                || fail "phrog.service lacks ${key}=${unit}, which would share tty1 with it"
+        done
     done
     for pkg in gdm gnome-shell; do
         if rpm -q "${pkg}" >/dev/null 2>&1; then
@@ -68,6 +148,8 @@ try:
         raise ValueError("phrog.service must specify one greetd config")
     with open(configs[0], "rb") as f:
         config = tomllib.load(f)
+    if config["terminal"]["vt"] != 1:
+        raise ValueError("greetd must use tty1, the VT phrog.service takes from the console")
     greeter = shlex.split(config["default_session"]["command"])
     if not greeter or Path(greeter[0]).name != "phrog-greetd-session":
         raise ValueError("greetd must start phrog-greetd-session")

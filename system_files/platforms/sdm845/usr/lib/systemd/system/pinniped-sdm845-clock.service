@@ -1,0 +1,21 @@
+# The RTC can't be set on these phones, so restore the clock from the offset
+# saved in /var at boot, before anything stamps files or logs, and save it
+# again at shutdown.
+[Unit]
+Description=Restore the clock from the RTC and the saved offset
+DefaultDependencies=no
+RequiresMountsFor=/var/lib
+After=local-fs.target
+Before=time-set.target sysinit.target shutdown.target
+Wants=time-set.target
+Conflicts=shutdown.target
+ConditionPathExists=/sys/class/rtc/rtc0/since_epoch
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/libexec/pinniped-os/sdm845-clock restore
+ExecStop=/usr/libexec/pinniped-os/sdm845-clock save
+
+[Install]
+WantedBy=sysinit.target

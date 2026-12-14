@@ -64,6 +64,26 @@ class PackageDiff(unittest.TestCase):
         self.assertIn("No merged pull requests.", notes.render_notes([], []))
 
 
+class InventoryPlatform(unittest.TestCase):
+    def test_prefers_x86_64_and_falls_back_to_aarch64(self):
+        self.assertEqual(notes.inventory_platform({"id": "a", "arches": "x86_64 aarch64"}), "linux/amd64")
+        # hooded:45-sdm845 is aarch64 only.
+        self.assertEqual(notes.inventory_platform({"id": "b", "arches": "aarch64"}), "linux/arm64")
+        with self.assertRaises(ValueError):
+            notes.inventory_platform({"id": "c", "arches": "riscv64"})
+
+    def test_package_list_asks_docker_for_that_platform(self):
+        seen = []
+
+        def fake_command(*args):
+            seen.append(args)
+            return "pkg 0:1-1.aarch64\n"
+
+        with patch.object(notes, "command", side_effect=fake_command):
+            notes.package_list("ghcr.io/test/hooded:45-sdm845", "linux/arm64")
+        self.assertEqual(seen[0][seen[0].index("--platform") + 1], "linux/arm64")
+
+
 class GenerateNotes(unittest.TestCase):
     def test_reads_published_tags_and_updates_existing_release(self):
         entry = {"id": "monk-droidc", "registry": "ghcr.io/test", "image": "monk",

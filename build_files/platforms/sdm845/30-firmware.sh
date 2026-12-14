@@ -9,7 +9,8 @@
 set -euo pipefail
 
 dnf -y install droid-juicer
-systemctl enable droid-juicer.service pinniped-sdm845-remoteproc.service
+systemctl enable droid-juicer.service pinniped-sdm845-firmware-names.service \
+    pinniped-sdm845-remoteproc.service
 
 # droid-juicer reads its per-device config from the package; a stale copy in
 # /etc would shadow it.

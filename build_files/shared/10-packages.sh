@@ -2,15 +2,19 @@
 # Packages every Pinniped OS image carries on top of fedora-bootc: the
 # everyday shell tools and a developer toolset, on Monk, Harbor, Hooded and
 # every overlay alike. Anything else comes from Homebrew, Flatpak or
-# distrobox. The full shared layer is tracked in factory#10.
+# distrobox. The full shared layer is tracked in factory#10. libnotify's
+# notify-send shows the "update ready" notification (docs/updates.md).
 set -euo pipefail
 
-dnf -y install \
+# Refresh metadata when the shared stage runs, even with a warm DNF mount.
+dnf --refresh -y install \
     bash-completion \
     distrobox \
+    fastfetch \
     flatpak \
     fwupd \
     htop \
+    libnotify \
     tmux \
     vim-enhanced \
     \

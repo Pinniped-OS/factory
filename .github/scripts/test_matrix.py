@@ -48,6 +48,19 @@ class SessionCompat(unittest.TestCase):
         self.assertTrue(all(entry["arch"] == "aarch64" and not entry["publish"] for entry in rpi))
         self.assertFalse(any(entry["overlay"] == "rpi" for entry in merge))
 
+    def test_surface_builds_only_on_x86_64_without_publishing(self):
+        result = self.run_matrix((ROOT / "images.toml").read_text())
+        self.assertEqual(result.returncode, 0, result.stderr)
+        lines = result.stdout.splitlines()
+        build = json.loads(lines[0].removeprefix("build="))["include"]
+        merge = json.loads(lines[1].removeprefix("merge="))["include"]
+        surface = [entry for entry in build if entry["overlay"] == "surface"]
+        self.assertEqual({entry["id"] for entry in surface}, {"harbor-surface", "ringed-surface"})
+        self.assertEqual(len(surface), 2)
+        self.assertEqual({entry["tag"] for entry in surface}, {"45-surface"})
+        self.assertTrue(all(entry["arch"] == "x86_64" and not entry["publish"] for entry in surface))
+        self.assertFalse(any(entry["overlay"] == "surface" for entry in merge))
+
 
 if __name__ == "__main__":
     unittest.main()

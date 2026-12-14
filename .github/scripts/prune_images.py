@@ -40,11 +40,13 @@ import argparse
 import base64
 import contextlib
 import hashlib
+import http.client
 import io
 import json
 import os
 import re
 import sys
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -74,6 +76,10 @@ MIN_AGE_DAYS = 7
 MIN_KEEP = 1
 
 FETCH_WORKERS = 16
+
+# Reads (GET, HEAD) are retried on timeouts, connection errors, 429 and 5xx.
+ATTEMPTS = 4
+MAX_WAIT = 30  # seconds, also the cap on a server's Retry-After
 
 
 class PlanError(RuntimeError):
@@ -243,10 +249,36 @@ def execute(result, delete):
 # --- GitHub and registry I/O -------------------------------------------------
 
 
+def _wait(attempt, error):
+    """Seconds to wait after failed attempt number `attempt`: Retry-After, else 1, 2, 4."""
+    retry_after = error.headers.get("Retry-After") if isinstance(error, urllib.error.HTTPError) else None
+    try:
+        wait = float(retry_after) if retry_after else 2 ** (attempt - 1)
+    except ValueError:  # an HTTP date: fall back to the backoff
+        wait = 2 ** (attempt - 1)
+    return min(max(wait, 0), MAX_WAIT)
+
+
 def _request(url, headers=None, method="GET", data=None):
-    req = urllib.request.Request(url, headers=headers or {}, method=method, data=data)
-    with urllib.request.urlopen(req, timeout=60) as response:
-        return response.read(), response.headers
+    # Only idempotent reads are retried. A DELETE that timed out may or may
+    # not have happened, and a retry would then see a 404, so it is not retried.
+    attempts = ATTEMPTS if method in ("GET", "HEAD") else 1
+    for attempt in range(1, attempts + 1):
+        req = urllib.request.Request(url, headers=headers or {}, method=method, data=data)
+        try:
+            with urllib.request.urlopen(req, timeout=60) as response:
+                return response.read(), response.headers
+        except urllib.error.HTTPError as e:
+            if e.code != 429 and e.code < 500 or attempt == attempts:
+                raise
+            error = e
+        except (OSError, http.client.HTTPException) as e:  # timeouts, URLError, resets, short reads
+            if attempt == attempts:
+                raise
+            error = e
+        wait = _wait(attempt, error)
+        print(f"::warning::{method} {url.split('?')[0]}: {error}; retrying in {wait:g}s ({attempt}/{attempts - 1})")
+        time.sleep(wait)
 
 
 def _next_link(headers):
@@ -382,7 +414,7 @@ def prune_package(repo, registry, streams, required, args, token, actor, summary
             manifests = dict(zip([v.digest for v in versions], fetched))
         cutoff = datetime.now(timezone.utc) - timedelta(days=args.max_age_days)
         result = plan(versions, manifests, streams, required, cutoff, args.keep)
-    except (PlanError, OSError, KeyError, ValueError) as e:
+    except (PlanError, OSError, http.client.HTTPException, KeyError, ValueError) as e:
         print(f"::error::{registry}/{repo}: {e}; deleting nothing")
         print("::endgroup::")
         summary.append(f"| {repo} | - | - | aborted: {e} |")

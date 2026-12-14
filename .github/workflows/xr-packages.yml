@@ -1,0 +1,54 @@
+name: XR packages
+
+# Checks that the XR packages in build_files/harbor/xr-packages.txt still
+# resolve on the Fedora release Harbor is built from, on x86_64 and aarch64.
+# Nothing is installed or built, and nothing is published. It runs weekly, on
+# demand, and on pull requests that touch the list or this check, so it never
+# slows the image builds. XR is not shipped yet (docs/variants.md).
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - build_files/harbor/xr-packages.txt
+      - .github/scripts/check-xr-packages.sh
+      - .github/workflows/xr-packages.yml
+      - images.toml
+  schedule:
+    - cron: "20 6 * * 1" # weekly, to catch Fedora dropping or renaming a package
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions: {}
+
+jobs:
+  resolve:
+    name: Resolve the XR packages on Fedora
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      # The base image and release come from images.toml, by tag: the check
+      # is about what the Fedora repositories carry today, not the digest
+      # the builds are pinned to.
+      - name: Read the Fedora base from images.toml
+        id: base
+        run: |
+          python3 -c 'import tomllib
+          d = tomllib.load(open("images.toml", "rb"))["defaults"]
+          print("image=" + d["base_image"] + ":" + d["release"])' >> "$GITHUB_OUTPUT"
+
+      - name: Resolve the packages on x86_64 and aarch64
+        env:
+          IMAGE: ${{ steps.base.outputs.image }}
+        run: |
+          docker run --rm -v "${PWD}:/w:ro" "${IMAGE}" \
+            bash /w/.github/scripts/check-xr-packages.sh

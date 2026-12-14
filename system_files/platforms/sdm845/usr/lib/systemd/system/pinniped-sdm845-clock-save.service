@@ -1,0 +1,7 @@
+[Unit]
+Description=Save the offset between the clock and the RTC
+ConditionPathExists=/sys/class/rtc/rtc0/since_epoch
+
+[Service]
+Type=oneshot
+ExecStart=/usr/libexec/pinniped-os/sdm845-clock save

@@ -19,6 +19,7 @@ import tomllib
 from datetime import datetime, timezone
 from pathlib import Path
 
+import images as imagestoml
 import tags
 
 SCHEMA = 1
@@ -32,8 +33,11 @@ def build(data: dict, digests: dict, revision: str | None) -> dict:
     defaults = data["defaults"]
     entries = data["images"]
     images = []
-    for name, image in entries.items():
-        cfg = {**defaults, **image}
+    try:
+        resolved = list(imagestoml.entries(data))
+    except imagestoml.ConfigError as e:
+        sys.exit(str(e))
+    for name, cfg in resolved:
         # Built and tested in CI but never pushed (images.toml), so not offered.
         if not cfg.get("publish", True):
             continue
@@ -77,6 +81,10 @@ def build(data: dict, digests: dict, revision: str | None) -> dict:
         }
         if platform == "droidc":
             entry["session"] = cfg.get("session", "none")
+        # Additive (schema 1): only set on images still being proven, such as
+        # the Debian lane's, so Fedora entries are unchanged.
+        if cfg.get("experimental"):
+            entry["experimental"] = True
         images.append(entry)
     return {
         "schema": SCHEMA,

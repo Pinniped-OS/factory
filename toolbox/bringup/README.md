@@ -3,9 +3,17 @@
 `ghcr.io/pinniped-os/bringup:45` is a Fedora 45 toolbox image for porting
 phones and boards to Pinniped OS. Run it on your desktop with distrobox or
 toolbox; it is not an OS image and isn't in `images.toml` or the catalog.
-It is x86_64 only for now.
+The tag is multi-arch, x86_64 and aarch64, so it also runs on an Asahi Mac, an
+Ampere desktop or a Snapdragon X laptop.
 
-It has the arm64 cross toolchains (GCC and LLVM, plus Rust and bindgen),
+The kernel target is arm64 on both. On x86_64 the toolbox cross compiles
+(`gcc-aarch64-linux-gnu`) and runs arm64 tools under qemu-user; on aarch64 it
+builds natively and runs x86_64 tools under qemu-user (`qemu-x86_64-static`).
+QEMU boots arm64 guests under TCG on x86_64, and under KVM on aarch64 when the
+container can open `/dev/kvm` (distrobox and toolbox share the host's `/dev`).
+
+It has the arm64 toolchains (cross GCC on x86_64, native GCC on aarch64, LLVM
+on both, plus Rust and bindgen),
 everything a kernel build needs, `dtc` and the dt-schema tools for
 `dtbs_check`, `b4` and `git send-email`, Android boot tools (`mkbootimg`,
 `unpack_bootimg`, `avbtool`, `adb`, `fastboot`, sparse and super image
@@ -74,7 +82,8 @@ and never writes to it.
 ## How it is tested
 
 `.github/workflows/bringup.yml` runs on every pull request and in the merge
-queue, as part of **CI passed**:
+queue, as part of **CI passed**, on a native x86_64 runner and a native aarch64
+runner (`ubuntu-24.04-arm`), with the same two scripts on both:
 
 - `tests/smoke.sh`: every tool, no Claude Code in the image, a user's first
   login (Homebrew, ccache, host setup), and the documented Claude Code
@@ -85,8 +94,12 @@ queue, as part of **CI passed**:
   UEFI, Android boot image v2 and v4 round trips with AVB footers, sparse and
   super images, and an lk2nd build.
 
-On `main` it pushes `:45` and `:45-YYYYMMDD` and signs them with the
-factory key.
+The QEMU boots use KVM when an aarch64 runner has `/dev/kvm`, and say which
+they used in the log.
+
+On `main` each architecture is pushed by digest after its tests pass, then
+joined into one multi-arch `:45` and `:45-YYYYMMDD`, signed with the factory
+key.
 
 Build and test it locally from the repo root:
 

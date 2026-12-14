@@ -1,0 +1,18 @@
+# droid-juicer writes the phone's firmware under sdm845-mainline's names;
+# upstream device trees (Fedora's kernel) ask for linux-firmware's names.
+# Link them under both before anything loads them: the DSPs and IPA
+# (pinniped-sdm845-remoteproc), Bluetooth, and the GPU's zap shader, which
+# loads when the greeter first opens the GPU (factory#214).
+[Unit]
+Description=Link the SDM845 phone firmware under the upstream device-tree names
+After=droid-juicer.service
+Before=pinniped-sdm845-remoteproc.service bluetooth.service display-manager.service
+RequiresMountsFor=/var/lib/firmware-extract
+ConditionPathExists=/var/lib/firmware-extract/qcom
+
+[Service]
+Type=oneshot
+ExecStart=/usr/libexec/pinniped-os/sdm845-firmware-names
+
+[Install]
+WantedBy=multi-user.target

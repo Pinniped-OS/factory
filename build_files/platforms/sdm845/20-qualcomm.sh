@@ -5,13 +5,16 @@
 set -euo pipefail
 
 # Fedora: the QRTR bus, remote storage and file servers the modem and DSPs ask
-# for, slot handling for ABL, and the generic Adreno and WCN3990 firmware.
+# for, slot handling for ABL, NFC userspace and diagnostic tools, and the
+# generic Adreno and WCN3990 firmware.
 dnf -y install \
     qrtr \
     rmtfs \
     tqftpserv \
     pd-mapper \
     qbootctl \
+    neard \
+    neard-tools \
     qcom-firmware \
     atheros-firmware
 
@@ -65,3 +68,6 @@ systemctl enable "q6voiced@$(systemd-escape oneplus,enchilada).service"
 # The UCM profiles set the mixer; a saved ALSA state from another boot would
 # fight them.
 systemctl mask alsa-state.service alsa-restore.service
+
+# The RTC can't be set, so keep the clock as an offset from it in /var.
+systemctl enable pinniped-sdm845-clock.service pinniped-sdm845-clock-save.timer

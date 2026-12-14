@@ -3,6 +3,12 @@
 # is committed. Without the key this does nothing, so unsigned builds keep
 # working.
 #
+# policy.json gets a default of "reject", with every containers/image
+# transport accepting anything it isn't told otherwise about, so other
+# registries and local images work as before. bootc switch
+# --enforce-container-sigpolicy refuses to run while the top-level default
+# is insecureAcceptAnything, even with our scoped rule in place (factory#199).
+#
 # ROOT, SCOPE and PUB let CI test this against a scratch directory and a
 # local registry.
 set -euo pipefail
@@ -28,18 +34,37 @@ docker:
 YAML
 
 # Add our scope to the distribution's policy.json, keeping its other rules.
+# Fedora 45 ships it as /usr/share/containers/policy.json; /etc overrides it.
 command -v python3 >/dev/null || dnf5 -y install python3
-POLICY="${ROOT}/etc/containers/policy.json" SCOPE="${SCOPE}" PUB="${PUB}" python3 - <<'PY'
+POLICY="${ROOT}/etc/containers/policy.json" BASE_POLICY="${ROOT}/usr/share/containers/policy.json" \
+    SCOPE="${SCOPE}" PUB="${PUB}" python3 - <<'PY'
 import json, os
 
 path = os.environ["POLICY"]
-try:
-    with open(path) as f:
-        policy = json.load(f)
-except FileNotFoundError:
-    policy = {"default": [{"type": "insecureAcceptAnything"}]}
+policy = {"default": [{"type": "insecureAcceptAnything"}]}
+for candidate in (path, os.environ["BASE_POLICY"]):
+    try:
+        with open(candidate) as f:
+            policy = json.load(f)
+        break
+    except FileNotFoundError:
+        continue
 
-policy.setdefault("transports", {}).setdefault("docker", {})[os.environ["SCOPE"]] = [
+ACCEPT = [{"type": "insecureAcceptAnything"}]
+# Every transport containers/image registers (alltransports); "atomic" is
+# its OpenShift transport. A transport's "" scope applies to everything in
+# it that no longer scope matches.
+TRANSPORTS = (
+    "atomic", "containers-storage", "dir", "docker", "docker-archive",
+    "docker-daemon", "oci", "oci-archive", "sif", "tarball",
+)
+transports = policy.setdefault("transports", {})
+if policy.get("default") == ACCEPT:
+    for name in TRANSPORTS:
+        transports.setdefault(name, {}).setdefault("", ACCEPT)
+    policy["default"] = [{"type": "reject"}]
+
+transports.setdefault("docker", {})[os.environ["SCOPE"]] = [
     {
         "type": "sigstoreSigned",
         "keyPath": os.environ["PUB"],

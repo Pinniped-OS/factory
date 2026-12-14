@@ -1,0 +1,16 @@
+# Bazaar, the Flatpak app store on Harbor and Hooded. Fedora 45 doesn't ship
+# it (factory#194), so it comes from the Universal Blue packages Copr
+# (https://copr.fedorainfracloud.org/coprs/ublue-os/packages/). build_files/
+# gtk-bazaar.sh installs this file for the install only and removes it again.
+# includepkgs keeps the Copr from replacing any Fedora package.
+
+[copr:copr.fedorainfracloud.org:ublue-os:packages]
+name=Universal Blue packages Copr (bazaar only)
+baseurl=https://download.copr.fedorainfracloud.org/results/ublue-os/packages/fedora-$releasever-$basearch/
+type=rpm-md
+gpgcheck=1
+gpgkey=https://download.copr.fedorainfracloud.org/results/ublue-os/packages/pubkey.gpg
+repo_gpgcheck=0
+enabled=1
+skip_if_unavailable=False
+includepkgs=bazaar

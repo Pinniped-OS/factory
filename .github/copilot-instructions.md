@@ -1,7 +1,7 @@
 # Copilot instructions for the Pinniped OS factory
 
-The factory builds the Pinniped OS bootc images (Monk, Harbor, Ringed, Hooded,
-Harp, Elephant, Leopard and their platform overlays) and publishes them to
+The factory builds the Pinniped OS bootc images (Monk, Harbor, Ribbon, Ringed,
+Hooded, Harp, Elephant, Leopard and their platform overlays) and publishes them to
 `ghcr.io/pinniped-os`. Read `README.md`, `docs/tags.md` and `docs/variants.md`
 before changing what an image contains or how it is tagged.
 
@@ -12,7 +12,7 @@ before changing what an image contains or how it is tagged.
   workflow.
 - `Containerfile` plus `build_files/` build the images: `shared/` for every
   image, one folder per variant, `platforms/<name>/` for overlays such as
-  `droidc`, `sdm845` and `rpi`. `build_files/checks.sh` and each variant's
+  `droidc`, `sdm845`, `rpi` and `surface`. `build_files/checks.sh` and each variant's
   checks script fail the build when an image is wrong.
 - `system_files/` is copied into the image as is.
 - `tests/` holds shell tests that run in CI; `.github/scripts/` holds the

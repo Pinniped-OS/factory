@@ -1,0 +1,17 @@
+{
+  "id": "example-sd-board",
+  "description": "Placeholder for a single-board computer that boots from an SD card through U-Boot. Not a real unit.",
+  "substrate": "hardware",
+  "example": true,
+  "hold": true,
+  "hold_reason": "Example entry. Copy it to a private catalogue and fill it in for a real unit.",
+  "boot_chain": ["boot-rom", "u-boot", "grub", "linux"],
+  "power": {"method": "smart-plug"},
+  "recovery": {"mode": "sd-card", "entry": "Power off and swap the SD card for a known-good one."},
+  "console": {"kind": "uart", "nonce_channels": ["serial", "kmsg"], "notes": "3.3 V UART at 115200 baud. No display attached."},
+  "flash": {"tool": "none", "allowed_partitions": []},
+  "forbidden_partitions": [],
+  "backups_verified": {"verified": false, "date": null},
+  "account_locks": {"checked": true, "locks": []},
+  "notes": "The card is written on the host by hand, outside flash.py."
+}

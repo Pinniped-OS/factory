@@ -1,0 +1,4 @@
+# The screen and the PL011 serial port of QEMU's virt machine (and many
+# boards), where the CI boot test reads the boot log. The last console= is
+# /dev/console.
+kargs = ["console=tty0", "console=ttyAMA0,115200n8"]

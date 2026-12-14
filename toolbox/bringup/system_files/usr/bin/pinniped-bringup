@@ -3,7 +3,7 @@
 #
 #   pinniped-bringup doctor       check the toolbox's tools and USB access
 #   pinniped-bringup host-setup   print the host commands for fastboot over USB
-#   pinniped-bringup kmake ARGS   make for an arm64 kernel, cross, with ccache
+#   pinniped-bringup kmake ARGS   make for an arm64 kernel with ccache (cross on x86_64)
 #   pinniped-bringup version      which toolbox build this is
 #
 # Nothing here flashes, unlocks or writes to a phone.
@@ -27,8 +27,11 @@ kmake() {
                 -j"${jobs}" "$@"
             ;;
         gcc)
-            exec make ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- \
-                CC="ccache aarch64-linux-gnu-gcc" HOSTCC="ccache gcc" -j"${jobs}" "$@"
+            # Cross compile on x86_64; an aarch64 machine's gcc is native.
+            local cross=aarch64-linux-gnu-
+            [[ "$(uname -m)" == aarch64 ]] && cross=
+            exec make ARCH=arm64 CROSS_COMPILE="${cross}" \
+                CC="ccache ${cross}gcc" HOSTCC="ccache gcc" -j"${jobs}" "$@"
             ;;
         *)
             echo "PINNIPED_TOOLCHAIN must be llvm or gcc" >&2

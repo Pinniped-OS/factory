@@ -1,0 +1,3 @@
+# Probing these AT ports reopens the rpmsg channel and recreates the ports.
+# ModemManager uses QMI over QRTR on SDM845.
+ACTION!="remove", SUBSYSTEM=="wwan", KERNEL=="wwan*at*", ENV{ID_MM_PORT_IGNORE}="1"
