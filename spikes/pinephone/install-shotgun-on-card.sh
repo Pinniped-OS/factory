@@ -1,0 +1,47 @@
+#!/usr/bin/env bash
+# Puts pinephone-shotgun onto a PinePhone Phosh card that was written before it
+# existed, with the card's root partition mounted on this computer. Writes three
+# things on the card and nothing else: the script and a state directory under
+# var/lib/pinephone-shotgun, the service's unit file in the deployment's /etc,
+# and the symlink that enables it. It uses the card's own bash, so the script
+# needs no execute label; files made here inherit their folder's SELinux label,
+# and the labels are printed. factory#251.
+#
+#   sudo install-shotgun-on-card.sh /run/media/USER/root
+set -euo pipefail
+
+root="${1:?usage: install-shotgun-on-card.sh MOUNTED-ROOT-PARTITION}"
+here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+script="${here}/phosh/pinephone-shotgun"
+[[ -s "${script}" ]] || { echo "no ${script}" >&2; exit 1; }
+
+shopt -s nullglob
+deploys=("${root}"/ostree/deploy/default/deploy/*.0)
+((${#deploys[@]} == 1)) || { echo "expected one deployment in ${root}/ostree/deploy/default/deploy, found ${#deploys[@]}" >&2; exit 1; }
+deploy="${deploys[0]}"
+var="${root}/ostree/deploy/default/var"
+[[ -f "${deploy}/usr/share/pinniped-os/pinephone-kernel" ]] || { echo "not a PinePhone card: no pinephone-kernel marker" >&2; exit 1; }
+[[ -d "${deploy}/etc/systemd/system/graphical.target.wants" && -d "${var}/lib" ]] || { echo "unexpected card layout" >&2; exit 1; }
+
+install -d "${var}/lib/pinephone-shotgun"
+install -m 0755 "${script}" "${var}/lib/pinephone-shotgun/pinephone-shotgun"
+cat > "${deploy}/etc/systemd/system/pinephone-shotgun.service" <<'UNIT'
+[Unit]
+Description=Dump the PinePhone's hardware state and run experiments, to the card (factory#251; copied onto the card)
+ConditionPathExists=!/var/lib/pinephone-shotgun/disable
+After=multi-user.target pinephone-usb-gadget.service phrog.service
+
+[Service]
+Type=exec
+ExecStart=/usr/bin/bash /var/lib/pinephone-shotgun/pinephone-shotgun
+TimeoutStopSec=20
+
+[Install]
+WantedBy=graphical.target
+UNIT
+chmod 0644 "${deploy}/etc/systemd/system/pinephone-shotgun.service"
+ln -sfn /etc/systemd/system/pinephone-shotgun.service "${deploy}/etc/systemd/system/graphical.target.wants/pinephone-shotgun.service"
+sync
+echo "installed on ${deploy##*/}"
+ls -lZ "${var}/lib/pinephone-shotgun/pinephone-shotgun" "${deploy}/etc/systemd/system/pinephone-shotgun.service" "${deploy}/etc/systemd/system/graphical.target.wants/pinephone-shotgun.service"
+ls -ldZ "${var}/lib" "${deploy}/etc/systemd/system"
