@@ -149,19 +149,31 @@ log in as `pinniped`). The options let you skip the host-key question: a new
 card makes new keys. This is for test cards: anyone who can plug in a cable can
 log in.
 
-**It did not work on the one PinePhone tried (2026-12-13).** The phone's side
-was fine: the gadget bound the A64's USB controller (`musb-hdrc.2.auto`), `usb0`
-existed, and sshd listened on `172.16.42.1`. The computer never saw a USB
-device, and on the phone `/sys/class/udc/*/state` stayed `not attached` and the
-controller's `mode` stayed `a_wait_vrise` (it behaves as a host waiting for
-power). The computer's port did power the phone (battery draw fell from 557 mA
-to 84 mA with the cable in). A USB dongle in the port did nothing, which proves
-little: the device tree gives host mode no VBUS supply. The PinePhone's USB-C
-port is managed by an ANX7688 chip that this kernel has no driver for; that is
-the lead, not a finding. The phone is not known to work on any other kernel.
-The controller's register dump was not at the top-level debugfs path I gave
-(`/sys/kernel/debug/musb-hdrc.2.auto/regdump`); the kernel source puts it under
-`usb/`, which the next card (below) looks at. I had the path wrong.
+**It works once the OTG port's host controllers are out of the way (tested
+2026-12-13, one PinePhone).** The cause was not the ANX7688 chip. The device tree
+enables `ehci0` and `ohci0` (`usb@1c1a000`, `usb@1c1a400`), which share the OTG
+port's PHY with the gadget controller. When their drivers load, the kernel logs
+`phy ... Changing dr_mode to 1` (host): the PHY then reports `USB` and
+`USB-HOST` together, forces the ID line low, and the controller waits for power as
+a host (`mode` `a_wait_vrise`, UDC `not attached`, DevCtl `0x19`). With
+`modprobe.blacklist=ehci_platform,ohci_platform` on the kernel command line the
+gadget reached `configured`, mode `b_peripheral`, `USB-HOST=0`, and the computer
+saw `Pinniped OS` (`1d6b:0104`) with an Ethernet adapter and `ttyACM0`. Booting
+a device tree with only `usb@1c1a000` and `usb@1c1a400` set to `disabled`
+(through `kexec`) gave the same result with no blacklist, and the second pair
+(`usb@1c1b000`, `usb@1c1b400`, which I believe is the modem's) loaded normally.
+So the fix is those two device-tree nodes, which belongs in the kernel package;
+the blacklist also removes the second pair and is only for test cards.
+
+Two more things were needed on the phone's side. NetworkManager's own udev rule
+(`85-nm-unmanaged.rules`) marks every gadget interface unmanaged, so `usb0` never
+got an address until `86-pinephone-usb.rules` set `NM_UNMANAGED=0` for it. And
+unbinding the USB controller (`musb-sunxi`) or the PHY oopses the kernel in
+`devm_usb_phy_release` (7.3.0): do not do it.
+
+Earlier wrong turns, kept so nobody repeats them: the controller's register dump is
+at `/sys/kernel/debug/usb/musb-hdrc.2.auto/regdump`, and the computer's port did
+power the phone throughout (battery draw fell from 557 mA to 84 mA).
 
 The USB-C port also supports DisplayPort output but, as far as the Pine64 wiki
 says, no JTAG. The other way in without moving the card is the headphone jack's
@@ -262,11 +274,28 @@ It needs:
   clock, the reset's polarity or order against Bluetooth's enable (PL4), the 1.8 V
   rail, or the hardware. The battery was healthy (69%, 3.86 V under load).
 - No Bluetooth adapter and no modem appeared.
+- Wi-Fi, Bluetooth and the modem were chased further over USB SSH (2026-12-13):
+  - A device tree with `post-power-on-delay-ms = <400>` and
+    `clocks = <&rtc 1>` (`ext_clock`) on the power sequencer, loaded with `kexec`,
+    changed nothing: the init attempt took 1.6 s instead of 77 ms and still found
+    no chip. DIP switch 2 in both positions, and all six switches flipped, gave the
+    same.
+  - Bluetooth's serial device binds `hci_uart_h5`, the enable line (PL4) is high,
+    and no `hci0` appears or error is logged.
+  - The modem power-on sequence from eg25-manager (reset and power key asserted
+    200 ms, reset released, power key released after 1 s; lines PB3 power key,
+    PC4 reset, PH9 status) left the status line low and nothing on USB, with the
+    switches in both positions. The active levels and any modem supply switch were
+    not in the sources read, so the polarity is an assumption.
+  - All three radios silent in every state tried points at the board (or at
+    something not in the device tree); a different known-good OS or unit would
+    settle it.
 
 ## Not verified (read this first)
 
-- Wi-Fi, Bluetooth, the modem and USB data. All four failed on this phone;
-  whether the board or the software is at fault is not known.
+- Wi-Fi, Bluetooth and the modem. All three failed on this phone in every
+  state tried; whether the board or the software is at fault is not known. USB
+  data is fixed (see above), tested on this one phone only.
 - Audio, suspend, charging and the cameras.
 - Tow-Boot's USB disk and microSD buttons.
 - Writing the backup back to the eMMC.
