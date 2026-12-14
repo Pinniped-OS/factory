@@ -310,6 +310,11 @@ It needs:
     that rail at 3.3 V (chip IO-select `VDIO_33` is tied to 3.3 V) still found no
     chip: `mmc2: Failed to initialize a non-removable card`; the same with a 400 ms
     post-reset delay added also found none.
+  - **Volume keys: kernel gap, nothing in the image.** The live device tree has
+    `Volume Up` (KEY_VOLUMEUP, 0x30d40 uV) and `Volume Down` (KEY_VOLUMEDOWN,
+    0x61a80 uV) on `lradc@1c21800` with the right compatible, but the kernel ships
+    no `sun4i_lradc_keys` driver (`CONFIG_KEYBOARD_SUN4I_LRADC` is not built; it is
+    already in the #249 audit). Passed to the kernel package owner.
   - Wi-Fi and Bluetooth stay silent with the switches up; the Wi-Fi power
     sequencer (PL2) matches the 1.2 device tree in the kernel source. Cause open.
 
