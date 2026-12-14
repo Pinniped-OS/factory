@@ -7,8 +7,9 @@
 # command, shotgun.log is the timeline, steps.log is what was started (the last
 # line is where a hang happened).
 #
-# Phases: dump (read-only), usb (reload the USB controller, try modes; stops at
-# the first step that leaves the gadget attached), wifi (rebind only the Wi-Fi
+# Phases: dump (read-only), usb (take the host controllers off the USB PHY, reload
+# the USB controller, force the ID line; stops at the first step that leaves the
+# gadget attached), wifi (rebind only the Wi-Fi
 # SDIO host 1c10000.mmc, with the Bluetooth enable line PL4 held high or low).
 # The experiment phases run only on an Allwinner A64. Nothing writes to the eMMC
 # (1c11000.mmc) or the card (1c0f000.mmc); devices are named by address and the
@@ -108,26 +109,29 @@ mount_debugfs() { mountpoint -q "${DBG}" 2>/dev/null || mount -t debugfs none "$
 
 # dynamic debug on for the drivers this is about; the exact failing command and
 # error code of the SDIO probe and the USB controller's choices are in there.
-ddbg() {
+ddbg() { # SPEC...: dynamic debug on for these (the exact failing command and error code)
     local f="${DBG}/dynamic_debug/control" spec
     [[ -w "${f}" ]] || { log "no dynamic debug"; return; }
-    for spec in 'file drivers/mmc/core/* +p' 'file drivers/mmc/host/sunxi-mmc.c +p' \
-        'file drivers/usb/musb/* +p' 'file drivers/phy/allwinner/* +p' \
-        'file drivers/extcon/* +p' 'file drivers/power/supply/axp20x* +p' \
-        'file drivers/usb/gadget/udc/core.c +p' 'file drivers/usb/gadget/configfs.c +p'; do
-        echo "${spec}" > "${f}" 2>/dev/null
-    done
-    log "dynamic debug on"
+    for spec in "$@"; do echo "${spec}" > "${f}" 2>/dev/null; done
+    log "dynamic debug on: $*"
 }
+# Not drivers/mmc/core/core.c or sunxi-mmc.c: they print every command of the
+# root card too and flood the kernel log.
 
-phy_iscr() {
-    python3 -I - <<'PY' 2>&1
-import mmap, os, struct
-fd = os.open("/dev/mem", os.O_RDONLY | os.O_SYNC)
-m = mmap.mmap(fd, 0x1000, mmap.MAP_SHARED, mmap.PROT_READ, offset=0x1c19000)
+ISCR_PY='
+import mmap, os, struct, sys
+rw = len(sys.argv) > 1
+fd = os.open("/dev/mem", (os.O_RDWR if rw else os.O_RDONLY) | os.O_SYNC)
+m = mmap.mmap(fd, 0x1000, mmap.MAP_SHARED, mmap.PROT_READ | (mmap.PROT_WRITE if rw else 0), offset=0x1c19000)
+if rw:
+    v = struct.unpack_from("<I", m, 0x400)[0]
+    new = (v & ~(3 << 14)) | (3 << 14)   # ISCR bits 15:14 = ID forced high
+    struct.pack_into("<I", m, 0x400, new)
 print("phy_ctrl 0x1c19400..: " + " ".join("%08x" % struct.unpack_from("<I", m, 0x400 + 4 * i)[0] for i in range(5)))
-PY
-}
+'
+phy_iscr() { python3 -I -c "${ISCR_PY}" 2>&1 | tail -1; }
+phy_iscr_force_id_high() { python3 -I -c "${ISCR_PY}" write 2>&1 | tail -1; }
+devctl() { grep -h -m1 DevCtl "${DBG}"/usb/musb-hdrc.*/regdump 2>/dev/null | tr -s ' '; }
 
 # ---------------------------------------------------------------- dump
 
@@ -183,8 +187,8 @@ phase_dump() {
         grab sensors sh -c 'ls /sys/bus/iio/devices; for d in /sys/bus/iio/devices/*; do cat $d/name; done'
         grab i2c sh -c 'ls -l /sys/bus/i2c/devices /sys/bus/rsb/devices /sys/bus/serdev/devices /sys/bus/sdio/devices /sys/bus/mmc/devices 2>&1'
         grab mmc-hosts sh -c 'ls -l /sys/class/mmc_host/; for h in /sys/class/mmc_host/*; do echo $h; readlink -f $h/device; done'
-        grab drivers sh -c 'for d in sunxi-mmc pwrseq_simple sunxi-musb sun4i-usb-phy axp20x-rsb; do echo "== $d"; ls -l /sys/bus/platform/drivers/$d /sys/bus/rsb/drivers/$d 2>&1; done'
-        grab phy-iscr phy_iscr
+        grab drivers sh -c 'for d in sunxi-mmc pwrseq_simple musb-sunxi sun4i-usb-phy ehci-platform ohci-platform axp20x-rsb; do echo "== $d"; ls -l /sys/bus/platform/drivers/$d /sys/bus/rsb/drivers/$d 2>&1; done'
+        grab phy-iscr python3 -I -c "${ISCR_PY}"
         for d in power_supply extcon udc regulator rfkill typec usb_role net mmc_host thermal backlight rtc; do
             [[ -d "${SYS}/class/${d}" ]] || continue
             grabattrs "class-${d}" "${SYS}/class/${d}"/*
@@ -235,7 +239,7 @@ extcon_states() {
 usb_good() { local s; s="$(udc_state)"; [[ "${s}" != "not attached" && "${s}" != none && -n "${s}" ]]; }
 usb_sample() {
     local line
-    line="$1: udc=$(udc_state) mode=$(musb_mode) vbus_online=$(usb_online) extcon=[$(extcon_states)] $(phy_iscr 2>&1 | head -1)"
+    line="$1: udc=$(udc_state) mode=$(musb_mode) vbus_online=$(usb_online) extcon=[$(extcon_states)] $(devctl) $(phy_iscr)"
     echo "${line}" >> "${OUT}/usb-samples.log"
     log "${line}"
 }
@@ -265,11 +269,18 @@ usb_run() { # NAME COMMAND...: one experiment, then sample; returns 1 if USB cam
     fi
     result "usb-${name}" no "udc=$(udc_state) mode=$(musb_mode)"
 }
-mark() { MARK="$(dmesg | wc -l)"; }
-delta() { dmesg | tail -n +"$((${MARK:-0} + 1))"; }
+mark() { MARKT="$(cut -d' ' -f1 "${PROCDIR}/uptime" 2>/dev/null)"; }
+delta() {
+    if command -v journalctl > /dev/null; then
+        journalctl -k --no-pager -o short-monotonic 2>/dev/null | awk -F'[][]' -v t="${MARKT:-0}" '$2 + 0 >= t'
+    else
+        dmesg
+    fi
+}
 
 # unbind_bind DRIVER DEVICE: only the devices this script is allowed to touch.
-allowed_dev() { [[ "$1" == "${WIFI_MMC}" || "$1" == "${MUSB_GLUE}" || "$1" == "wifi-pwrseq" || "$1" == 1c19400.phy ]]; }
+# The Wi-Fi host, the USB controller and the two host controllers that share its PHY.
+allowed_dev() { [[ "$1" == "${WIFI_MMC}" || "$1" == "${MUSB_GLUE}" || "$1" == 1c1a000.usb || "$1" == 1c1a400.usb ]]; }
 unbind_dev() { # BUS DRIVER DEVICE
     allowed_dev "$3" || { log "refusing to unbind $3"; return 1; }
     echo "$3" > "${SYS}/bus/$1/drivers/$2/unbind"
@@ -290,38 +301,28 @@ exp_softconnect() {
     echo connect > "${f}"
 }
 exp_unbind_udc() { gadget_off; nap 2; gadget_on; }
-exp_mode() { echo "$1" > "$(musb_dir)/mode"; }
 exp_rebind_musb() {
     gadget_off
-    unbind_dev platform sunxi-musb "${MUSB_GLUE}"
+    unbind_dev platform musb-sunxi "${MUSB_GLUE}"
     nap 2
-    bind_dev platform sunxi-musb "${MUSB_GLUE}"
-    nap 2
-    reset_gadget
-}
-exp_rebind_phy() {
-    gadget_off
-    unbind_dev platform sunxi-musb "${MUSB_GLUE}"
-    unbind_dev platform sun4i-usb-phy 1c19400.phy
-    nap 2
-    bind_dev platform sun4i-usb-phy 1c19400.phy
-    bind_dev platform sunxi-musb "${MUSB_GLUE}"
+    bind_dev platform musb-sunxi "${MUSB_GLUE}"
     nap 2
     reset_gadget
 }
-exp_reload_modules() {
-    gadget_off
-    timeout 30 modprobe -r sunxi musb_hdrc
-    nap 2
-    timeout 30 modprobe sunxi
-    nap 2
-    reset_gadget
+# The PinePhone's device tree enables ehci0 and ohci0, which share the OTG PHY;
+# their drivers set the PHY to host mode ("Changing dr_mode to 1"), which forces
+# ID low. Taking them off the PHY is the main experiment.
+exp_host_ports_off() {
+    unbind_dev platform ehci-platform 1c1a000.usb
+    unbind_dev platform ohci-platform 1c1a400.usb
 }
+exp_id_high() { phy_iscr_force_id_high; }
 
 phase_usb() {
-    local i m
+    local i
     mount_debugfs
-    ddbg
+    ddbg 'file drivers/usb/musb/* +p' 'file drivers/phy/allwinner/* +p' 'file drivers/extcon/* +p' \
+        'file drivers/power/supply/axp20x* +p' 'file drivers/usb/gadget/udc/core.c +p'
     step usb-wait-cable
     for ((i = 0; i < "${SHOTGUN_CABLE_WAIT:-180}"; i++)); do
         [[ "$(usb_online)" == 1 ]] && break
@@ -340,16 +341,13 @@ phase_usb() {
     nap 5
     usb_sample "after-5s"
     usb_good && { result usb-late UP "came up by itself"; return; }
+    usb_run host-ports-off exp_host_ports_off || return
+    usb_run rebind-musb exp_rebind_musb || return
+    usb_run id-high-iscr exp_id_high || return
+    usb_run rebind-musb-again exp_rebind_musb || return
     usb_run softconnect exp_softconnect || return
     usb_run unbind-udc exp_unbind_udc || return
-    for m in peripheral otg host peripheral; do
-        usb_run "mode-${m}" exp_mode "${m}" || return
-    done
-    usb_run rebind-musb exp_rebind_musb || return
-    usb_run rebind-phy-and-musb exp_rebind_phy || return
-    usb_run reload-modules exp_reload_modules || return
-    reset_gadget > /dev/null 2>&1
-    log "usb experiments finished; gadget restored"
+    log "usb experiments finished"
 }
 
 # ---------------------------------------------------------------- wifi
@@ -390,7 +388,7 @@ wifi_rebind() { # LABEL [HOLD-LINE-VALUE]: rebind only the Wi-Fi host, optionall
 phase_wifi() {
     [[ -e "${SYS}/bus/platform/devices/${WIFI_MMC}" ]] || { log "no ${WIFI_MMC}"; result wifi absent "no ${WIFI_MMC}"; return; }
     mount_debugfs
-    ddbg
+    ddbg 'file drivers/mmc/core/sdio*.c +p' 'file drivers/mmc/core/pwrseq*.c +p'
     grab wifi-gpio-owners sh -c 'gpioinfo | grep -E "PL2|PL4|PL5|PL6|PG[0-5]\b|PH6"'
     wifi_rebind plain || return
     wifi_rebind bt-high 1 || return
