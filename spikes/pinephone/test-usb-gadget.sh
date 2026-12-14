@@ -34,6 +34,14 @@ out="$(run "${script}")"
 check "a second run leaves a bound gadget alone" test "$(cat "${g}/idProduct")" = changed
 check "a second run says so" grep -q 'already bound' <<< "${out}"
 
+# NetworkManager's own udev rule leaves gadget interfaces unmanaged; ours must come
+# after it (85) and undo that for usb0 only.
+here="$(dirname "${script}")"
+rules="${here}/86-pinephone-usb.rules"
+check "the udev rule runs after NetworkManager's" test "$(basename "${rules}" | cut -c1-2)" -gt 85
+check "and manages usb0 again" grep -q 'KERNEL=="usb0".*NM_UNMANAGED}="0"' "${rules}"
+check "and is installed in the image" grep -q '86-pinephone-usb.rules /usr/lib/udev/rules.d/' "${here}/Containerfile"
+
 rm -rf "${work}/cfg" "${work}/udc"
 mkdir -p "${work}/cfg" "${work}/udc"
 if err="$(GADGET_WAIT=2 run "${script}" 2>&1)"; then bad "no controller is a failure"; else ok "no controller is a failure"; fi

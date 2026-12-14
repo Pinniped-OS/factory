@@ -19,6 +19,7 @@ COPY --chmod=0644 phosh/pinephone-usb-gadget.service /usr/lib/systemd/system/pin
 COPY --chmod=0600 phosh/pinniped-usb.nmconnection /etc/NetworkManager/system-connections/pinniped-usb.nmconnection
 COPY --chmod=0644 phosh/10-pinephone-usb.conf /etc/ssh/sshd_config.d/10-pinephone-usb.conf
 COPY --chmod=0644 phosh/50-pinephone-usb.sysctl.conf /usr/lib/sysctl.d/50-pinephone-usb.conf
+COPY --chmod=0644 phosh/86-pinephone-usb.rules /usr/lib/udev/rules.d/86-pinephone-usb.rules
 COPY --chmod=0755 phosh/pinephone-shotgun /usr/libexec/pinephone-shotgun
 COPY --chmod=0755 phosh/pinephone-shotgun-run /usr/libexec/pinephone-shotgun-run
 COPY --chmod=0644 phosh/pinephone-shotgun.service /usr/lib/systemd/system/pinephone-shotgun.service

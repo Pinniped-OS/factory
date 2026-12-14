@@ -44,6 +44,10 @@ TimeoutStopSec=20
 WantedBy=graphical.target
 UNIT
 chmod 0644 "${deploy}/etc/systemd/system/pinephone-shotgun.service"
+# usb0 is "unmanaged" in NetworkManager's own udev rules, which left the phone
+# without an address; this is the same rule the image now carries.
+install -d -m 0755 "${deploy}/etc/udev/rules.d"
+install -m 0644 "${here}/phosh/86-pinephone-usb.rules" "${deploy}/etc/udev/rules.d/86-pinephone-usb.rules"
 ln -sfn /etc/systemd/system/pinephone-shotgun.service "${deploy}/etc/systemd/system/graphical.target.wants/pinephone-shotgun.service"
 for arg in "$@"; do
     for entry in "${root}"/boot/loader/entries/*.conf; do
