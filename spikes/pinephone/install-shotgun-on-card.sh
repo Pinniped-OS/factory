@@ -7,10 +7,14 @@
 # needs no execute label; files made here inherit their folder's SELinux label,
 # and the labels are printed. factory#251.
 #
-#   sudo install-shotgun-on-card.sh /run/media/USER/root
+#   sudo install-shotgun-on-card.sh /run/media/USER/root [KERNEL-ARG...]
+#
+# Kernel arguments given after the path are added to the card's boot entry
+# (boot/loader/entries/*.conf) if they are not there already.
 set -euo pipefail
 
-root="${1:?usage: install-shotgun-on-card.sh MOUNTED-ROOT-PARTITION}"
+root="${1:?usage: install-shotgun-on-card.sh MOUNTED-ROOT-PARTITION [KERNEL-ARG...]}"
+shift
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 script="${here}/phosh/pinephone-shotgun"
 [[ -s "${script}" ]] || { echo "no ${script}" >&2; exit 1; }
@@ -41,7 +45,16 @@ WantedBy=graphical.target
 UNIT
 chmod 0644 "${deploy}/etc/systemd/system/pinephone-shotgun.service"
 ln -sfn /etc/systemd/system/pinephone-shotgun.service "${deploy}/etc/systemd/system/graphical.target.wants/pinephone-shotgun.service"
+for arg in "$@"; do
+    for entry in "${root}"/boot/loader/entries/*.conf; do
+        if ! grep -q "^options .*[[:space:]]${arg}\([[:space:]]\|\$\)" "${entry}"; then
+            sed -i "s|^options .*|& ${arg}|" "${entry}"
+            echo "added ${arg} to ${entry##*/}"
+        fi
+    done
+done
 sync
 echo "installed on ${deploy##*/}"
+grep -h '^options' "${root}"/boot/loader/entries/*.conf 2>/dev/null | cut -c1-300 || true
 ls -lZ "${var}/lib/pinephone-shotgun/pinephone-shotgun" "${deploy}/etc/systemd/system/pinephone-shotgun.service" "${deploy}/etc/systemd/system/graphical.target.wants/pinephone-shotgun.service"
 ls -ldZ "${var}/lib" "${deploy}/etc/systemd/system"

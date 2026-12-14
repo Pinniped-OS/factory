@@ -58,17 +58,17 @@ out="$(run "${d}" boot-1 2>&1)"
 s="$(ls -d "${d}"/log/boot-001)"
 check "writes a summary" test -s "${s}/SUMMARY.txt"
 check "the run ends with done" grep -q 'pinephone-shotgun: done' <<< "${out}"
-check "the ID-force step ran" grep -q '^usb-id-high-iscr ' "${s}/results.txt"
-check "usb experiments all ran" test "$(grep -c '^usb-.* no ' "${s}/results.txt")" -ge 6
+check "the connection toggle ran" grep -q '^usb-softconnect ' "${s}/results.txt"
+check "usb experiments all ran" test "$(grep -c '^usb-.* no ' "${s}/results.txt")" -ge 2
 check "wifi experiments ran" grep -q '^wifi-plain ' "${s}/results.txt"
 check "the Wi-Fi host was unbound" grep -qx 1c10000.mmc "${d}/sys/bus/platform/drivers/sunxi-mmc/unbind"
 check "the Wi-Fi host was bound again" grep -qx 1c10000.mmc "${d}/sys/bus/platform/drivers/sunxi-mmc/bind"
 check "the card and the eMMC were never named in a bind or unbind" \
     test -z "$(grep -rlE '1c0f000|1c11000' "${d}"/sys/bus/platform/drivers/ 2>/dev/null || true)"
 check "the USB gadget was switched off and on" grep -q musb-hdrc.2.auto "${d}/sys/kernel/config/usb_gadget/pinephone/UDC"
-check "the host controllers sharing the PHY were unbound" grep -qx 1c1a000.usb "${d}/sys/bus/platform/drivers/ehci-platform/unbind"
-check "and the USB controller was rebound" grep -qx 1c19000.usb "${d}/sys/bus/platform/drivers/musb-sunxi/bind"
-check "usb samples recorded" test "$(wc -l < "${s}/usb-samples.log")" -ge 6
+check "the USB controller is never unbound (it oopses)" test ! -e "${d}/sys/bus/platform/drivers/musb-sunxi/unbind"
+check "nor the host controllers" test ! -e "${d}/sys/bus/platform/drivers/ehci-platform/unbind"
+check "usb samples recorded" test "$(wc -l < "${s}/usb-samples.log")" -ge 4
 check "dump files exist" test -s "${s}/dump/baseline-uname.txt"
 check "a failing probe is recorded and the run goes on" grep -q '# exit' "${s}/dump/gpioinfo.txt"
 check "steps are written before they run" grep -q 'START .* usb-softconnect' "${s}/steps.log"

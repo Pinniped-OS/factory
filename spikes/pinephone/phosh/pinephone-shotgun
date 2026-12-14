@@ -7,9 +7,8 @@
 # command, shotgun.log is the timeline, steps.log is what was started (the last
 # line is where a hang happened).
 #
-# Phases: dump (read-only), usb (take the host controllers off the USB PHY, reload
-# the USB controller, force the ID line; stops at the first step that leaves the
-# gadget attached), wifi (rebind only the Wi-Fi
+# Phases: dump (read-only), usb (toggle the gadget's connection; stops at the first
+# step that leaves it attached), wifi (rebind only the Wi-Fi
 # SDIO host 1c10000.mmc, with the Bluetooth enable line PL4 held high or low).
 # The experiment phases run only on an Allwinner A64. Nothing writes to the eMMC
 # (1c11000.mmc) or the card (1c0f000.mmc); devices are named by address and the
@@ -130,7 +129,6 @@ if rw:
 print("phy_ctrl 0x1c19400..: " + " ".join("%08x" % struct.unpack_from("<I", m, 0x400 + 4 * i)[0] for i in range(5)))
 '
 phy_iscr() { python3 -I -c "${ISCR_PY}" 2>&1 | tail -1; }
-phy_iscr_force_id_high() { python3 -I -c "${ISCR_PY}" write 2>&1 | tail -1; }
 devctl() { grep -h -m1 DevCtl "${DBG}"/usb/musb-hdrc.*/regdump 2>/dev/null | tr -s ' '; }
 
 # ---------------------------------------------------------------- dump
@@ -189,6 +187,7 @@ phase_dump() {
         grab mmc-hosts sh -c 'ls -l /sys/class/mmc_host/; for h in /sys/class/mmc_host/*; do echo $h; readlink -f $h/device; done'
         grab drivers sh -c 'for d in sunxi-mmc pwrseq_simple musb-sunxi sun4i-usb-phy ehci-platform ohci-platform axp20x-rsb; do echo "== $d"; ls -l /sys/bus/platform/drivers/$d /sys/bus/rsb/drivers/$d 2>&1; done'
         grab phy-iscr python3 -I -c "${ISCR_PY}"
+        cp "${SYS}/firmware/fdt" "${OUT}/dump/fdt-live.dtb" 2>&1 | head -1
         for d in power_supply extcon udc regulator rfkill typec usb_role net mmc_host thermal backlight rtc; do
             [[ -d "${SYS}/class/${d}" ]] || continue
             grabattrs "class-${d}" "${SYS}/class/${d}"/*
@@ -279,8 +278,9 @@ delta() {
 }
 
 # unbind_bind DRIVER DEVICE: only the devices this script is allowed to touch.
-# The Wi-Fi host, the USB controller and the two host controllers that share its PHY.
-allowed_dev() { [[ "$1" == "${WIFI_MMC}" || "$1" == "${MUSB_GLUE}" || "$1" == 1c1a000.usb || "$1" == 1c1a400.usb ]]; }
+# Only the Wi-Fi host. Never the USB controller: unbinding musb-sunxi oopses in
+# devm_usb_phy_release (seen twice on a PinePhone, kernel 7.3.0).
+allowed_dev() { [[ "$1" == "${WIFI_MMC}" ]]; }
 unbind_dev() { # BUS DRIVER DEVICE
     allowed_dev "$3" || { log "refusing to unbind $3"; return 1; }
     echo "$3" > "${SYS}/bus/$1/drivers/$2/unbind"
@@ -301,23 +301,6 @@ exp_softconnect() {
     echo connect > "${f}"
 }
 exp_unbind_udc() { gadget_off; nap 2; gadget_on; }
-exp_rebind_musb() {
-    gadget_off
-    unbind_dev platform musb-sunxi "${MUSB_GLUE}"
-    nap 2
-    bind_dev platform musb-sunxi "${MUSB_GLUE}"
-    nap 2
-    reset_gadget
-}
-# The PinePhone's device tree enables ehci0 and ohci0, which share the OTG PHY;
-# their drivers set the PHY to host mode ("Changing dr_mode to 1"), which forces
-# ID low. Taking them off the PHY is the main experiment.
-exp_host_ports_off() {
-    unbind_dev platform ehci-platform 1c1a000.usb
-    unbind_dev platform ohci-platform 1c1a400.usb
-}
-exp_id_high() { phy_iscr_force_id_high; }
-
 phase_usb() {
     local i
     mount_debugfs
@@ -341,10 +324,6 @@ phase_usb() {
     nap 5
     usb_sample "after-5s"
     usb_good && { result usb-late UP "came up by itself"; return; }
-    usb_run host-ports-off exp_host_ports_off || return
-    usb_run rebind-musb exp_rebind_musb || return
-    usb_run id-high-iscr exp_id_high || return
-    usb_run rebind-musb-again exp_rebind_musb || return
     usb_run softconnect exp_softconnect || return
     usb_run unbind-udc exp_unbind_udc || return
     log "usb experiments finished"
