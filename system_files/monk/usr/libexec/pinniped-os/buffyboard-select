@@ -1,0 +1,78 @@
+#!/usr/bin/env bash
+# Start the on-screen console keyboard (buffyboard) when the machine has a
+# touchscreen and no keyboard, and stop it when that stops being true (#304).
+#
+# Mode, first match wins:
+#   kernel command line  pinniped.buffyboard=on|off|auto
+#   /etc/pinniped-os/buffyboard  one word: on, off or auto
+#   default              auto
+#
+# Counted as a keyboard: input devices udev marks ID_INPUT_KEYBOARD=1. Power
+# and volume buttons only get ID_INPUT_KEY, so they don't count. buffyboard's
+# own uinput device (name "buffyboard", virtual bus) is skipped; a Bluetooth
+# or other keyboard that happens to be virtual still counts.
+set -euo pipefail
+
+unit=buffyboard.service
+sys_input="${BUFFYBOARD_SYS_INPUT:-/sys/class/input}"
+
+mode=auto
+if [[ -r /etc/pinniped-os/buffyboard ]]; then
+    read -r mode < /etc/pinniped-os/buffyboard || true
+fi
+read -r -a cmdline < "${BUFFYBOARD_CMDLINE:-/proc/cmdline}" || true
+for arg in "${cmdline[@]}"; do
+    case "${arg}" in
+        pinniped.buffyboard=*) mode="${arg#pinniped.buffyboard=}" ;;
+    esac
+done
+case "${mode}" in
+    on|off|auto) ;;
+    *) echo "unknown mode '${mode}', using auto"; mode=auto ;;
+esac
+
+# The device that raised the event is in udev's database once the queue is
+# empty. Without this, a keyboard that just appeared could be missed.
+udevadm settle --timeout=10 || true
+
+touch=0
+kbd=0
+for ev in "${sys_input}"/event*; do
+    [[ -e "${ev}/device/name" ]] || continue
+    name="$(< "${ev}/device/name")"
+    bus="$(cat "${ev}/device/id/bustype" 2>/dev/null || echo 0)"
+    props="$(udevadm info --query=property --path="$(readlink -f "${ev}")" 2>/dev/null || true)"
+    if [[ "${name}" == buffyboard && "${bus}" == 0006 ]]; then
+        continue
+    fi
+    if grep -qx 'ID_INPUT_TOUCHSCREEN=1' <<< "${props}"; then
+        touch=$((touch + 1))
+    fi
+    if grep -qx 'ID_INPUT_KEYBOARD=1' <<< "${props}"; then
+        kbd=$((kbd + 1))
+    fi
+done
+
+want=0
+case "${mode}" in
+    on) want=1 ;;
+    off) want=0 ;;
+    auto)
+        # buffyboard draws only to /dev/fb0.
+        if [[ "${touch}" -gt 0 && "${kbd}" -eq 0 && -e /dev/fb0 ]]; then
+            want=1
+        fi
+        ;;
+esac
+echo "mode=${mode} touchscreens=${touch} keyboards=${kbd} want=${want}"
+
+if [[ "${want}" -eq 1 ]]; then
+    if ! systemctl is-active --quiet "${unit}"; then
+        # The unit wants getty@tty1, which stops kmscon on tty1.
+        systemctl start "${unit}"
+    fi
+else
+    if systemctl is-active --quiet "${unit}"; then
+        systemctl stop "${unit}"
+    fi
+fi

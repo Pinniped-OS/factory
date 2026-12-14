@@ -1,0 +1,8 @@
+[Unit]
+Description=Start or stop the on-screen console keyboard
+Documentation=https://github.com/Pinniped-OS/factory/issues/304
+ConditionPathExists=/usr/bin/buffyboard
+
+[Service]
+Type=oneshot
+ExecStart=/usr/libexec/pinniped-os/buffyboard-select

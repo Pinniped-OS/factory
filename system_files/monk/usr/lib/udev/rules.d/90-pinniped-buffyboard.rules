@@ -1,0 +1,14 @@
+# On-screen console keyboard for touch devices with no keyboard (#304).
+#
+# Any change to an input device asks pinniped-buffyboard-select.service to
+# look at all of them again. The service starts buffyboard when there is a
+# touchscreen and no keyboard, and stops it otherwise. A rule can't decide
+# that itself: it sees one device, and a device that goes away can't start
+# or stop anything through SYSTEMD_WANTS.
+#
+# `restart`, not `start`: an event that arrives while a check is running
+# must still get a fresh check afterwards.
+#
+# The rule does nothing until the buffyboard package is installed.
+ACTION=="add|remove", SUBSYSTEM=="input", KERNEL=="event[0-9]*", TEST=="/usr/bin/buffyboard", \
+  RUN+="/usr/bin/systemctl --no-block restart pinniped-buffyboard-select.service"
