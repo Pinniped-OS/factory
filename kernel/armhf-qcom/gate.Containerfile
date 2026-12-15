@@ -10,7 +10,7 @@
 #
 # The real device overlay (factory#259) is separate work.
 
-ARG BASE=ghcr.io/pinniped-os/monk:forky
+ARG BASE=ghcr.io/pinniped-os/monk:forky@sha256:4e80ac881a2f8db72e6d1893d4f63fc0abe0ddde4c6445f0aa85d878010a5af3
 FROM ${BASE}
 
 RUN --mount=type=bind,source=kernel/armhf-qcom/gate-install.sh,target=/gate-install.sh \
