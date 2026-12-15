@@ -101,9 +101,9 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
-      - uses: sigstore/cosign-installer@398d4b0eeef1380460a10c8013a76f728fb906ac # v3.9.1
+      - uses: sigstore/cosign-installer@7e8b541eb2e61bf99390e1afd4be13a184e9ebc5 # v3.10.1
         with:
-          cosign-release: v2.6.3
+          cosign-release: v2.6.6
 
       # Runs build_files/signing.sh with a throwaway key, then has skopeo
       # (the same containers/image code bootc uses) pull a signed and an
@@ -279,7 +279,7 @@ jobs:
           ref: ${{ steps.ref.outputs.ref }}
           path: droidc-src
 
-      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # v1
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # v1
         if: steps.cache.outputs.cache-hit != 'true'
         with:
           toolchain: stable
@@ -812,11 +812,11 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
-      - uses: sigstore/cosign-installer@398d4b0eeef1380460a10c8013a76f728fb906ac # v3.9.1
+      - uses: sigstore/cosign-installer@7e8b541eb2e61bf99390e1afd4be13a184e9ebc5 # v3.10.1
         if: steps.signing.outputs.sign == 'true'
         with:
           # cosign 2 writes the .sig tags that podman and bootc read.
-          cosign-release: v2.6.3
+          cosign-release: v2.6.6
 
       # factory#317: sign each architecture's image before any tag moves.
       # bootc and podman check the signature of the image for their
@@ -961,10 +961,10 @@ jobs:
           jq -r '[.components[] | select(.purl // "" | test("^pkg:(rpm|deb|apk)/"))] | "\(length) OS packages"' \
             "${RUNNER_TEMP}/sbom.cdx.json"
 
-      - uses: sigstore/cosign-installer@398d4b0eeef1380460a10c8013a76f728fb906ac # v3.9.1
+      - uses: sigstore/cosign-installer@7e8b541eb2e61bf99390e1afd4be13a184e9ebc5 # v3.10.1
         if: env.PUBLISHED == 'true'
         with:
-          cosign-release: v2.6.3
+          cosign-release: v2.6.6
 
       # The same key and secrets as the image signature, so the one public key
       # in keys/ checks both.
@@ -1058,9 +1058,9 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
-      - uses: sigstore/cosign-installer@398d4b0eeef1380460a10c8013a76f728fb906ac # v3.9.1
+      - uses: sigstore/cosign-installer@7e8b541eb2e61bf99390e1afd4be13a184e9ebc5 # v3.10.1
         with:
-          cosign-release: v2.6.3
+          cosign-release: v2.6.6
 
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
