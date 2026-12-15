@@ -42,7 +42,7 @@ jobs:
         with:
           persist-credentials: false
       # Python 3.12 has no zstd module; the zstd command covers those tests.
-      - run: command -v zstd || (sudo apt-get update && sudo apt-get install -y --no-install-recommends zstd)
+      - run: command -v zstd || .github/scripts/apt-install.sh --no-install-recommends zstd
       - run: python3 -m unittest discover -s tests -p test_m1n1_blob.py -v
       - run: python3 -m unittest discover -s tests -p test_initramfs_report.py -v
       - run: python3 -m unittest discover -s tests -p test_idevice_vm_boot.py -v

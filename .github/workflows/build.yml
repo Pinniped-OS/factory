@@ -85,12 +85,12 @@ jobs:
       - run: python3 -m unittest discover -s tests -p test_fastfetch.py -v
       - run: python3 -m unittest discover -s .github/scripts -p test_prune_images.py -v
       - run: python3 -m unittest discover -s .github/scripts -p test_build_failures.py -v
+      - run: python3 -m unittest discover -s .github/scripts -p test_apt_install.py -v
       - name: Test Raspberry Pi ESP sync
         run: bash tests/rpi-esp-sync.sh
       - name: Test wallpaper defaults
         run: |
-          sudo apt-get update
-          sudo apt-get install -y libglib2.0-bin
+          .github/scripts/apt-install.sh libglib2.0-bin
           bash tests/wallpapers.sh
       - name: Test the Bazaar desktop checks
         run: python3 tests/gtk-desktop.py
@@ -487,10 +487,9 @@ jobs:
         continue-on-error: true
         run: |
           set -euo pipefail
-          sudo apt-get update -q
           case "${ARCH}" in
-            amd64) sudo apt-get install -y -q --no-install-recommends qemu-system-x86 ovmf ;;
-            arm64) sudo apt-get install -y -q --no-install-recommends qemu-system-arm qemu-efi-aarch64 ;;
+            amd64) .github/scripts/apt-install.sh --no-install-recommends qemu-system-x86 ovmf ;;
+            arm64) .github/scripts/apt-install.sh --no-install-recommends qemu-system-arm qemu-efi-aarch64 ;;
             *) echo "::error::No QEMU gate for ${ARCH} in build.yml (armhf runs in arm32-spike.yml)"; exit 1 ;;
           esac
           if [[ -e /dev/kvm ]]; then
@@ -617,8 +616,7 @@ jobs:
 
       - name: Set up QEMU and import the image
         run: |
-          sudo apt-get update -q
-          sudo apt-get install -y -q --no-install-recommends qemu-system-x86 ovmf
+          .github/scripts/apt-install.sh --no-install-recommends qemu-system-x86 ovmf
           if [[ -e /dev/kvm ]]; then
             echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' |
               sudo tee /etc/udev/rules.d/99-kvm4all.rules
@@ -686,8 +684,7 @@ jobs:
           TARGET: ${{ needs.build-monk.outputs.baseline-target }}
         run: |
           : "${BASELINE_REF:?The Monk build could not resolve the published baseline}"
-          sudo apt-get update -q
-          sudo apt-get install -y -q --no-install-recommends qemu-system-x86 ovmf
+          .github/scripts/apt-install.sh --no-install-recommends qemu-system-x86 ovmf
           if [[ -e /dev/kvm ]]; then
             echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' |
               sudo tee /etc/udev/rules.d/99-kvm4all.rules
