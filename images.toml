@@ -41,8 +41,8 @@ base = "fedora"
 # base_mirror first (the "Mirror the Fedora base" job) and builds from the
 # copy, which ghcr.io keeps.
 base_image = "quay.io/fedora/fedora-bootc"
-release = "45"
-base_digest = "sha256:27650ded85a0319c30d8978a1c10c89084de07fbbb125f85bb054910be081244"
+release = "46"
+base_digest = "sha256:d5a29f1d265ce047f3d951477fb3c25e173b8fbba64f0a1e8e00ae0821af49f3"
 base_mirror = "ghcr.io/pinniped-os/fedora-bootc"
 registry = "ghcr.io/pinniped-os"
 arches = ["x86_64", "aarch64"]
