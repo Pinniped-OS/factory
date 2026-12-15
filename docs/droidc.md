@@ -59,6 +59,15 @@ Adding another base is one entry in `images.toml` with `platform = "droidc"`.
   Selkie gives its guest user that home. `/root` links to `/var/roothome`,
   which `systemd-tmpfiles` makes on a normal boot but never makes here, so
   the first login shell makes it.
+  Nothing runs `useradd` for that user either, so the first login shell
+  also copies `/etc/skel`'s `.bashrc`, `.bash_profile` and `.bash_logout`
+  into it (`droidc-skel`, only when the home has neither `.bashrc` nor
+  `.bash_profile`), and `/usr/share/user-tmpfiles.d/pinniped-skel.conf` does
+  the same under `--systemd=on`. Ptyxis starts non-login shells, which read
+  only `~/.bashrc`; that file sources `/etc/bashrc`, which sources
+  `/etc/profile.d`, so Ptyxis gets the prompt, Homebrew's `PATH` and
+  `BROWSER` like Selkie's terminal does. The build and the droidc gate check
+  this.
 - **Flathub as a user remote on first login.** Flatpak and Flathub are in
   the shared base, but the system remote the generic images get from
   `pinniped-flathub-setup.service` needs systemd and

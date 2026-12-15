@@ -4,4 +4,4 @@
 # /usr/bin/droidc, so the image must not ship one there (40-checks.sh).
 set -euo pipefail
 
-chmod 0755 /usr/libexec/pinniped-os/droidc-browser
+chmod 0755 /usr/libexec/pinniped-os/droidc-browser /usr/libexec/pinniped-os/droidc-skel

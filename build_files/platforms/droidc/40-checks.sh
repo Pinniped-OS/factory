@@ -12,6 +12,34 @@ done
 grep -q 'create user namespaces' /etc/profile.d/pinniped-droidc.sh \
     || fail "the login script doesn't explain why containers fail"
 
+# Nothing runs useradd for Selkie's guest user, so its home needs seeding from
+# /etc/skel, or non-login shells (Ptyxis) get no PS1, no /etc/profile.d and
+# no Homebrew PATH (#347).
+for f in .bashrc .bash_profile .bash_logout; do
+    [[ -f /etc/skel/${f} ]] || fail "/etc/skel/${f} is missing, so the droidc user's home can't be seeded"
+done
+[[ -x /usr/libexec/pinniped-os/droidc-skel ]] || fail "droidc-skel is missing or not executable"
+for f in .bashrc .bash_profile .bash_logout; do
+    grep -Eq "^C[[:space:]]+%h/${f//./\\.}[[:space:]]+-[[:space:]]+-[[:space:]]+-[[:space:]]+-[[:space:]]+/etc/skel/${f//./\\.}\$" \
+        /usr/share/user-tmpfiles.d/pinniped-skel.conf \
+        || fail "pinniped-skel.conf doesn't copy ${f} into the user's home"
+done
+grep -q 'droidc-skel' /etc/profile.d/pinniped-droidc.sh \
+    || fail "the droidc login script doesn't seed the home from /etc/skel"
+skel_home=$(mktemp -d)
+/usr/libexec/pinniped-os/droidc-skel "${skel_home}"
+for f in .bashrc .bash_profile .bash_logout; do
+    cmp -s "/etc/skel/${f}" "${skel_home}/${f}" || fail "droidc-skel didn't copy ${f} into an empty home"
+done
+echo 'mine' >"${skel_home}/.bashrc"
+rm "${skel_home}/.bash_profile"
+/usr/libexec/pinniped-os/droidc-skel "${skel_home}"
+[[ "$(cat "${skel_home}/.bashrc")" == mine && ! -e "${skel_home}/.bash_profile" ]] \
+    || fail "droidc-skel overwrote a home the user had already set up"
+# Fedora's ~/.bashrc must reach /etc/bashrc, which sources /etc/profile.d in non-login shells.
+grep -q '/etc/bashrc' /etc/skel/.bashrc || fail "/etc/skel/.bashrc doesn't source /etc/bashrc"
+grep -q 'profile.d' /etc/bashrc || fail "/etc/bashrc doesn't source /etc/profile.d in non-login shells"
+
 if rpm -q phosh >/dev/null 2>&1; then
     grep -qs '^DesktopNames=.*Phosh' /usr/share/wayland-sessions/*.desktop \
         || fail "no Phosh session entry"
@@ -43,7 +71,7 @@ fi
 grep -qx 'system-db:pinniped-droidc' /etc/dconf/profile/user || fail "the dconf profile doesn't read the droidc defaults"
 [[ -f /etc/dconf/db/pinniped-droidc ]] || fail "the droidc dconf database isn't compiled"
 config=$(mktemp -d)
-trap 'rm -rf "${config}"' EXIT
+trap 'rm -rf "${config}" "${skel_home}"' EXIT
 [[ "$(env GSETTINGS_BACKEND=dconf DCONF_PROFILE=user XDG_CONFIG_HOME="${config}" \
     gsettings get org.gnome.desktop.screensaver lock-enabled)" == false ]] \
     || fail "lock-enabled must default to false (the guest has no unlock password)"
