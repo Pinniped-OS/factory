@@ -13,6 +13,34 @@ echo "kernel ${kver}"
 
 [[ -e "${mods}/vmlinuz" ]] || fail "no vmlinuz for ${kver}"
 [[ -e "${mods}/initramfs.img" ]] || fail "no initramfs for ${kver}"
+
+# The initramfs is scoped to the phones (90-pinniped-sdm845.conf); the generic
+# one was 275 MB. Android's boot partition here is 64 MiB for the kernel,
+# DTB and initramfs together, and the gzipped kernel with its DTB and header
+# took 18.9 MiB in the aboot trial (factory#254), leaving 45 MiB. 44 MiB keeps
+# about a MiB for the kernel to grow. bootc also copies the initramfs into
+# /boot for every deployment.
+initramfs="${mods}/initramfs.img"
+initramfs_max=$((44 * 1024 * 1024))
+initramfs_size="$(stat -c %s "${initramfs}")"
+echo "initramfs ${initramfs_size} bytes (at most ${initramfs_max})"
+((initramfs_size <= initramfs_max)) \
+    || fail "the initramfs is ${initramfs_size} bytes, more than ${initramfs_max}; it won't fit a 64 MiB boot partition with the kernel"
+listing="$(lsinitrd "${initramfs}")" || fail "lsinitrd can't read ${initramfs}"
+dracut_modules="$(sed -n '/^dracut modules:$/,/^=\{10,\}$/p' <<<"${listing}")"
+for dmod in ostree bootc drm kernel-modules rootfs-block; do
+    grep -qx "${dmod}" <<<"${dracut_modules}" || fail "the initramfs has no ${dmod} dracut module"
+done
+firmware="$(awk '$NF ~ /^usr\/lib\/firmware\/./ && $1 !~ /^d/ { print $NF; if (++n == 5) exit }' <<<"${listing}")"
+[[ -z "${firmware}" ]] || fail "the initramfs carries firmware, which nothing in it needs: ${firmware//$'\n'/ }"
+# The boot path: UFS storage, the root file systems and composefs, the
+# display and panel, and the touchscreen. Each is a module in the initramfs or
+# built into the kernel.
+for mod in ufs-qcom ufshcd-core phy-qcom-qmp-ufs sd_mod xfs ext4 erofs overlay loop msm panel-samsung-sofef00 rmi_core; do
+    pattern="/${mod//[-_]/[-_]}\.ko"
+    grep -Eq "${pattern}(\.(xz|zst|gz))?$" <<<"${listing}" || grep -Eq "${pattern}$" "${mods}/modules.builtin" \
+        || fail "the initramfs has no ${mod}, as a module or built in"
+done
 kernel_from="$(rpm -q --qf '%{VENDOR} %{PACKAGER}\n' kernel-core)"
 case "${SDM845_KERNEL:-copr}" in
     copr)
