@@ -194,6 +194,15 @@ systemctl enable serial-getty@ttyS0.service
 # run there and check that agetty starts and links on musl.
 systemctl cat serial-getty@ttyS0.service | grep -E '^(ExecStart|Type|Restart)'
 getty_bin="$(systemctl cat serial-getty@ttyS0.service | sed -n 's/^ExecStart=-\{0,1\}\([^ ]*\).*/\1/p' | tail -n 1)"
+# systemd 263_rc2 writes a bare `agetty` in the unit (rc1 had /usr/bin/agetty);
+# systemd looks a bare name up in its own search path, so do the same.
+if [[ "${getty_bin}" != /* ]]; then
+    getty_name="${getty_bin}"
+    getty_bin="$(PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin command -v "${getty_name}")" || {
+        echo "${getty_name} from the getty unit is not in systemd's search path" >&2
+        exit 1
+    }
+fi
 ls -la "${getty_bin}" "$(readlink -f "${getty_bin}")"
 "${getty_bin}" --version
 ldd "$(readlink -f "${getty_bin}")" || true
