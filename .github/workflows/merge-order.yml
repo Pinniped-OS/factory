@@ -24,9 +24,23 @@ on:
       - auto_merge_disabled
       - dequeued
       - closed
-  # A pull request's checks finished, so it may be ready now.
+  # A pull request's checks finished, so it may be ready now. List every
+  # workflow that runs on pull_request, since the last check to finish may be
+  # any of them; test_merge_order.py fails when one is missing.
   workflow_run:
-    workflows: [Build images]
+    workflows:
+      - "Build images"
+      - "Alpine spike"
+      - "Debian armhf (monk:forky)"
+      - "armhf Qualcomm kernel"
+      - "SM8450 dtbs_check"
+      - "Tegra210 dtbs_check"
+      - "Hardware contract"
+      - "Build ISO"
+      - "Workflow and shell lint"
+      - "lk2nd sync"
+      - "m1n1 blob"
+      - "XR packages"
     types: [completed]
   # A batch landed, so the next one can go in.
   push:
