@@ -90,15 +90,10 @@ doesn't verify, and never use a catalog that fails the check.
 
 ## The droidc gate
 
-Every `-droidc` tag is built into a registry on the runner and started under
-droidc by `tests/droidc-gate.sh` before it is pushed to ghcr.io (factory#45).
-The gate unpacks the tag with `droidc switch`, checks the session `droidc
-session show` finds, opens a login shell as an unprivileged user and checks
-brew, `$BROWSER` and the dev tools, then starts the session: Harbor's GNOME
-through droidc's screencast bridge (one frame must come out), Hooded's Phosh
-nested in a headless weston. The droidc it uses is built from the commit in
-`tests/droidc.ref`. After publishing, CI also checks that droidc's default
-policy accepts each published `-droidc` tag (`switch --verify-only`).
-
-The script takes any reference, so droidc's own e2e jobs can run it against
-the published tags: `tests/droidc-gate.sh ./droidc ghcr.io/pinniped-os/harbor:45-droidc screencast`.
+Every `-droidc` tag is started under droidc the way Selkie starts it before it
+is pushed to ghcr.io (factory#45). The gate also checks that the session
+Selkie picks on each device the catalog recommends the image for is the
+catalog's session, and CI checks Selkie's built-in picker against the
+catalog. [droidc-gate.md](droidc-gate.md) has the details. After publishing, CI
+also checks that droidc's default policy accepts each published `-droidc` tag
+(`switch --verify-only`).
