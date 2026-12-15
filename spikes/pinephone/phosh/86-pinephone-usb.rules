@@ -1,0 +1,6 @@
+# NetworkManager's 85-nm-unmanaged.rules leaves every USB gadget network
+# interface unmanaged, so usb0 never got an address and a computer could not
+# reach the phone (factory#251). The PinePhone's usb0 is the only link a test
+# card has, so NetworkManager manages it: the "Pinniped USB" profile gives the
+# phone 172.16.42.1 and hands the computer an address.
+SUBSYSTEM=="net", ACTION=="add|change|move", KERNEL=="usb0", ENV{DEVTYPE}=="gadget", ENV{NM_UNMANAGED}="0"

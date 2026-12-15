@@ -1,0 +1,7 @@
+# No lock (the user has no password) and no suspend (untested on this board).
+[org.gnome.desktop.screensaver]
+lock-enabled=false
+
+[org.gnome.settings-daemon.plugins.power]
+sleep-inactive-ac-type='nothing'
+sleep-inactive-battery-type='nothing'
