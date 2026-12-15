@@ -73,9 +73,9 @@ jobs:
           cache-from: type=gha,scope=alpine-spike
           cache-to: type=gha,mode=max,scope=alpine-spike
 
-      - uses: sigstore/cosign-installer@398d4b0eeef1380460a10c8013a76f728fb906ac # v3.9.1
+      - uses: sigstore/cosign-installer@7e8b541eb2e61bf99390e1afd4be13a184e9ebc5 # v3.10.1
         with:
-          cosign-release: v2.6.3
+          cosign-release: v2.6.6
 
       # The same check as build.yml's signing job: a cosign signature made the
       # way publish signs, accepted by a policy build_files/signing.sh writes,
