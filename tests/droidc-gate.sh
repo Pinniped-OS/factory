@@ -180,6 +180,10 @@ wait "$browser_pid" || fail "BROWSER failed or hung: $(cat "$browser_log")"
 grep -Fxq 'Could not reach Android; open the link above.' "$browser_log" || fail "BROWSER lost the fallback: $(cat "$browser_log")"
 cat "$browser_log"
 rm -f "$browser_log"
+# dnf can't change /usr under droidc (#343): package-changing commands say
+# why and point to brew/Flatpak, then still run dnf.
+dnf_hint=$(dnf install --help 2>&1 || true)
+grep -q 'read-only under droidc' <<<"$dnf_hint" || fail "dnf install did not print the read-only hint: $dnf_hint"
 for t in git gh rg jq make gcc node python3 ssh adb xdg-open; do
   command -v "$t" >/dev/null || fail "$t is missing"
 done

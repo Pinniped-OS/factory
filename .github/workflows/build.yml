@@ -83,6 +83,7 @@ jobs:
       - run: python3 -m unittest discover -s tests -p test_update_guard.py -v
       - run: python3 -m unittest discover -s tests -p test_update_notify.py -v
       - run: python3 -m unittest discover -s tests -p test_fastfetch.py -v
+      - run: python3 -m unittest discover -s tests -p test_droidc_packages_notice.py -v
       - run: python3 -m unittest discover -s .github/scripts -p test_prune_images.py -v
       - run: python3 -m unittest discover -s .github/scripts -p test_build_failures.py -v
       - name: Test Raspberry Pi ESP sync
