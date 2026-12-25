@@ -42,9 +42,11 @@ the guest's logs, the screenshots (`*.png`) and what droidc listed
    compositor of its own in app mode, as Selkie shows one: up to three of the
    desktop's own apps (Text Editor, Files and the terminal on GNOME and Phosh;
    Konsole, Dolphin or Discover on Plasma; Lomiri's calculator, clock and
-   calendar on Weddell). droidc must list each as available and openable on
-   its own with an icon; each must open a window, and its frame must not be
-   blank.
+   calendar on Weddell). An app that needs its desktop is tried only in the
+   session; where fewer than two of the desktop's own apps open on their own
+   (Lomiri's all need it), the first other apps that do are tried too. droidc
+   must list each as available, and at least two must open on their own with
+   an icon, open a window, and show a frame that isn't blank.
    Before them, xdg-desktop-portal must answer on the session bus, and no app
    may give up on a portal call as it starts: GTK waits 25 seconds for each
    one, so an unanswered portal makes every app slow to open. When an app or

@@ -576,7 +576,19 @@ jq -r '.apps[] | "\(.id)\t\(.name)"' "$WORK/apps.json" | head -n 60
 mapfile -t CANDIDATES < <(python3 "$HERE/selkie.py" apps "$WORK/apps.json" "${APPS[@]}")
 CANDIDATES=("${CANDIDATES[@]:0:3}")
 # Selkie opens an app that needs its desktop only inside the session: that one
-# is tried there alone. At least two must open on their own (checked below).
+# is tried there alone. At least two must open on their own (checked below):
+# where the desktop's own apps need it (Lomiri's), the first others that don't.
+ALONE=$(printf '%s\n' "${CANDIDATES[@]}" | jq -s '[.[] | select(.alone)] | length')
+if [[ "$ALONE" -lt 2 ]]; then
+  mapfile -t ALL < <(jq -r '.apps[].id' "$WORK/apps.json")
+  while IFS= read -r c; do
+    [[ "$ALONE" -ge 2 ]] && break
+    printf '%s\n' "${CANDIDATES[@]}" | grep -qF "\"id\":$(jq -c .id <<<"$c")" && continue
+    echo "the desktop's own apps need it; also trying $(jq -r .id <<<"$c")"
+    CANDIDATES+=("$c")
+    ALONE=$((ALONE + 1))
+  done < <(python3 "$HERE/selkie.py" apps "$WORK/apps.json" "${ALL[@]}" | jq -c 'select(.alone)')
+fi
 OPENED=0
 TRIED=0
 for c in "${CANDIDATES[@]}"; do
@@ -742,9 +754,11 @@ if blank session; then problem "the session's screen went blank ($(cat "$WORK/se
 alive session || { tail_log session 150; fatal "the $SID session exited after its first frame"; }
 phosh_checks
 
-# The session's own compositor socket, for its apps.
+# The session's own compositor socket, for its apps: a Wayland server's socket
+# has a .lock beside it (wayland-1 for phoc and KWin, lomiri-0 for Lomiri).
 SOCK=
-for s in "$RUNTIME"/wayland-[1-9]*; do
+for lock in "$RUNTIME"/*.lock; do
+  s=${lock%.lock}
   [[ "$(basename "$s")" == wayland-0 ]] && continue
   [[ -S "$s" && ( -z "$SOCK" || "$s" -nt "$RUNTIME/$SOCK" ) ]] && SOCK=$(basename "$s")
 done
@@ -755,6 +769,15 @@ pgrep -u "$U" -x "$SHELL_PROC" >/dev/null || problem "no $SHELL_PROC process in 
 # Proof that the app runs: its app id on the session bus (a GApplication owns
 # it while it runs), else a process of its own. (GNOME Shell's own window
 # list, org.gnome.Shell.Introspect, only answers in unsafe mode.)
+# app_runs ARGV0: a process of the app's own runs (its command, or a program
+# under it, such as LibreOffice's soffice.bin), not the gate's launcher.
+app_runs() {
+  local name
+  [[ -n "$1" ]] || return 1
+  name=$(basename "$1")
+  pgrep -u "$U" -x "${name:0:15}" >/dev/null && return 0
+  pgrep -u "$U" -af -- "$name" 2>/dev/null | grep -vE 'gio launch|^[0-9]+ (/usr)?(/bin/)?(ba)?sh -c|sudo |droidc (supervise|enter)' | grep -q .
+}
 section "apps in the session"
 DIAGNOSED= # the first app that doesn't show here gets its own look at the session
 prev=session
@@ -791,7 +814,7 @@ for c in "${CANDIDATES[@]}"; do
     sleep 3
     shot "$name" || continue
     if changed "$prev" "$name"; then
-      if bus_names | grep -q "'$stem'" || { [[ -n "$argv0" ]] && pgrep -u "$U" -x "$(basename "$argv0" | cut -c1-15)" >/dev/null; }; then
+      if bus_names | grep -q "'$stem'" || app_runs "$argv0"; then
         ok=1
         break
       fi
