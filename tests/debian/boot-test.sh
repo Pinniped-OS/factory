@@ -169,7 +169,8 @@ ExecStart=/bin/sh -c 'sleep 60; echo "== boot-test: login screen =="; \
   systemctl --no-pager --lines=0 status display-manager.service; loginctl --no-pager list-sessions; \
   ls -l /dev/dri /sys/class/drm 2>&1; \
   journalctl -b --no-pager -o cat -u display-manager.service | tail -n 60; \
-  for f in /var/log/lightdm/*.log; do echo "-- $$f"; tail -n 80 "$$f"; done; \
+  for f in /var/log/lightdm/*.log; do echo "-- $$f, first lines"; head -n 150 "$$f"; \
+    echo "-- $$f, every line counted"; sed -E "s/^\\[[^]]*\\] //" "$$f" | sort | uniq -c | sort -rn | head -n 60; done; \
   echo "-- journal, warnings and worse"; journalctl -b --no-pager -o short-monotonic -p warning | tail -n 80; \
   echo "-- journal, session"; journalctl -b --no-pager -o short-monotonic | grep -iE "lomiri|greeter|mir|wayland|egl|drm" | tail -n 120; \
   echo "== boot-test: end =="'
