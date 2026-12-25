@@ -76,12 +76,13 @@ Monk has no session, so it stops after the terminal.
 Selkie's own compositor, built for Linux from `tests/selkie.ref`
 (`selkie-compositor-headless`, beside droidc), listens at the guest's
 `/run/user/<uid>/wayland-0`, as it does in Selkie. As in Selkie, a fresh one
-starts for each app on its own, in app mode at Android's density (2.625 on a
-phone, 2 on a tablet), and one in session mode for the session; the Linux
-build has no phone mode, which Selkie gives a nested phone shell. Its stats
-count its windows, and its frames are read back as PPM. The output is
-1596x996 for screencast sessions (a tablet, rounded as Selkie rounds it) and
-1080x2340 for nested ones (a phone).
+starts for each app on its own, in app mode at Android's density, and one in
+session mode for the session; the Linux build has no phone mode, which Selkie
+gives a nested phone shell. Its stats count its windows, and its frames are
+read back as PPM. The output is the screen of the image's first device in the
+catalog: 1080x2340 at 2.625x for a phone, 1920x1080 at 2x for a TV, 1596x996
+at 1.5x for a desktop window and at 2x for a tablet (rounded as Selkie rounds
+a session's size).
 
 A frame is blank when one colour covers more than 99% of it or it has fewer
 than 16 colours (`tests/frame.py`). An app's window must also cover the

@@ -451,11 +451,14 @@ weddell-droidc)
   APPS=(lomiri-calculator-app.desktop lomiri-clock-app.desktop lomiri-calendar-app.desktop lomiri-terminal-app.desktop) ;;
 *) fatal "the gate doesn't know $IMAGE's desktop" ;;
 esac
-# A phone's screen for a nested phone shell, a tablet's for a screencast one;
-# Android's density on each (DisplayScale.of).
-case "$SESSION" in
-screencast) W=1596 H=996 SCALE=2 ;;
-wayland) W=1080 H=2340 SCALE=2.625 ;;
+# The screen of the image's first device, as Selkie sizes a session there
+# (sides rounded down to 12, except a phone's nested shell), and Android's
+# density on it (DisplayScale.of) for apps on their own.
+case "$FIRST_DEVICE" in
+phone) W=1080 H=2340 SCALE=2.625 ;;
+tv) W=1920 H=1080 SCALE=2 ;;
+desktop) W=1596 H=996 SCALE=1.5 ;;
+*) W=1596 H=996 SCALE=2 ;;
 esac
 
 COMP_PID='' COMP_FD='' COMP_NAME=''
