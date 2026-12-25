@@ -9,7 +9,9 @@ The tag carries the base's release word, `monk:forky`, with the alias
 Status: `monk:forky` is published for armhf only, signed with the factory
 key. amd64 and arm64 are built, installed and booted on every pull request
 but not published yet (see "Publishing" below). It is not in the image
-catalog yet.
+catalog yet. `weddell:forky` (Lomiri, amd64 and arm64) is built, installed
+and booted the same way, and not published yet either. Its tag for Selkie on
+Android, `weddell:forky-droidc`, is published.
 
 ## Why Debian
 
@@ -35,6 +37,8 @@ Debian.
   dracut initramfs with bootc's composefs root setup, signature policy,
   os-release, bootc filesystem layout), `bootc/` (bootc's source build and
   patch), and the per-arch kernel console arguments in `kargs/`.
+- `build_files/<image>/install.sh`: what an image other than Monk adds to
+  the shared build. `debian/build.sh` runs it.
 - `tests/debian/`: the install and boot gate.
 
 ## What it builds
@@ -62,6 +66,43 @@ these images don't use, so updates work without it. bootc v1.17.5 ran it on
 every `bootc upgrade` and `bootc switch`, so a disk installed from a v1.17.5
 image can't update and needs a reinstall (factory#329).
 
+## Weddell
+
+`[images.weddell]` adds Lomiri to the shared build (factory#179): the shell,
+its login screen under LightDM, the on-screen keyboard, NetworkManager,
+PipeWire and the core apps.
+
+Lomiri is due to leave forky on 10 January 2027, so Weddell installs from the
+snapshot.debian.org date in its `apt_snapshot`, and the base image's packages
+are moved to that date first. The build stops unless `lomiri` is the expected
+version and comes from that snapshot. The cost: a snapshot gets no security
+updates until the date moves. Move it, or drop it, once Lomiri is off
+Debian's autoremoval list.
+
+`boot_unit` names the unit the boot test waits for besides the console login,
+`lightdm.service` here. That shows the login screen's service started, not
+that Lomiri drew anything.
+
+### In Selkie
+
+`weddell:forky-droidc` is built by the Containerfile's `droidc` stage, from
+the same scripts without a kernel or bootc. `debian/droidc.sh` adds what the
+Fedora overlay does ([droidc.md](droidc.md)): the login script, Homebrew,
+`adb` and no locking. `build_files/weddell/droidc.sh` then makes Lomiri work
+in a window of Selkie's compositor:
+
+- Mir draws through its Wayland platform, and Lomiri's own display is
+  `lomiri-0`, since Selkie's is `wayland-0`.
+- Lomiri's size follows Android's display scale (`GRID_UNIT_PX`).
+- Android turns the window, so a device profile, `selkie`, stops Lomiri from
+  turning itself as well.
+- qtmir is rebuilt with one patch (`build_files/weddell/qtmir/`), so Lomiri
+  redraws at the new size when the window turns, folds or splits. Without it
+  half the screen stays black. Drop it once Debian's qtmir has the fix.
+
+Its rows are in `matrix.py`'s `build` list with the other `-droidc` images,
+so the droidc gate blocks merging for it as it does for them.
+
 ## The CI gates
 
 `build.yml`, on every pull request, merge queue batch and push:
@@ -75,7 +116,7 @@ image can't update and needs a reinstall (factory#329).
   VM of that arch (`vm-install.sh`, which boots the image's own kernel and
   initramfs with the image as its root), then boots the disk under EDK2
   (OVMF on q35, AAVMF on aarch64 `virt`) with `boot-test.sh`. It passes at
-  a login prompt as `pinniped` with `composefs.digest=` on the kernel
+  a login prompt as `pinniped`, under the image's own name, with `composefs.digest=` on the kernel
   command line and the image's own kernel. KVM when the runner has it,
   TCG otherwise.
 
@@ -112,8 +153,9 @@ it pushes the armhf image by digest, tags it `forky`, `forky-YYYYMMDD` and
 `cosign verify --key keys/cosign.pub`, and pulls it back through the
 image's own signature policy the way bootc will.
 
-`build.yml` doesn't publish the Debian lane yet, and `matrix.py` refuses a
-Debian entry with `publish = true`. Two workflows tagging the same
+`build.yml` doesn't publish the lane's bootable images yet, and `matrix.py`
+refuses one with `publish = true`. (`weddell:forky-droidc` is published with
+the other `-droidc` tags.) Two workflows tagging the same
 `monk:forky` would overwrite each other's index, so publishing moves in
 one step: a job that puts the armhf, amd64 and arm64 digests into one
 index, signs it, and adds the entry to the catalog marked `experimental`

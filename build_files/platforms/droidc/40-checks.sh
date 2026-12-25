@@ -69,6 +69,38 @@ elif rpm -q gnome-shell >/dev/null 2>&1; then
     [[ -f "${ext}/extension.js" && -f "${ext}/metadata.json" ]] || fail "the no-touch-keyboard extension is missing"
     grep -qx 'system-db:pinniped-droidc' /etc/dconf/profile/user || fail "the dconf profile doesn't read the droidc defaults"
     [[ -f /etc/dconf/db/pinniped-droidc ]] || fail "the droidc dconf database isn't compiled"
+elif rpm -q kwin >/dev/null 2>&1; then
+    entry=/usr/share/wayland-sessions/plasma.desktop start=startplasma-wayland form_factors='tablet;desktop'
+    if [[ "${IMAGE_NAME}" == harp ]]; then
+        entry=/usr/share/wayland-sessions/plasma-mobile.desktop start=startplasmamobile form_factors='phone;tablet'
+    elif [[ "${IMAGE_NAME}" == elephant ]]; then
+        entry=/usr/share/wayland-sessions/plasma-bigscreen-wayland.desktop start=plasma-bigscreen-wayland form_factors='tv'
+    fi
+    for line in 'X-Droidc-Renderer=wayland' "X-Droidc-Exec=${start}" "X-Droidc-FormFactors=${form_factors}"; do
+        grep -Fxq "${line}" "${entry}" || fail "the Plasma session has no ${line}"
+    done
+    for tool in "${start}" kwin_wayland plasmashell Xwayland; do
+        command -v "${tool}" >/dev/null || fail "${tool} is missing"
+    done
+    # Read as Plasma does, without anyone's own settings.
+    plasma_default() {
+        [[ "$(env XDG_CONFIG_HOME=/nonexistent XDG_CONFIG_DIRS=/etc/xdg kreadconfig6 "${@:2}")" == "$1" ]] \
+            || fail "Plasma's default for ${*:2} must be $1"
+    }
+    plasma_default false --file kscreenlockerrc --group Daemon --key Autolock
+    plasma_default false --file kscreenlockerrc --group Daemon --key LockOnResume
+    for profile in AC Battery LowBattery; do
+        plasma_default false --file powerdevilrc --group "${profile}" --group Display --key TurnOffDisplayWhenIdle
+        plasma_default 0 --file powerdevilrc --group "${profile}" --group SuspendAndShutdown --key AutoSuspendAction
+    done
+    plasma_default 0 --file kdeglobals --group KDE --key AnimationDurationFactor
+    if [[ "${IMAGE_NAME}" == elephant ]]; then
+        [[ -f /usr/lib64/qt6/plugins/kf6/kded/kded_plasma_welcome.so ]] \
+            || fail "Plasma's welcome module moved, so turning it off may do nothing"
+        plasma_default false --file kded5rc --group Module-kded_plasma_welcome --key autoload
+    fi
+    [[ "$(readlink /etc/systemd/user/plasma-polkit-agent.service)" == /dev/null ]] \
+        || fail "Plasma's polkit agent isn't masked"
 fi
 
 # Read the effective defaults without a user database or a session bus.

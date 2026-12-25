@@ -5,13 +5,15 @@
 #
 # Usage: tests/droidc-gate.sh DROIDC REF SESSION
 #   DROIDC   a droidc binary for this machine (droidc's static musl build), with
-#            cgshim.so and ifshim.so (droidc's glibc shims) beside it
+#            cgshim.so, ifshim.so and bufshim.so (droidc's glibc shims) and, for
+#            wayland sessions, selkie-compositor (Selkie's compositor built for
+#            Linux) beside it
 #   REF      the image, e.g. localhost:5000/harbor:45-droidc
 #   SESSION  the default session the image must offer and start:
 #            none        no graphical session (Monk)
 #            screencast  headless compositor shown through droidc's bridge (Harbor)
-#            wayland     nested in the host compositor (Hooded); needs weston
-#                        on the host, standing in for Selkie's compositor
+#            wayland     nested in Selkie's compositor (Hooded, Harp, Ringed, Elephant,
+#                        Weddell)
 #
 # Env: GATE_UNSIGNED=1 passes --insecure-allow-unsigned (images in a local
 # registry before signing). GATE_WORK picks the work directory.
@@ -69,7 +71,8 @@ echo "$labels" | jq -e '."containers.bootc" == "1"' >/dev/null \
 echo "$S" | jq -c .data
 renderer=$(echo "$S" | jq -r '.data.renderer // "none"')
 [[ "$renderer" == "$SESSION" ]] || fail "default session renderer is '$renderer', want '$SESSION' ($(J session list | jq -c '.data'))"
-if [[ "$SESSION" == wayland ]]; then
+# Hooded alone has the session as labels too (images.toml, session_compat).
+if grep -Eq '^VARIANT_ID="?hooded-droidc"?$' "$RF/usr/lib/os-release"; then
   echo "$labels" | jq -e '."containers.droidc.session" == "Phosh:GNOME" and
     ."containers.droidc.session.renderer" == "wayland" and
     ."containers.droidc.session.exec" == "[\"env\",\"WLR_BACKENDS=wayland\",\"phosh-session\"]"' >/dev/null \
@@ -109,7 +112,7 @@ echo "selkie:x:$G:" >>"$WORK/group"
 # Selkie's guest has droidc's LD_PRELOAD shims at /usr/lib/droidc; without
 # them supervise runs the session without systemd --user and its journal.
 SHIMS=()
-for shim in cgshim ifshim; do
+for shim in cgshim ifshim bufshim; do
   so=$(dirname "$D")/$shim.so
   [[ -f "$so" ]] && SHIMS+=(--bind "$so:/usr/lib/droidc/$shim.so")
 done
@@ -209,30 +212,40 @@ GUEST
   echo "Session started: $(stat -c %s "$GH/frame.png") byte frame"
   ;;
 wayland)
-  section "start the session (nested in a headless weston, as in Selkie's compositor)"
-  XDG_RUNTIME_DIR=$RUN weston --backend=headless --renderer=pixman \
-    --width=1080 --height=2340 --socket=wayland-host --idle-time=0 >"$WORK/weston.log" 2>&1 &
-  WPID=$!
-  trap 'kill $WPID 2>/dev/null || true' EXIT
+  section "start the session (nested in Selkie's compositor, at a phone's size)"
+  HOST=$(dirname "$D")/selkie-compositor
+  [[ -x "$HOST" ]] || fail "no selkie-compositor next to $D"
+  # Its stats, every few seconds, say what the session drew.
+  while sleep 3; do echo stats; done \
+    | "$HOST" "$RUN/wayland-host" 1080x2340 "$WORK/frame.ppm" >"$WORK/compositor.log" 2>&1 &
+  HPID=$!
+  trap 'kill $HPID 2>/dev/null || true' EXIT
   for _ in $(seq 50); do [[ -S "$RUN/wayland-host" ]] && break; sleep 0.2; done
-  [[ -S "$RUN/wayland-host" ]] || { cat "$WORK/weston.log"; fail "weston did not start"; }
+  [[ -S "$RUN/wayland-host" ]] || { cat "$WORK/compositor.log"; fail "Selkie's compositor did not start"; }
   cat >"$WORK/session.sh" <<'GUEST'
 set -u
 # The session's extra client: wait for the shell to come up and stay up.
 cat >/home/gate/.gate-wait <<'WAIT'
-[ "${XDG_CURRENT_DESKTOP:-}" = "Phosh:GNOME" ] || { echo "wrong desktop identity: ${XDG_CURRENT_DESKTOP:-unset}"; exit 1; }
+case "${XDG_CURRENT_DESKTOP:-}" in
+  Phosh:GNOME) shell=phosh ;;
+  KDE) shell=plasmashell ;;
+  Lomiri) shell=lomiri ;;
+  *) echo "wrong desktop identity: ${XDG_CURRENT_DESKTOP:-unset}"; exit 1 ;;
+esac
 for i in $(seq 120); do
-  if pgrep -x phosh >/dev/null; then
-    sleep 10
-    pgrep -x phosh >/dev/null && { echo "phosh up"; exit 0; }
-    echo "phosh exited"; exit 1
+  if pgrep -x "$shell" >/dev/null; then
+    sleep 20
+    pgrep -x "$shell" >/dev/null && { echo "shell up: $shell"; exit 0; }
+    echo "$shell exited"; exit 1
   fi
   sleep 1
 done
-echo "phosh never started"; exit 1
+echo "$shell never started"; exit 1
 WAIT
 # phosh-session differs between phosh releases: show what this one runs.
-echo "== $(command -v phosh-session)"; sed -n '1,80p' "$(command -v phosh-session)" 2>/dev/null || true
+if command -v phosh-session >/dev/null; then
+  echo "== $(command -v phosh-session)"; sed -n '1,80p' "$(command -v phosh-session)"
+fi
 # CI has no journal to read later: print what reaches droidc's journal
 # stand-in and the units' own output.
 WAYLAND_DISPLAY=wayland-host WLR_RENDERER=pixman DROIDC_JOURNAL=stderr DROIDC_SYSTEMD_STDIO=inherit \
@@ -240,9 +253,16 @@ WAYLAND_DISPLAY=wayland-host WLR_RENDERER=pixman DROIDC_JOURNAL=stderr DROIDC_SY
 echo "supervise exited $?"
 GUEST
   OUT=$(guest "$WORK/session.sh") || true
-  echo "$OUT" | tail -n 150
-  grep -q '^phosh up$' <<<"$OUT" || { echo "== weston.log (tail)"; tail -n 20 "$WORK/weston.log"; fail "the session did not start"; }
+  # Lomiri's menus log the same QML TypeError hundreds of times; it would
+  # push why a shell left out of the lines shown.
+  echo "$OUT" | grep -v 'qml:[0-9]*: TypeError: Cannot read property' | tail -n 150
+  grep -q '^shell up: ' <<<"$OUT" || { echo "== compositor.log (tail)"; tail -n 5 "$WORK/compositor.log"; fail "the session did not start"; }
   grep -q '^supervise exited 0$' <<<"$OUT" || fail "supervise did not exit cleanly"
+  # A desktop is more than a flat colour, and fills the phone's screen.
+  grep '^{' "$WORK/compositor.log" \
+    | jq -es 'any(.[]; .frame != null and .frame.width == 1080 and .frame.height == 2340 and .frame.sampled_colors > 16)' >/dev/null \
+    || { echo "== compositor.log (tail)"; tail -n 5 "$WORK/compositor.log"; fail "the session drew no desktop at the output's size"; }
+  echo "Session drew: $(grep '^{' "$WORK/compositor.log" | jq -c 'select(.frame) | .frame' | tail -n 1)"
   ;;
 esac
 

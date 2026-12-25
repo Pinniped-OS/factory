@@ -1,10 +1,27 @@
 #!/usr/bin/env bash
-# Builds Monk on Debian, for amd64, arm64 or armhf (whichever arch the
-# build runs as). Runs inside the image build (debian/Containerfile) with
+# Builds a Pinniped OS image on Debian, for amd64, arm64 or armhf (whichever
+# arch the build runs as): what every image shares, which is Monk, then the
+# image's own build_files/<image>/install.sh, if it has one. Runs inside the image build (debian/Containerfile) with
 # /ctx and /src mounted.
 set -xeuo pipefail
 export DEBIAN_FRONTEND=noninteractive
 release="${RELEASE:?}"
+image="${IMAGE_NAME:?}"
+pretty="${IMAGE_PRETTY_NAME:?}"
+# droidc, for an image that runs in Selkie on Android, or empty for one that
+# boots on hardware.
+platform="${IMAGE_PLATFORM:-}"
+if [[ -n "${platform}" && "${platform}" != droidc ]]; then
+    echo "No ${platform} overlay on Debian" >&2
+    exit 1
+fi
+
+# Everything but Monk adds to the shared parts, so a name with nothing to add
+# is a mistake.
+if [[ "${image}" != monk && ! -x "/ctx/images/${image}/install.sh" ]]; then
+    echo "No build_files/${image}/install.sh for ${image}" >&2
+    exit 1
+fi
 
 # Per arch: the kernel flavour, systemd-boot's EFI stub, and the drivers
 # the QEMU boot gate's disks need in the initramfs (hostonly=no already
@@ -17,16 +34,8 @@ case "${arch}" in
     *) echo "No Debian build for ${arch}" >&2; exit 1 ;;
 esac
 
-# images.toml's apt_snapshot: install from one snapshot.debian.org date
-# instead of the live suite. The image keeps that source, so the installed
-# system's apt sees the same archive. Snapshots never get a new Release
-# file, hence check-valid-until=no.
-if [[ -n "${APT_SNAPSHOT:-}" ]]; then
-    [[ "${APT_SNAPSHOT}" =~ ^[0-9]{8}T[0-9]{6}Z$ ]]
-    rm -f /etc/apt/sources.list.d/debian.sources
-    echo "deb [check-valid-until=no] https://snapshot.debian.org/archive/debian/${APT_SNAPSHOT} ${release} main" \
-        > /etc/apt/sources.list
-fi
+# From a snapshot.debian.org date instead of the live suite, if one is set.
+/ctx/debian/apt-source.sh
 
 # Boot and bootc's own needs, then Monk's shared CLI tools as far as Debian
 # has them for this arch (build_files/shared/10-packages.sh). Left out on
@@ -42,13 +51,19 @@ apt-get update
 # networkd ships in its own package on newer Debian.
 networkd=()
 apt-cache show systemd-networkd >/dev/null 2>&1 && networkd=(systemd-networkd)
+# droidc has no use for a kernel or bootc: it drops both when it unpacks an
+# image, and on a phone they are only download size.
+boot=(
+    systemd-boot systemd-boot-efi
+    "${kernel}" dracut
+    libostree-1-1 ostree skopeo
+    e2fsprogs dosfstools fdisk
+)
+[[ -z "${platform}" ]] || boot=()
 apt-get install -y --no-install-recommends \
     "${networkd[@]}" systemd systemd-sysv systemd-resolved udev dbus kmod \
-    systemd-boot systemd-boot-efi \
-    "${kernel}" dracut \
-    libostree-1-1 ostree skopeo \
-    e2fsprogs dosfstools fdisk util-linux \
-    ca-certificates sudo
+    "${boot[@]}" \
+    util-linux ca-certificates sudo
 
 # Monk's shared CLI tools, as far as Debian builds them for this arch. Any
 # it lacks (gh on armhf, for one) are listed in the build log, not silently
@@ -68,6 +83,7 @@ if ((${#missing[@]})); then
     echo "Not built for ${arch}, left out: ${missing[*]}"
 fi
 
+if [[ -z "${platform}" ]]; then
 kver="$(find /usr/lib/modules -mindepth 1 -maxdepth 1 -type d -printf '%f\n' | sort -V | tail -n 1)"
 moddir="/usr/lib/modules/${kver}"
 cp "/boot/vmlinuz-${kver}" "${moddir}/vmlinuz"
@@ -104,8 +120,9 @@ dracut --force --kver "${kver}" "${moddir}/initramfs.img"
 
 # Kernel arguments: the serial console the CI boot test reads, per arch.
 install -D -m 0644 "/ctx/debian/kargs/${arch}.toml" /usr/lib/bootc/kargs.d/10-console.toml
+fi # not droidc
 
-# Monk boots to a console login, with DHCP on any wired port.
+# Boot to a console login, with DHCP on any wired port.
 systemctl set-default multi-user.target
 cat > /usr/lib/systemd/network/80-pinniped-wired.network <<'CONF'
 [Match]
@@ -117,6 +134,14 @@ DHCP=yes
 CONF
 systemctl enable systemd-networkd systemd-resolved
 
+# What this image adds: its packages, login screen and default target.
+if [[ "${image}" != monk ]]; then
+    "/ctx/images/${image}/install.sh"
+fi
+if [[ "${platform}" == droidc ]]; then
+    /ctx/debian/droidc.sh
+fi
+
 # apt's daily update and upgrade timers do nothing useful on an image-based
 # system: bootc owns the updates. Masked from /usr (a link to /dev/null where
 # the unit ships), and the enablement links dpkg made in /etc are dropped.
@@ -127,7 +152,7 @@ for t in apt-daily apt-daily-upgrade; do
 done
 
 # Signature policy for ghcr.io/pinniped-os, the same as every other image.
-CTX=/ctx bash /ctx/signing.sh
+CTX=/ctx bash /ctx/build_files/signing.sh
 
 # Identity. ID stays debian so apt-based tools keep working.
 osr=/usr/lib/os-release
@@ -139,11 +164,11 @@ set_key() {
     fi
 }
 set_key NAME "Pinniped OS"
-set_key PRETTY_NAME "Pinniped OS Monk ${release}"
-set_key VARIANT "Monk"
-set_key VARIANT_ID "monk"
-set_key IMAGE_ID "monk"
-set_key IMAGE_VERSION "${IMAGE_VERSION:-${release}}"
+set_key PRETTY_NAME "Pinniped OS ${pretty} ${release}${platform:+ (${platform})}"
+set_key VARIANT "${pretty}${platform:+ for ${platform}}"
+set_key VARIANT_ID "${image}${platform:+-${platform}}"
+set_key IMAGE_ID "${image}"
+set_key IMAGE_VERSION "${IMAGE_VERSION:-${release}${platform:+-${platform}}}"
 set_key HOME_URL "https://github.com/Pinniped-OS"
 set_key BUG_REPORT_URL "https://github.com/Pinniped-OS/factory/issues"
 set_key DEFAULT_HOSTNAME "pinniped"
@@ -152,12 +177,12 @@ set_key DEFAULT_HOSTNAME "pinniped"
 mkdir -p /usr/share/pinniped-os
 cat > /usr/share/pinniped-os/image-info.json <<JSON
 {
-  "image-name": "monk",
+  "image-name": "${image}",
   "image-vendor": "pinniped-os",
-  "image-ref": "ghcr.io/pinniped-os/monk",
-  "image-tag": "${release}",
-  "image-platform": "",
-  "image-version": "${IMAGE_VERSION:-${release}}",
+  "image-ref": "ghcr.io/pinniped-os/${image}",
+  "image-tag": "${release}${platform:+-${platform}}",
+  "image-platform": "${platform}",
+  "image-version": "${IMAGE_VERSION:-${release}${platform:+-${platform}}}",
   "image-base": "debian",
   "base-release": "${release}"
 }

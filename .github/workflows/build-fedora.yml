@@ -1,3 +1,6 @@
+# The Fedora images, and Debian's -droidc ones: those rows name their own
+# Containerfile and are gated and pushed like every other -droidc tag. The
+# Debian images that boot are build.yml's Debian job.
 name: Build Fedora images
 
 on:
@@ -54,7 +57,7 @@ jobs:
         IMAGE_PRETTY_NAME=${{ matrix.pretty_name }}
         IMAGE_REF=${{ matrix.registry }}/${{ matrix.image }}
         IMAGE_VERSION=${{ matrix.tag }}.${{ inputs.date }}
-        DROIDC_SESSION_COMPAT=${{ matrix.session_compat }}
+        ${{ matrix.containerfile && format('APT_SNAPSHOT={0}', matrix.apt_snapshot) || format('DROIDC_SESSION_COMPAT={0}', matrix.session_compat) }}
       BUILD_LABELS: |
         org.opencontainers.image.title=Pinniped OS ${{ matrix.pretty_name }}
         org.opencontainers.image.description=${{ matrix.description }}
@@ -125,7 +128,7 @@ jobs:
         uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6.19.2
         with:
           context: .
-          file: Containerfile
+          file: ${{ matrix.containerfile || 'Containerfile' }}
           target: ${{ env.BUILD_TARGET }}
           platforms: ${{ matrix.platform }}
           provenance: false
@@ -141,7 +144,7 @@ jobs:
           path: ${{ runner.temp }}/droidc
 
       # factory#45: droidc unpacks the tag, a terminal session must find brew,
-      # $BROWSER and the dev tools, and Harbor's and Hooded's sessions must start.
+      # $BROWSER and the dev tools, and its session, if it has one, must start.
       - name: Start the tag under droidc
         if: env.GATE == 'true'
         env:
@@ -150,11 +153,7 @@ jobs:
           GATE_UNSIGNED: "1"
           GATE_WORK: ${{ runner.temp }}/gate
         run: |
-          chmod +x "${RUNNER_TEMP}/droidc/droidc"
-          if [[ "${SESSION}" == wayland ]]; then
-            sudo apt-get update -q
-            sudo apt-get install -y -q --no-install-recommends weston
-          fi
+          chmod +x "${RUNNER_TEMP}/droidc/droidc" "${RUNNER_TEMP}/droidc/selkie-compositor"
           tests/droidc-gate.sh "${RUNNER_TEMP}/droidc/droidc" "${REF}" "${SESSION}"
 
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
@@ -178,7 +177,7 @@ jobs:
         uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6.19.2
         with:
           context: .
-          file: Containerfile
+          file: ${{ matrix.containerfile || 'Containerfile' }}
           target: ${{ env.BUILD_TARGET }}
           platforms: ${{ matrix.platform }}
           provenance: false
