@@ -1,10 +1,20 @@
 #!/usr/bin/env bash
-# Builds Monk on Debian, for amd64, arm64 or armhf (whichever arch the
-# build runs as). Runs inside the image build (debian/Containerfile) with
+# Builds a Pinniped OS image on Debian, for amd64, arm64 or armhf (whichever
+# arch the build runs as): what every image shares, which is Monk, then the
+# image's own build_files/<image>/install.sh, if it has one. Runs inside the image build (debian/Containerfile) with
 # /ctx and /src mounted.
 set -xeuo pipefail
 export DEBIAN_FRONTEND=noninteractive
 release="${RELEASE:?}"
+image="${IMAGE_NAME:?}"
+pretty="${PRETTY_NAME:?}"
+
+# Everything but Monk adds to the shared parts, so a name with nothing to add
+# is a mistake.
+if [[ "${image}" != monk && ! -x "/ctx/images/${image}/install.sh" ]]; then
+    echo "No build_files/${image}/install.sh for ${image}" >&2
+    exit 1
+fi
 
 # Per arch: the kernel flavour, systemd-boot's EFI stub, and the drivers
 # the QEMU boot gate's disks need in the initramfs (hostonly=no already
@@ -23,9 +33,20 @@ esac
 # file, hence check-valid-until=no.
 if [[ -n "${APT_SNAPSHOT:-}" ]]; then
     [[ "${APT_SNAPSHOT}" =~ ^[0-9]{8}T[0-9]{6}Z$ ]]
+    # The base image has no CA certificates, and the snapshot is on HTTPS.
+    apt-get update
+    apt-get install -y --no-install-recommends ca-certificates
     rm -f /etc/apt/sources.list.d/debian.sources
     echo "deb [check-valid-until=no] https://snapshot.debian.org/archive/debian/${APT_SNAPSHOT} ${release} main" \
         > /etc/apt/sources.list
+    # The base image can be newer than the snapshot. Packages that need an
+    # exact version of their library wouldn't install then, so move what the
+    # base has to the snapshot's versions first.
+    printf 'Package: *\nPin: release n=%s\nPin-Priority: 1001\n' "${release}" \
+        > /etc/apt/preferences.d/pinniped-snapshot
+    apt-get update
+    apt-get -y --allow-downgrades dist-upgrade
+    rm /etc/apt/preferences.d/pinniped-snapshot
 fi
 
 # Boot and bootc's own needs, then Monk's shared CLI tools as far as Debian
@@ -105,7 +126,7 @@ dracut --force --kver "${kver}" "${moddir}/initramfs.img"
 # Kernel arguments: the serial console the CI boot test reads, per arch.
 install -D -m 0644 "/ctx/debian/kargs/${arch}.toml" /usr/lib/bootc/kargs.d/10-console.toml
 
-# Monk boots to a console login, with DHCP on any wired port.
+# Boot to a console login, with DHCP on any wired port.
 systemctl set-default multi-user.target
 cat > /usr/lib/systemd/network/80-pinniped-wired.network <<'CONF'
 [Match]
@@ -116,6 +137,11 @@ Kind=!*
 DHCP=yes
 CONF
 systemctl enable systemd-networkd systemd-resolved
+
+# What this image adds: its packages, login screen and default target.
+if [[ "${image}" != monk ]]; then
+    "/ctx/images/${image}/install.sh"
+fi
 
 # apt's daily update and upgrade timers do nothing useful on an image-based
 # system: bootc owns the updates. Masked from /usr (a link to /dev/null where
@@ -139,10 +165,10 @@ set_key() {
     fi
 }
 set_key NAME "Pinniped OS"
-set_key PRETTY_NAME "Pinniped OS Monk ${release}"
-set_key VARIANT "Monk"
-set_key VARIANT_ID "monk"
-set_key IMAGE_ID "monk"
+set_key PRETTY_NAME "Pinniped OS ${pretty} ${release}"
+set_key VARIANT "${pretty}"
+set_key VARIANT_ID "${image}"
+set_key IMAGE_ID "${image}"
 set_key IMAGE_VERSION "${IMAGE_VERSION:-${release}}"
 set_key HOME_URL "https://github.com/Pinniped-OS"
 set_key BUG_REPORT_URL "https://github.com/Pinniped-OS/factory/issues"
@@ -152,9 +178,9 @@ set_key DEFAULT_HOSTNAME "pinniped"
 mkdir -p /usr/share/pinniped-os
 cat > /usr/share/pinniped-os/image-info.json <<JSON
 {
-  "image-name": "monk",
+  "image-name": "${image}",
   "image-vendor": "pinniped-os",
-  "image-ref": "ghcr.io/pinniped-os/monk",
+  "image-ref": "ghcr.io/pinniped-os/${image}",
   "image-tag": "${release}",
   "image-platform": "",
   "image-version": "${IMAGE_VERSION:-${release}}",

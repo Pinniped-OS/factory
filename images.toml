@@ -126,6 +126,21 @@ arches = ["x86_64", "aarch64"]
 experimental = true
 publish = false
 
+# Weddell: Lomiri, on Debian because no other base packages it (factory#179).
+# Lomiri leaves forky on 10 January 2027, so it installs from the snapshot
+# before that. A snapshot gets no security updates: move the date forward, or
+# drop it, once Lomiri is safe in forky again. Built and booted, not published.
+[images.weddell]
+base = "debian"
+pretty_name = "Weddell"
+description = "Pinniped OS with Lomiri, one shell for phones, tablets and desktops"
+form_factors = ["phone", "tablet", "desktop"]
+arches = ["x86_64", "aarch64"]
+apt_snapshot = "20261203T000000Z"
+boot_unit = "lightdm.service"
+experimental = true
+publish = false
+
 # Platform overlays: the same image with build_files/platforms/<platform>/
 # on top, published as <repo>:<release>-<platform>.
 

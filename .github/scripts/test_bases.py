@@ -108,6 +108,7 @@ class FedoraUnchanged(unittest.TestCase):
         stripped = fedora_only(text)
         self.assertNotIn("\n[bases.", stripped)
         self.assertNotIn("\n[images.monk-debian]", stripped)
+        self.assertNotIn("\n[images.weddell]", stripped)
         full, alone = outputs(text), outputs(stripped)
         for line in ("build", "merge"):
             with self.subTest(line=line):
@@ -173,12 +174,12 @@ class DebianLane(unittest.TestCase):
         self.assertIn(message, result.stderr)
 
     def test_debian_doesnt_publish_from_build_yml(self):
-        text = self.text.replace('experimental = true\npublish = false', 'experimental = true\npublish = true')
+        text = self.text.replace('experimental = true\npublish = false', 'experimental = true\npublish = true', 1)
         self.assertNotEqual(text, self.text)
         self.assertRejected(text, "doesn't publish from build.yml yet")
 
     def test_arches_per_base(self):
-        text = self.text.replace('arches = ["x86_64", "aarch64"]\nexperimental', 'arches = ["armv7"]\nexperimental')
+        text = self.text.replace('arches = ["x86_64", "aarch64"]\nexperimental', 'arches = ["armv7"]\nexperimental', 1)
         self.assertEqual(self.debian(text)[0]["platform"], "linux/arm/v7")
         text = self.text.replace('arches = ["x86_64", "aarch64"]\n\n[images.monk]',
                                  'arches = ["x86_64", "aarch64", "armv7"]\n\n[images.monk]')
@@ -186,18 +187,28 @@ class DebianLane(unittest.TestCase):
         self.assertRejected(text, "fedora doesn't build ['armv7']")
 
     def test_apt_snapshot(self):
-        self.assertEqual({e["apt_snapshot"] for e in self.debian()}, {""})
-        text = self.text.replace('experimental = true\npublish = false',
-                                 'experimental = true\npublish = false\napt_snapshot = "20261203T000000Z"')
-        self.assertNotEqual(text, self.text)
-        self.assertEqual({e["apt_snapshot"] for e in self.debian(text)}, {"20261203T000000Z"})
-        self.assertRejected(text.replace("20261203T000000Z", "2026-12-03"), "apt_snapshot must look like")
+        # Monk follows forky; Weddell is held at the date Kepler chose
+        # (factory#179).
+        self.assertEqual({(e["id"], e["apt_snapshot"]) for e in self.debian()},
+                         {("monk-debian", ""), ("weddell", "20261203T000000Z")})
+        self.assertRejected(self.text.replace("20261203T000000Z", "2026-12-03"), "apt_snapshot must look like")
         self.assertRejected(self.text.replace('[images.monk]\n', '[images.monk]\napt_snapshot = "20261203T000000Z"\n'),
                             "apt_snapshot is for the Debian base only")
 
-    def test_only_monk_on_debian_for_now(self):
-        self.assertRejected(self.text.replace('repo = "monk"\nbase = "debian"', 'repo = "weddell"\nbase = "debian"'),
-                            "builds only monk")
+    def test_weddell_on_forky(self):
+        weddell = [e for e in self.debian() if e["id"] == "weddell"]
+        self.assertEqual({e["arch"] for e in weddell}, {"x86_64", "aarch64"})
+        for e in weddell:
+            self.assertEqual((e["image"], e["tag"], e["alias"]), ("weddell", "forky", "debian"))
+            self.assertEqual((e["pretty_name"], e["boot_unit"]), ("Weddell", "lightdm.service"))
+            self.assertFalse(e["publish"])
+
+    def test_an_image_needs_its_own_install_script(self):
+        self.assertRejected(self.text.replace('[images.weddell]\n', '[images.leptonychotes]\n'),
+                            "no build_files/leptonychotes/install.sh")
+
+    def test_a_graphical_image_names_its_login_screen(self):
+        self.assertRejected(self.text.replace('boot_unit = "lightdm.service"\n', ''), "needs boot_unit")
 
     def test_unknown_base(self):
         self.assertRejected(self.text.replace('base = "debian"', 'base = "centos"'), "base 'centos' has no [bases.centos]")

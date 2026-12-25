@@ -34,9 +34,10 @@ case "${FAKE_RESULT:-ok}" in
 [    0.000000] efi: EFI v2.10 by ${vendor}
 [    0.000000] Kernel command line: initrd=\\EFI\\Linux\\x rw composefs.digest=v1-sha512-12:abc console=ttyAMA0,115200n8
 [  OK  ] Finished bootc-root-setup.service - bootc setup root.
-Welcome to Pinniped OS Monk forky!
+Welcome to Pinniped OS ${FAKE_NAME:-Monk} forky!
 pinniped login:
 LOG
+        [[ -z "${FAKE_UNIT:-}" ]] || printf '[  OK  ] Started %s - Light Display Manager.\n' "${FAKE_UNIT}" >> "${log}"
         ;;
     panic) printf '[    3.0] Kernel panic - not syncing: VFS\n' >> "${log}" ;;
     nothing) printf 'No more bootdevs\nUEFI Interactive Shell v2.2\n' >> "${log}" ;;
@@ -105,6 +106,15 @@ grep -qx 'virt' "${work}/args" || { echo "FAIL: arm64 isn't on the virt machine"
 run "amd64 with the armhf kernel fails" fail pflash ARCH=amd64
 run "arm64 without EDK2 fails, no U-Boot fallback" fail none ARCH=arm64 EFI_CODE="${work}/missing.fd"
 run "U-Boot asked for on amd64 fails" fail none ARCH=amd64 FIRMWARE=uboot
+
+# Images other than Monk: their own name, and the login screen they must start.
+run "another image passes with its own name" pass pflash PRETTY_NAME=Weddell FAKE_NAME=Weddell
+run "the wrong image's name fails" fail pflash PRETTY_NAME=Weddell
+run "a graphical image passes once its login screen starts" pass pflash \
+    PRETTY_NAME=Weddell FAKE_NAME=Weddell WANT_UNIT=lightdm.service FAKE_UNIT=lightdm.service
+run "a graphical image without its login screen fails" fail pflash \
+    PRETTY_NAME=Weddell FAKE_NAME=Weddell WANT_UNIT=lightdm.service BOOT_TIMEOUT=3
+grep -q "lightdm.service didn't start" "${work}/out" || { echo "FAIL: no login screen failure message"; failures=$((failures + 1)); }
 run "an unknown ARCH fails" fail none ARCH=riscv64
 
 if ((failures)); then

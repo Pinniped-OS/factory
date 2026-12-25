@@ -1,5 +1,6 @@
-# Pinniped OS on Debian (factory#147): Monk as a bootc image on Debian's
-# base, for amd64, arm64 and armhf. images.toml's [bases.debian] pins the
+# Pinniped OS on Debian (factory#147): bootc images on Debian's base, for
+# amd64, arm64 and armhf. IMAGE_NAME picks one: Monk by default, or an image
+# with its own build_files/<image>/install.sh, like Weddell (factory#179). images.toml's [bases.debian] pins the
 # base; build.yml's Debian job builds amd64 and arm64, and arm32-spike.yml
 # builds armhf and publishes it as monk:forky. See docs/debian.md.
 #
@@ -21,6 +22,7 @@ FROM scratch AS ctx
 COPY debian /debian
 COPY keys /keys
 COPY build_files/signing.sh /signing.sh
+COPY build_files/weddell /images/weddell
 
 # Only what the bootc build reads, so a change elsewhere in debian/ keeps
 # the bootc build's cached layers.
@@ -44,6 +46,8 @@ RUN --mount=type=bind,from=bootc-ctx,source=/,target=/ctx \
 FROM ${BASE_IMAGE}:${RELEASE}${BASE_DIGEST} AS bootc
 
 ARG RELEASE
+ARG IMAGE_NAME=monk
+ARG PRETTY_NAME=Monk
 ARG IMAGE_VERSION=""
 # A snapshot.debian.org timestamp (20261203T000000Z) to install from instead
 # of the live suite, or empty (images.toml apt_snapshot).
@@ -55,6 +59,7 @@ RUN --mount=type=bind,from=ctx,source=/,target=/ctx \
     --mount=type=bind,from=bootc-build,source=/src,target=/src,rw \
     --mount=type=tmpfs,dst=/tmp \
     --mount=type=tmpfs,dst=/boot \
+    IMAGE_NAME="${IMAGE_NAME}" PRETTY_NAME="${PRETTY_NAME}" \
     RELEASE="${RELEASE}" IMAGE_VERSION="${IMAGE_VERSION}" APT_SNAPSHOT="${APT_SNAPSHOT}" \
     /ctx/debian/build.sh
 

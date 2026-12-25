@@ -142,11 +142,9 @@ def main(path: str = "images.toml") -> None:
             sys.exit(f"{name}: build.yml has no job for base {cfg['base']!r}")
         if overlay:
             sys.exit(f"{name}: the Debian lane has no platform overlays yet")
-        # debian/build.sh and tests/debian/boot-test.sh write and check
-        # Monk's name. Another seal (Weddell, factory#179) needs them to take
-        # the image name first.
-        if repo != "monk":
-            sys.exit(f"{name}: the Debian lane builds only monk until debian/Containerfile takes the image name")
+        # The lane's shared parts are Monk; every other image adds its own.
+        if repo != "monk" and not Path(f"build_files/{repo}/install.sh").is_file():
+            sys.exit(f"{name}: no build_files/{repo}/install.sh for the Debian lane")
         if common["publish"]:
             sys.exit(f"{name}: the Debian lane doesn't publish from build.yml yet "
                      "(arm32-spike.yml publishes monk:forky); set publish = false")
@@ -160,6 +158,11 @@ def main(path: str = "images.toml") -> None:
         apt_snapshot = cfg.get("apt_snapshot", "")
         if apt_snapshot and not APT_SNAPSHOT.fullmatch(str(apt_snapshot)):
             sys.exit(f"{name}: apt_snapshot must look like 20261203T000000Z")
+        # What the boot test must see started besides a console login: a
+        # graphical image's login screen.
+        boot_unit = cfg.get("boot_unit", "")
+        if cfg.get("form_factors") and not boot_unit:
+            sys.exit(f"{name}: a graphical Debian image needs boot_unit, its login screen's unit")
         experimental = cfg.get("experimental", False)
         if not isinstance(experimental, bool):
             sys.exit(f"{name}: experimental must be true or false")
@@ -172,6 +175,7 @@ def main(path: str = "images.toml") -> None:
                 "containerfile": cfg["containerfile"],
                 "experimental": experimental,
                 "apt_snapshot": apt_snapshot,
+                "boot_unit": boot_unit,
                 # The build cache (bootc's source build above all) per base,
                 # release and arch.
                 "cache": f"{cfg['base']}-{release}-{arch}",
