@@ -108,15 +108,19 @@ class FedoraUnchanged(unittest.TestCase):
         stripped = fedora_only(text)
         self.assertNotIn("\n[bases.", stripped)
         self.assertNotIn("\n[images.monk-debian]", stripped)
+        self.assertNotIn("\n[images.weddell]", stripped)
         full, alone = outputs(text), outputs(stripped)
         for line in ("build", "merge"):
             with self.subTest(line=line):
-                self.assertEqual(full["matrix"][line], alone["matrix"][line])
-        self.assertEqual(full["catalog"], alone["catalog"])
-        self.assertEqual(full["packages"], alone["packages"])
+                fedora = [e for e in full["matrix"][line]["include"] if e["base"] == "fedora"]
+                self.assertEqual(fedora, alone["matrix"][line]["include"])
+        in_catalog = [i for i in full["catalog"]["images"] if i["base"] == "fedora"]
+        self.assertEqual(in_catalog, alone["catalog"]["images"])
+        self.assertEqual({k: v for k, v in full["packages"].items() if k in alone["packages"]}, alone["packages"])
         self.assertTrue(set(alone["known_refs"]) <= set(full["known_refs"]))
         for entry in full["matrix"]["build"]["include"] + full["matrix"]["merge"]["include"]:
-            self.assertEqual(entry["base"], "fedora", entry["id"])
+            if entry["base"] != "fedora":
+                self.assertEqual(entry["overlay"], "droidc", entry["id"])
 
 
 class DebianLane(unittest.TestCase):
@@ -157,7 +161,8 @@ class DebianLane(unittest.TestCase):
 
     def test_not_in_the_catalog_while_unpublished(self):
         cat = catalog.build(self.data, {}, None)
-        self.assertFalse([i for i in cat["images"] if i["base"] == "debian"])
+        self.assertEqual([i["ref"] for i in cat["images"] if i["base"] == "debian"],
+                         ["ghcr.io/pinniped-os/weddell:forky-droidc"])
 
     def test_experimental_reaches_the_catalog_when_published(self):
         data = tomllib.loads(self.text)
@@ -165,7 +170,8 @@ class DebianLane(unittest.TestCase):
         entry = [i for i in catalog.build(data, {}, None)["images"] if i["id"] == "monk-debian"][0]
         self.assertTrue(entry["experimental"])
         self.assertEqual((entry["ref"], entry["aliases"]), ("ghcr.io/pinniped-os/monk:forky", ["debian"]))
-        self.assertNotIn("experimental", [k for i in catalog.build(self.data, {}, None)["images"] for k in i])
+        self.assertEqual({i["id"] for i in catalog.build(self.data, {}, None)["images"] if "experimental" in i},
+                         {"weddell-droidc"})
 
     def assertRejected(self, text, message):
         result = run_matrix(text)
@@ -173,12 +179,12 @@ class DebianLane(unittest.TestCase):
         self.assertIn(message, result.stderr)
 
     def test_debian_doesnt_publish_from_build_yml(self):
-        text = self.text.replace('experimental = true\npublish = false', 'experimental = true\npublish = true')
+        text = self.text.replace('experimental = true\npublish = false', 'experimental = true\npublish = true', 1)
         self.assertNotEqual(text, self.text)
         self.assertRejected(text, "doesn't publish from build.yml yet")
 
     def test_arches_per_base(self):
-        text = self.text.replace('arches = ["x86_64", "aarch64"]\nexperimental', 'arches = ["armv7"]\nexperimental')
+        text = self.text.replace('arches = ["x86_64", "aarch64"]\nexperimental', 'arches = ["armv7"]\nexperimental', 1)
         self.assertEqual(self.debian(text)[0]["platform"], "linux/arm/v7")
         text = self.text.replace('arches = ["x86_64", "aarch64"]\n\n[images.monk]',
                                  'arches = ["x86_64", "aarch64", "armv7"]\n\n[images.monk]')
@@ -186,18 +192,46 @@ class DebianLane(unittest.TestCase):
         self.assertRejected(text, "fedora doesn't build ['armv7']")
 
     def test_apt_snapshot(self):
-        self.assertEqual({e["apt_snapshot"] for e in self.debian()}, {""})
-        text = self.text.replace('experimental = true\npublish = false',
-                                 'experimental = true\npublish = false\napt_snapshot = "20261203T000000Z"')
-        self.assertNotEqual(text, self.text)
-        self.assertEqual({e["apt_snapshot"] for e in self.debian(text)}, {"20261203T000000Z"})
-        self.assertRejected(text.replace("20261203T000000Z", "2026-12-03"), "apt_snapshot must look like")
+        # Monk follows forky; Weddell is held at the date Kepler chose
+        # (factory#179).
+        self.assertEqual({(e["id"], e["apt_snapshot"]) for e in self.debian()},
+                         {("monk-debian", ""), ("weddell", "20261203T000000Z")})
+        self.assertRejected(self.text.replace("20261203T000000Z", "2026-12-03"), "apt_snapshot must look like")
         self.assertRejected(self.text.replace('[images.monk]\n', '[images.monk]\napt_snapshot = "20261203T000000Z"\n'),
                             "apt_snapshot is for the Debian base only")
 
-    def test_only_monk_on_debian_for_now(self):
-        self.assertRejected(self.text.replace('repo = "monk"\nbase = "debian"', 'repo = "weddell"\nbase = "debian"'),
-                            "builds only monk")
+    def test_weddell_on_forky(self):
+        weddell = [e for e in self.debian() if e["id"] == "weddell"]
+        self.assertEqual({e["arch"] for e in weddell}, {"x86_64", "aarch64"})
+        for e in weddell:
+            self.assertEqual((e["image"], e["tag"], e["alias"]), ("weddell", "forky", "debian"))
+            self.assertEqual((e["pretty_name"], e["boot_unit"]), ("Weddell", "lightdm.service"))
+            self.assertFalse(e["publish"])
+
+    def test_weddell_droidc_is_built_with_the_other_droidc_images(self):
+        lines = dict(ln.split("=", 1) for ln in run_matrix(self.text).stdout.splitlines())
+        rows = [e for e in json.loads(lines["build"])["include"] if e["base"] == "debian"]
+        self.assertEqual({(e["id"], e["arch"]) for e in rows},
+                         {("weddell-droidc", "x86_64"), ("weddell-droidc", "aarch64")})
+        for e in rows:
+            self.assertEqual((e["tag"], e["alias"]), ("forky-droidc", "debian-droidc"))
+            self.assertEqual((e["containerfile"], e["session"]), ("debian/Containerfile", "wayland"))
+            self.assertEqual(e["apt_snapshot"], "20261203T000000Z")
+            self.assertTrue(e["publish"])
+        self.assertIn("weddell-droidc", {e["id"] for e in json.loads(lines["merge"])["include"]})
+        self.assertNotIn("weddell-droidc", {e["id"] for e in self.debian()})
+        text = self.text.replace('repo = "weddell"\nbase = "debian"\nplatform = "droidc"',
+                                 'repo = "weddell"\nbase = "debian"\nplatform = "sdm845"')
+        weddell = text.index("[images.weddell-droidc]")
+        text = text[:weddell] + text[weddell:].replace('session = "wayland"\n', "", 1)
+        self.assertRejected(text, "no sdm845 overlay")
+
+    def test_an_image_needs_its_own_install_script(self):
+        self.assertRejected(self.text.replace('[images.weddell]\n', '[images.leptonychotes]\n'),
+                            "no build_files/leptonychotes/install.sh")
+
+    def test_a_graphical_image_names_its_login_screen(self):
+        self.assertRejected(self.text.replace('boot_unit = "lightdm.service"\n', ''), "needs boot_unit")
 
     def test_unknown_base(self):
         self.assertRejected(self.text.replace('base = "debian"', 'base = "centos"'), "base 'centos' has no [bases.centos]")

@@ -9,8 +9,11 @@ dnf -y group install \
     hardware-support \
     multimedia
 
+# Bigscreen's home screen imports plasma-nm's QML module, which the package
+# doesn't require. Without it the screen is only an error message.
 dnf -y install \
     plasma-bigscreen \
+    plasma-nm \
     sddm \
     flatpak \
     plasma-discover \
@@ -34,6 +37,11 @@ done
 if ((${#missing[@]})); then
     echo "Not available in this Fedora release, skipped: ${missing[*]}"
 fi
+
+[[ -f /usr/lib64/qt6/qml/org/kde/plasma/networkmanagement/qmldir ]] || {
+    echo "Bigscreen's home screen needs org.kde.plasma.networkmanagement" >&2
+    exit 1
+}
 
 echo "Wayland sessions:"
 ls /usr/share/wayland-sessions/

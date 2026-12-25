@@ -11,8 +11,17 @@ The droidc overlay tunes Pinniped OS images to run under
 | `ghcr.io/pinniped-os/monk:45-droidc` | Monk | none, terminal only | any |
 | `ghcr.io/pinniped-os/harbor:45-droidc` | Harbor (GNOME) | GNOME Shell, headless, through droidc's ScreenCast bridge | tablet, desktop |
 | `ghcr.io/pinniped-os/hooded:45-droidc` | Hooded (Phosh) | Phosh, nested in Selkie's compositor | phone |
+| `ghcr.io/pinniped-os/ribbon:45-droidc` | Ribbon (GNOME Mobile) | GNOME Mobile's Shell, headless, through droidc's ScreenCast bridge | phone, tablet |
+| `ghcr.io/pinniped-os/harp:45-droidc` | Harp (Plasma Mobile) | Plasma Mobile, its KWin nested in Selkie's compositor | phone, tablet |
+| `ghcr.io/pinniped-os/ringed:45-droidc` | Ringed (KDE Plasma) | Plasma, its KWin nested in Selkie's compositor | tablet, desktop |
+| `ghcr.io/pinniped-os/elephant:45-droidc` | Elephant (Plasma Bigscreen) | Plasma Bigscreen, its KWin nested in Selkie's compositor | TV |
+| `ghcr.io/pinniped-os/weddell:forky-droidc` | Weddell (Lomiri, on Debian; experimental) | Lomiri, its Mir nested in Selkie's compositor | phone, tablet, desktop |
 
 Adding another base is one entry in `images.toml` with `platform = "droidc"`.
+
+Weddell is on Debian, so its overlay is `debian/droidc.sh` and
+`build_files/weddell/droidc.sh`; see [debian.md](debian.md). It goes through
+the same droidc gate, signing and publishing as the others.
 
 ## What droidc already does, so the image doesn't
 
@@ -30,13 +39,19 @@ Adding another base is one entry in `images.toml` with `platform = "droidc"`.
 - **A session droidc can start.** droidc reads `/usr/share/wayland-sessions`
   and its `X-Droidc-*` keys (droidc's docs/design-mvp.md, "Graphical
   session"). Phosh runs nested as shipped, so Hooded needs nothing. GNOME
-  Shell has no nested mode, so on Harbor the overlay adds
+  Shell has no nested mode, so on Harbor and Ribbon the overlay adds
   `X-Droidc-Renderer=screencast`, `X-Droidc-Exec=gnome-shell --headless`
   and `X-Droidc-Services=pipewire;wireplumber;pipewire-pulse` to
   `gnome.desktop`, and installs what the bridge needs: PipeWire,
   WirePlumber, `gst-launch-1.0` with the PipeWire plugin, and `pw-link`.
   `pipewire-pulse` serves the PulseAudio socket, so apps that speak
   PulseAudio have somewhere to play.
+  Plasma starts as it does anywhere (`startplasmamobile` on Harp,
+  `startplasma-wayland` on Ringed, `plasma-bigscreen-wayland` on Elephant), and KWin
+  nests in Selkie's compositor when it sees `WAYLAND_DISPLAY`. KWin 6.8 has
+  no renderer without dma-bufs, so with no GPU it draws with llvmpipe
+  through `/dev/udmabuf`, which droidc's bufshim stands in for. That needs
+  droidc 0.22.1 and Selkie with dma-buf feedback (droidc-dev/Selkie#376).
   Hooded also carries session OCI labels for older Selkie releases whose
   bundled droidc does not yet read these desktop-entry keys. Labels take
   precedence; remove the shim when Selkie ships droidc with
@@ -59,6 +74,15 @@ Adding another base is one entry in `images.toml` with `platform = "droidc"`.
   Selkie gives its guest user that home. `/root` links to `/var/roothome`,
   which `systemd-tmpfiles` makes on a normal boot but never makes here, so
   the first login shell makes it.
+  Nothing runs `useradd` for that user either, so the first login shell
+  also copies `/etc/skel`'s `.bashrc`, `.bash_profile` and `.bash_logout`
+  into it (`droidc-skel`, only when the home has neither `.bashrc` nor
+  `.bash_profile`), and `/usr/share/user-tmpfiles.d/pinniped-skel.conf` does
+  the same under `--systemd=on`. Ptyxis starts non-login shells, which read
+  only `~/.bashrc`; that file sources `/etc/bashrc`, which sources
+  `/etc/profile.d`, so Ptyxis gets the prompt, Homebrew's `PATH` and
+  `BROWSER` like Selkie's terminal does. The build and the droidc gate check
+  this.
 - **Flathub as a user remote on first login.** Flatpak and Flathub are in
   the shared base, but the system remote the generic images get from
   `pinniped-flathub-setup.service` needs systemd and
@@ -67,7 +91,7 @@ Adding another base is one entry in `images.toml` with `platform = "droidc"`.
 - **`BROWSER=/usr/libexec/pinniped-os/droidc-browser`** when `/usr/bin/droidc`
   is there, so sign-in links from terminal programs open in Android's
   browser.
-- **GNOME defaults on Harbor-droidc**, in the `pinniped-droidc` dconf
+- **GNOME defaults on Harbor-droidc and Ribbon-droidc**, in the `pinniped-droidc` dconf
   database. GNOME's touch keyboard stays hidden (the
   `pinniped-droidc-no-osk@pinniped-os` extension, with
   `screen-keyboard-enabled` off), because Android shows its own keyboard

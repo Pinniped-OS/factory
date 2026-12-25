@@ -13,8 +13,9 @@ Every Pinniped OS image is named for a pinniped. These names are final
 | Harp | `harp` | Plasma Mobile | phone, tablet | x86_64, aarch64 | SDDM |
 | Elephant | `elephant` | Plasma Bigscreen | TV | x86_64, aarch64 | SDDM |
 | Leopard | `leopard` | Steam game mode on gamescope | handheld, TV | x86_64, aarch64 | GDM |
+| Weddell | `weddell` | Lomiri, on Debian; not published yet ([debian.md](debian.md)) | phone, tablet, desktop | x86_64, aarch64 | LightDM + Lomiri's greeter |
 
-Every variant is built from the same shared base (`build_files/shared/`):
+Every Fedora variant is built from the same shared base (`build_files/shared/`):
 Homebrew, the dev tools and the update and signing setup. No variant ships
 Claude Code; `build_files/checks.sh` fails the build if one does.
 

@@ -54,8 +54,9 @@ say how to use them.
 - No suffix means the generic UEFI image, multi-arch. Tags never name an
   architecture.
 - A suffix marks an overlay for one platform or device. The droidc overlay
-  tunes Monk, Harbor and Hooded for droidc and Selkie on Android:
-  `monk:45-droidc`, `harbor:45-droidc` and `hooded:45-droidc` (aliases
+  tunes Monk, Harbor, Hooded, Ribbon, Harp, Ringed and Elephant for droidc and Selkie on Android:
+  `monk:45-droidc`, `harbor:45-droidc`, `hooded:45-droidc`,
+  `ribbon:45-droidc`, `harp:45-droidc`, `ringed:45-droidc` and `elephant:45-droidc` (aliases
   `monk:fedora-droidc` and so on). See [docs/droidc.md](docs/droidc.md).
 - `hooded:45-sdm845` boots Hooded natively on SDM845 phones (OnePlus 6, 6T,
   Poco F1). It has booted on a OnePlus 6; the 6T and Poco F1 are untested.

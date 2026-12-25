@@ -1,0 +1,19 @@
+#!/bin/sh
+# Seed a home directory from /etc/skel, the way useradd does for a new user.
+# droidc's guest user is made by Selkie, never by useradd, and its home
+# (/var/roothome) is empty, so there is no ~/.bashrc. Shells that aren't login
+# shells, like Ptyxis's, then read nothing: no PS1, no /etc/profile.d (Homebrew's
+# PATH, BROWSER).
+# Usage: droidc-skel [HOME [SKEL]]
+# Does nothing unless HOME is a writable directory with no ~/.bashrc and no
+# ~/.bash_profile, so a home the user has set up is left alone.
+home=${1:-${HOME:-}}
+skel=${2:-/etc/skel}
+[ -n "$home" ] && [ -d "$home" ] && [ -w "$home" ] && [ -d "$skel" ] || exit 0
+for f in .bashrc .bash_profile; do
+    if [ -e "$home/$f" ] || [ -L "$home/$f" ]; then exit 0; fi
+done
+for f in .bashrc .bash_profile .bash_logout; do
+    if [ -f "$skel/$f" ] && [ ! -e "$home/$f" ]; then cp "$skel/$f" "$home/$f" 2>/dev/null; fi
+done
+exit 0

@@ -5,32 +5,37 @@
 #
 # Usage: tests/droidc-gate.sh DROIDC REF SESSION IMAGE
 #   DROIDC   a droidc binary for this machine (droidc's static musl build), with
-#            cgshim.so and ifshim.so (droidc's glibc shims) beside it
+#            cgshim.so, ifshim.so and bufshim.so (droidc's glibc shims) and, for
+#            wayland sessions, selkie-compositor (Selkie's compositor built for
+#            Linux) beside it
 #   REF      the image, e.g. localhost:5000/harbor:45-droidc
 #   SESSION  the default session the image must offer and start:
 #            none        no graphical session (Monk)
 #            screencast  headless compositor shown through droidc's bridge (Harbor)
-#            wayland     nested in Selkie's compositor (Hooded)
+#            wayland     nested in Selkie's compositor (Hooded, Harp, Ringed,
+#                        Elephant, Weddell)
 #   IMAGE    the image's id in images.toml (harbor-droidc), for its catalog entry
 #
 # Env: GATE_UNSIGNED=1 passes --insecure-allow-unsigned (images in a local
 # registry before signing). GATE_WORK picks the work directory, where the logs
-# and screenshots end up. Graphical images need sway, grim and jq on the host.
+# and screenshots end up. Graphical images need selkie-compositor beside DROIDC
+# and jq on the host.
 #
 # How it stands in for Selkie (proot mode, the one most phones use):
 #   - the guest runs as the app's uid (the runner's), named selkie in a
 #     generated /etc/passwd with the shell spec's HOME, under `droidc enter`
 #     without a pid namespace (Android has none), then setpriv to that uid.
 #     droidc's own tests found proot unreliable on GitHub runners.
-#   - Selkie's writable /tmp, /run and /dev/shm, its resolv.conf, hostname and
-#     /etc/localtime, the shell spec's environment plus TZ and the adb socket.
+#   - Selkie's writable /tmp, /run and /dev/shm, its resolv.conf, hostname,
+#     hosts, timezone and /etc/localtime link, locale.conf, the shell spec's
+#     environment plus TZ, LANG and the adb socket.
 #   - Selkie's processes: the user-services keeper, a terminal
 #     (`supervise -- bash -l`), each app on its own (`supervise --systemd auto
 #     -- argv`) and the graphical session (`supervise --session ...`), each with
 #     the environment Selkie gives it.
-#   - Selkie's compositor is a headless sway on the host at $XDG_RUNTIME_DIR/
-#     wayland-0, shm only like Selkie's. grim reads its frames and swaymsg its
-#     windows.
+#   - Selkie's compositor, built for Linux, on the host at $XDG_RUNTIME_DIR/
+#     wayland-0: in app mode for each app on its own, in session mode for the
+#     session. Its stats count its windows; its frames are read back as PPM.
 # Not covered: the guest's sudo (Selkie's spawn-server), Android's hidden /proc
 # entries and SELinux, sound, and input.
 #
@@ -56,7 +61,6 @@ mkdir -p "$WORK"
 
 PROBLEMS=()
 declare -A BG=()
-SWAY_PID=
 GUEST=
 
 section() { echo "== $*"; }
@@ -69,8 +73,7 @@ J() { "$D" --root "$ROOT" --json "$@" | tee -a "$LOG" | tail -n1; }
 cleanup() {
   local name
   for name in "${!BG[@]}"; do gstop "$name" quiet; done
-  if [[ -n "$SWAY_PID" ]]; then kill "$SWAY_PID" 2>/dev/null || true; fi
-  if [[ -n "${LOCK_PID:-}" ]]; then kill "$LOCK_PID" 2>/dev/null || true; fi
+  declare -F comp_stop >/dev/null && comp_stop
   # droidc's own logs from the guest's runtime dirs, for the uploaded artifact.
   if [[ -n "$GUEST" && -d "$GUEST/run" ]]; then
     while IFS= read -r l; do
@@ -131,8 +134,9 @@ echo "$labels" | jq -e '."containers.bootc" == "1"' >/dev/null \
   || problem "flattened image is missing containers.bootc=1: $labels"
 echo "$S" | jq -c .data
 renderer=$(echo "$S" | jq -r '.data.renderer // "none"')
-[[ "$renderer" == "$SESSION" ]] || problem "default session renderer is '$renderer', want '$SESSION'"
-if [[ "$SESSION" == wayland ]]; then
+[[ "$renderer" == "$SESSION" ]] || problem "default session renderer is '$renderer', want '$SESSION' ($(J session list | jq -c '.data'))"
+# Hooded alone has the session as labels too (images.toml, session_compat).
+if grep -Eq '^VARIANT_ID="?hooded-droidc"?$' "$RF/usr/lib/os-release"; then
   echo "$labels" | jq -e '."containers.droidc.session" == "Phosh:GNOME" and
     ."containers.droidc.session.renderer" == "wayland" and
     ."containers.droidc.session.exec" == "[\"env\",\"WLR_BACKENDS=wayland\",\"phosh-session\"]"' >/dev/null \
@@ -180,17 +184,35 @@ awk -F: -v g="$G" '$3 == g {f=1} END {exit !f}' "$GEN/group" ||
   echo "selkie:x:$G:" >>"$GEN/group"
 grep -E "^[^:]*:x:$U:" "$GEN/passwd"
 echo selkie >"$GEN/hostname"
+# hosts: the hostname on loopback, then the image's own names.
+{ printf '127.0.0.1\tselkie\n::1\tselkie\n'; cat "$RF/etc/hosts" 2>/dev/null || true; } >"$GEN/hosts"
+echo "$ZONE" >"$GEN/timezone"
+# localtime: a relative link in the image to its zoneinfo, which glib, GNOME and
+# Java read rather than $TZ (GuestFiles.localtime); else a copy, bound.
 if [[ -f "$RF/usr/share/zoneinfo/$ZONE" ]]; then
-  cp "$RF/usr/share/zoneinfo/$ZONE" "$GEN/localtime"
+  if ! { rm -f "$RF/etc/localtime" && ln -s "../usr/share/zoneinfo/$ZONE" "$RF/etc/localtime"; } 2>/dev/null &&
+    ! sudo sh -c 'rm -f "$1/etc/localtime" && ln -s "../usr/share/zoneinfo/$2" "$1/etc/localtime"' sh "$RF" "$ZONE"; then
+    cp "$RF/usr/share/zoneinfo/$ZONE" "$GEN/localtime"
+  fi
 else
   problem "the image has no tzdata for $ZONE: /etc/localtime stays unset"
 fi
+# LANG: the device's language where the image has it, else C.UTF-8
+# (GuestFiles.guestLang), seeded into a missing /etc/locale.conf.
+LOCALE=en_US
+GLANG=C.UTF-8
+[[ -d "$RF/usr/lib/locale/$LOCALE.utf8" || -f "$RF/usr/lib/locale/locale-archive" ]] && GLANG=$LOCALE.UTF-8
+if [[ "$GLANG" != C.UTF-8 && ! -e "$RF/etc/locale.conf" && ! -L "$RF/etc/locale.conf" ]]; then
+  echo "LANG=$GLANG" >"$RF/etc/locale.conf" 2>/dev/null ||
+    echo "LANG=$GLANG" | sudo tee "$RF/etc/locale.conf" >/dev/null || true
+fi
+echo "LANG $GLANG, localtime $(readlink "$RF/etc/localtime" 2>/dev/null || echo "bound copy")"
 
 # Selkie's binds, in its order, then the shell spec's again: `droidc enter`
 # applies the spec's binds before these, and Selkie's /run would hide
 # /run/droidc/root.
 ENTER=(--bind "$D:/usr/bin/droidc")
-for shim in cgshim ifshim; do
+for shim in cgshim ifshim bufshim; do
   so=$(dirname "$D")/$shim.so
   if [[ -f "$so" ]]; then ENTER+=(--bind "$so:/usr/lib/droidc/$shim.so"); else problem "no $shim.so next to $D"; fi
 done
@@ -202,7 +224,7 @@ while IFS=$'\t' read -r host guest; do
 done < <(jq -r '.data.systemd.binds[]? | [.host, .guest] | @tsv' <<<"$SPEC")
 ENTER+=(--bind "$GUEST/tmp:/tmp" --bind "$GUEST/run:/run" --bind "$GUEST/shm:/dev/shm"
   --bind "$GEN/resolv.conf:/etc/resolv.conf")
-for f in group hostname localtime passwd; do
+for f in group hostname hosts localtime passwd timezone; do
   [[ -f "$GEN/$f" ]] && ENTER+=(--bind "$GEN/$f:/etc/$f")
 done
 while IFS=$'\t' read -r host guest; do
@@ -212,10 +234,10 @@ done < <(jq -r '.data.binds[]? | [.host, .guest] | @tsv' <<<"$SPEC")
 # The guest's environment: the shell spec's, then the device's TZ and LANG and
 # the adb socket where the image sets none (ProotCommandBuilder.environment).
 ENV=()
-while IFS= read -r kv; do ENV+=("$kv"); done < <(jq -r '.data.env | to_entries[] | "\(.key)=\(.value)"' <<<"$SPEC")
+while IFS= read -r kv; do ENV+=("$kv"); done < <(jq -r '.data.env | to_entries[] | select(.key | startswith("LD_") | not) | "\(.key)=\(.value)"' <<<"$SPEC")
 has_env() { printf '%s\n' "${ENV[@]}" | grep -q "^$1="; }
 has_env TZ || ENV+=("TZ=$ZONE")
-has_env LANG || ENV+=("LANG=C.UTF-8")
+has_env LANG || ENV+=("LANG=$GLANG")
 has_env ADB_SERVER_SOCKET || ENV+=("ADB_SERVER_SOCKET=localfilesystem:/run/droidc-adb.sock")
 CWD=$(jq -r '.data.cwd // "/"' <<<"$SPEC")
 # What Selkie adds for each kind of process (a debug build's diagnostics
@@ -232,7 +254,7 @@ guest_cmd() {
   while [[ $# -gt 0 && "$1" =~ ^[A-Za-z_][A-Za-z0-9_]*= ]]; do extra+=("$1"); shift; done
   GUEST_CMD=(sudo env DROIDC_ENTER_NO_NS=pid "$D" --root "$ROOT" enter "${ENTER[@]}" --
     /usr/bin/setpriv --reuid="$U" --regid="$G" --clear-groups --
-    /usr/bin/env -i "${ENV[@]}" "${extra[@]}" /bin/sh -c 'cd "$0" 2>/dev/null; exec "$@"' "$CWD" "$@")
+    /usr/bin/env -i "${ENV[@]}" "${extra[@]}" /bin/sh -c 'umask 022; cd "$0" 2>/dev/null; exec "$@"' "$CWD" "$@")
 }
 # Run one in the foreground; its output is ours.
 gx() {
@@ -285,27 +307,23 @@ diagnose() {
   bus_names 2>&1 | tr ',' '\n' | head -n 80
   echo "== what the session's processes were given"
   local pid
-  for pid in $(pgrep -u "$U" -x 'phoc|gnome-shell|phosh|gst-launch-1.0' 2>/dev/null); do
+  for pid in $(pgrep -u "$U" -x 'phoc|gnome-shell|phosh|kwin_wayland|plasmashell|lomiri|gst-launch-1.0' 2>/dev/null); do
     echo "$pid $(tr '\0' ' ' <"/proc/$pid/cmdline" | cut -c1-120)"
     tr '\0' '\n' <"/proc/$pid/environ" 2>/dev/null |
       grep -E '^(WAYLAND_DISPLAY|WLR_[A-Z_]*|XDG_(CURRENT_DESKTOP|SESSION_TYPE|RUNTIME_DIR)|GDK_BACKEND|DISPLAY)=' | sed 's/^/  /'
-    # Where it is stuck, and whether it holds a connection to sway's socket.
+    # Where it is stuck, and whether it holds a connection to Selkie's compositor.
     echo "  threads: $(for t in /proc/$pid/task/*; do printf '%s:%s:%s ' "$(cat "$t/comm" 2>/dev/null)" \
       "$(cut -d' ' -f3 "$t/stat" 2>/dev/null)" "$(cat "$t/wchan" 2>/dev/null)"; done)"
-    # A client's end of a socket has no path; sway's end does, and names the
-    # client's end as its peer.
+    # A client's end of a socket has no path; the compositor's end does, and
+    # names the client's end as its peer.
     echo "  connections to the host compositor: $(comm -12 \
       <(ls -l "/proc/$pid/fd" 2>/dev/null | grep -o 'socket:\[[0-9]*\]' | tr -dc '0-9\n' | sort -u) \
-      <(ss -x 2>/dev/null | awk -v p="$RUNTIME/$SWAY_SOCK" '$5 == p {print $8}' | sort -u) | wc -l)"
+      <(ss -x 2>/dev/null | awk -v p="$RUNTIME/wayland-0" '$5 == p {print $8}' | sort -u) | wc -l)"
   done
   echo "== Wayland sockets: $(cd "$RUNTIME" && ls -l wayland-* 2>&1 | awk '{print $9, $10, $11}' | tr '\n' ';')"
-  echo "== sway's windows: $(swaymsg -t get_tree 2>&1 | jq -c '[.. | objects | select(.type? == "con" or .type? == "floating_con") | {app_id, name, pid, visible}]' 2>&1 | head -c 2000)"
-  echo "== what sway saw of its clients' surfaces"
-  # (Not its IPC clients: the gate asks for sway's tree every few seconds.)
-  grep -av 'ipc-server' "$WORK/sway.log" 2>/dev/null |
-    grep -aE 'xdg_shell|xdg_surface|layer_shell|[Uu]nmap|[Dd]estroy|[Cc]lient|[Ee]rror' | cut -c1-220 | tail -n 40 || true
-  echo "== sway.log (tail, without IPC)"
-  grep -av 'ipc-server' "$WORK/sway.log" 2>/dev/null | tail -n 30 || true
+  echo "== Selkie's compositor ($COMP_NAME): $(comp_stats 2>&1 | head -c 600)"
+  echo "== its log (tail)"
+  tail -n 30 "$WORK/$COMP_NAME.compositor.log" 2>/dev/null || true
   echo "== droidc's logs in the guest"
   local l
   while IFS= read -r l; do
@@ -316,7 +334,7 @@ diagnose() {
   # the journal too, so the compositor's own lines are in the keeper's log
   # (DROIDC_JOURNAL=stderr), far above its tail.
   echo "== the session compositor's own log (from the keeper's journal)"
-  grep -aE '^journal: (phoc|gnome-shell|mutter|phosh): ' "$WORK/keeper.log" 2>/dev/null |
+  grep -aE '^journal: (phoc|gnome-shell|mutter|phosh|kwin_wayland|plasmashell|lomiri): ' "$WORK/keeper.log" 2>/dev/null |
     grep -avE 'keybinding|dconf-DEBUG|Remote wayland global' | cut -c1-240 | tail -n 80 || true
   tail_log keeper 120
 }
@@ -346,6 +364,9 @@ home=$(getent passwd "$(id -u)" | cut -d: -f6)
 [ -w "$HOME" ] || P "HOME ($HOME) isn't writable"
 [ "$(cat /etc/hostname)" = selkie ] || P "/etc/hostname is $(cat /etc/hostname)"
 case "$(date +%Z)" in MST | MDT) ;; *) P "the clock is in $(date +%Z), not the device's America/Denver" ;; esac
+# Without $TZ, as glib, GNOME and Java read it: /etc/localtime.
+case "$(env -u TZ date +%Z)" in MST | MDT) ;; *) P "/etc/localtime gives $(env -u TZ date +%Z), not America/Denver" ;; esac
+getent hosts selkie >/dev/null || P "the hostname selkie doesn't resolve (/etc/hosts)"
 [ -n "${XDG_RUNTIME_DIR:-}" ] && [ -w "$XDG_RUNTIME_DIR" ] || P "XDG_RUNTIME_DIR (${XDG_RUNTIME_DIR:-unset}) isn't writable"
 [ -n "${DBUS_SESSION_BUS_ADDRESS:-}" ] || P "the terminal has no session bus"
 getent hosts formulae.brew.sh >/dev/null || P "DNS doesn't resolve formulae.brew.sh"
@@ -407,67 +428,114 @@ if [[ "$SESSION" == none ]]; then
 fi
 
 # --- Selkie's compositor, on the host
-case "$SESSION" in
-screencast) W=1600 H=1000 APPS=(org.gnome.TextEditor.desktop org.gnome.Nautilus.desktop org.gnome.Ptyxis.desktop) ;;
-wayland) W=1080 H=2340 APPS=(org.gnome.TextEditor.desktop org.gnome.Nautilus.desktop org.gnome.Console.desktop) ;;
+# Selkie's own compositor, built for Linux (selkie-compositor-headless), on the
+# guest's wayland-0 as in Selkie. Selkie starts one per thing it shows: in app
+# mode, at Android's density, for an app on its own; in session mode for a
+# desktop session. Its stats say how many windows it has and what it drew; its
+# frames are read back as PPM.
+HOSTCOMP=$(dirname "$D")/selkie-compositor
+[[ -x "$HOSTCOMP" ]] || fatal "no selkie-compositor next to $D"
+# Each desktop's shell, identity and the apps to open (the first three it has).
+case "$IMAGE" in
+harbor-droidc | ribbon-droidc)
+  SHELL_PROC=gnome-shell DESKTOP=GNOME
+  APPS=(org.gnome.TextEditor.desktop org.gnome.Nautilus.desktop org.gnome.Ptyxis.desktop org.gnome.Console.desktop) ;;
+hooded-droidc)
+  SHELL_PROC=phosh DESKTOP=Phosh:GNOME
+  APPS=(org.gnome.TextEditor.desktop org.gnome.Nautilus.desktop org.gnome.Console.desktop) ;;
+harp-droidc | ringed-droidc | elephant-droidc)
+  SHELL_PROC=plasmashell DESKTOP=KDE
+  APPS=(org.kde.konsole.desktop org.kde.qmlkonsole.desktop org.kde.dolphin.desktop org.kde.discover.desktop systemsettings.desktop) ;;
+weddell-droidc)
+  SHELL_PROC=lomiri DESKTOP=Lomiri
+  APPS=(lomiri-calculator-app.desktop lomiri-clock-app.desktop lomiri-calendar-app.desktop lomiri-terminal-app.desktop) ;;
+*) fatal "the gate doesn't know $IMAGE's desktop" ;;
 esac
-section "Selkie's compositor: headless sway at ${W}x${H}, wayland-0"
-cat >"$WORK/sway.conf" <<CONF
-output * mode --custom ${W}x${H}
-default_border none
-default_floating_border none
-focus_on_window_activation focus
-xwayland disable
-CONF
-env -u WAYLAND_DISPLAY -u DISPLAY XDG_RUNTIME_DIR="$RUNTIME" WLR_BACKENDS=headless WLR_RENDERER=pixman \
-  WLR_LIBINPUT_NO_DEVICES=1 sway -d -c "$WORK/sway.conf" >"$WORK/sway.log" 2>&1 &
-SWAY_PID=$!
-# libwayland names the first socket wayland-1, never wayland-0, so sway can't
-# be told to listen where Selkie's compositor does. Link wayland-0 to it: a
-# client only ever connects to the path.
-SWAY_SOCK=
-for _ in $(seq 100); do
-  running "$SWAY_PID" || break
-  if compgen -G "$RUNTIME/sway-ipc.*.sock" >/dev/null; then
-    for s in "$RUNTIME"/wayland-[1-9]*; do [[ -S "$s" ]] && SWAY_SOCK=$(basename "$s") && break; done
-    [[ -n "$SWAY_SOCK" ]] && break
-  fi
-  sleep 0.2
-done
-if [[ -z "$SWAY_SOCK" ]]; then
-  tail -n 30 "$WORK/sway.log"
-  fatal "sway did not start$(running "$SWAY_PID" || echo ' (it exited)')"
-fi
-# Hold wayland-0's lock as a compositor holds its own socket's. A session's own
-# compositor (Mutter, phoc) takes the first Wayland name whose lock is free,
-# and libwayland unlinks the socket it finds there, so without the lock the
-# session would take wayland-0 and cut Selkie's display from under its bridge.
-: >"$RUNTIME/wayland-0.lock"
-flock -n "$RUNTIME/wayland-0.lock" sleep infinity &
-LOCK_PID=$!
-sleep 0.5
-running "$LOCK_PID" || fatal "can't hold $RUNTIME/wayland-0.lock"
-ln -sfn "$SWAY_SOCK" "$RUNTIME/wayland-0"
-echo "sway listens on $SWAY_SOCK, linked as wayland-0"
-SWAYSOCK=$(compgen -G "$RUNTIME/sway-ipc.*.sock" | head -n1)
-export SWAYSOCK
-swaymsg -t get_outputs | jq -c '.[] | {name, rect}'
+# A phone's screen for a nested phone shell, a tablet's for a screencast one;
+# Android's density on each (DisplayScale.of).
+case "$SESSION" in
+screencast) W=1596 H=996 SCALE=2 ;;
+wayland) W=1080 H=2340 SCALE=2.625 ;;
+esac
 
-views() {
-  swaymsg -t get_tree | jq -c '[.. | objects | select(.pid? != null and (.type == "con" or .type == "floating_con"))
-    | {app_id, class: .window_properties.class?, name, pid, rect}]'
+COMP_PID='' COMP_FD='' COMP_NAME=''
+# A command on the compositor's stdin. In a subshell that ignores SIGPIPE, so a
+# compositor that died fails the write instead of killing the gate.
+comp_cmd() {
+  [[ -n "$COMP_FD" ]] && running "$COMP_PID" || return 1
+  (trap '' PIPE; echo "$*" >&"$COMP_FD") 2>/dev/null
 }
-# shot NAME: the compositor's frame as $WORK/NAME.ppm and .png.
+comp_stop() {
+  [[ -n "$COMP_PID" ]] || return 0
+  comp_cmd quit 2>/dev/null || true
+  exec {COMP_FD}>&-
+  COMP_FD=
+  for _ in $(seq 25); do running "$COMP_PID" || break; sleep 0.2; done
+  kill "$COMP_PID" 2>/dev/null || true
+  wait "$COMP_PID" 2>/dev/null || true
+  COMP_PID=
+}
+# comp_start NAME [SCALE]: a fresh compositor on wayland-0, in app mode with
+# SCALE. Its stats go to $WORK/NAME.stats and its log to NAME.compositor.log.
+comp_start() {
+  comp_stop
+  COMP_NAME=$1
+  local fifo=$WORK/$1.in
+  rm -f "$fifo" "$RUNTIME/wayland-0" "$RUNTIME/wayland-0.lock" "$WORK/$1.frame.ppm"
+  mkfifo "$fifo"
+  "$HOSTCOMP" "$RUNTIME/wayland-0" "${W}x${H}" "$WORK/$1.frame.ppm" ${2:+"$2"} \
+    <"$fifo" >"$WORK/$1.stats" 2>"$WORK/$1.compositor.log" &
+  COMP_PID=$!
+  exec {COMP_FD}>"$fifo"
+  for _ in $(seq 50); do
+    [[ -S "$RUNTIME/wayland-0" ]] && break
+    running "$COMP_PID" || break
+    sleep 0.2
+  done
+  [[ -S "$RUNTIME/wayland-0" ]] ||
+    { tail -n 20 "$WORK/$1.compositor.log"; fatal "Selkie's compositor didn't start$(running "$COMP_PID" || echo ' (it exited)')"; }
+}
+# The compositor's stats as JSON, asked for now.
+comp_stats() {
+  local f=$WORK/$COMP_NAME.stats n
+  n=$(wc -l <"$f")
+  comp_cmd stats || return 0
+  for _ in $(seq 30); do
+    [[ $(wc -l <"$f") -gt $n ]] && break
+    sleep 0.1
+  done
+  tail -n1 "$f"
+}
+# How many windows (xdg toplevels) the compositor has.
+toplevels() {
+  local n
+  n=$(comp_stats | jq -r '.toplevels // 0' 2>/dev/null || true)
+  echo "${n:-0}"
+}
+# shot NAME: the compositor's latest frame as $WORK/NAME.ppm and .png.
 shot() {
-  XDG_RUNTIME_DIR=$RUNTIME WAYLAND_DISPLAY=wayland-0 grim -t ppm "$WORK/$1.ppm" 2>>"$WORK/grim.log" || return 1
+  local f=$WORK/$COMP_NAME.frame.ppm
+  rm -f "$f"
+  comp_cmd save || return 1
+  for _ in $(seq 30); do
+    [[ -s "$f" ]] && break
+    sleep 0.1
+  done
+  [[ -s "$f" ]] || return 1
+  cp "$f" "$WORK/$1.ppm"
   python3 "$HERE/frame.py" png "$WORK/$1.ppm" "$WORK/$1.png"
 }
 # blank NAME [MAX_DOMINANT]: whether the frame shows nothing (frame.py stats).
 blank() { ! python3 "$HERE/frame.py" stats "$WORK/$1.ppm" ${2:+"$2"} >"$WORK/$1.json"; }
 changed() { python3 "$HERE/frame.py" diff "$WORK/$1.ppm" "$WORK/$2.ppm" "${3:-0.03}" >"$WORK/$2-diff.json"; }
 
-shot empty || fatal "grim can't read sway's frames: $(tail -n3 "$WORK/grim.log")"
-blank empty || problem "the frame check is broken: sway's empty output doesn't count as blank ($(cat "$WORK/empty.json"))"
+section "Selkie's compositor at ${W}x${H} on wayland-0 (apps at ${SCALE}x)"
+# What the compositor shows with nothing on it: black.
+{ printf 'P6\n%d %d\n255\n' "$W" "$H"; head -c $((W * H * 3)) /dev/zero; } >"$WORK/empty.ppm"
+blank empty || problem "the frame check is broken: a black screen doesn't count as blank ($(cat "$WORK/empty.json"))"
+# Up while the portal check below runs, as Selkie's would be for an app.
+comp_start probe "$SCALE"
+comp_stats
 
 # --- Portals. GTK and libadwaita apps ask xdg-desktop-portal for settings,
 # the file chooser and more as they start, and wait 25s for each call that
@@ -475,7 +543,10 @@ blank empty || problem "the frame check is broken: sway's empty output doesn't c
 if [[ "$SESSION" != none ]]; then
   section "xdg-desktop-portal answers on the session bus"
   t0=$SECONDS
-  if out=$(on_bus WAYLAND_DISPLAY=wayland-0 gdbus call --session --timeout 40 \
+  if ! on_bus gdbus call --session --dest org.freedesktop.DBus --object-path /org/freedesktop/DBus \
+    --method org.freedesktop.DBus.ListActivatableNames 2>/dev/null | grep -q "'org.freedesktop.portal.Desktop'"; then
+    echo "the image has no xdg-desktop-portal: apps get an error from the bus at once, and don't wait"
+  elif out=$(on_bus WAYLAND_DISPLAY=wayland-0 gdbus call --session --timeout 40 \
     --dest org.freedesktop.portal.Desktop --object-path /org/freedesktop/portal/desktop \
     --method org.freedesktop.DBus.Properties.Get org.freedesktop.portal.Settings version 2>&1); then
     echo "portal Settings version $out after $((SECONDS - t0))s"
@@ -489,6 +560,8 @@ if [[ "$SESSION" != none ]]; then
   fi
 fi
 
+comp_stop
+
 # The portal calls an app gave up on as it started (GLib logs each one).
 portal_waits() {
   local waits
@@ -497,34 +570,33 @@ portal_waits() {
 }
 
 # --- Apps on their own, as Selkie's Apps tab opens them
-section "apps on their own (supervise --systemd auto -- argv)"
+section "apps on their own (supervise --systemd auto -- argv), each in its own app-mode compositor"
 J apps | jq '.data' >"$WORK/apps.json"
 jq -r '.apps[] | "\(.id)\t\(.name)"' "$WORK/apps.json" | head -n 60
 mapfile -t CANDIDATES < <(python3 "$HERE/selkie.py" apps "$WORK/apps.json" "${APPS[@]}")
+CANDIDATES=("${CANDIDATES[@]:0:3}")
 OPENED=0
 TRIED=0
 for c in "${CANDIDATES[@]}"; do
   id=$(jq -r .id <<<"$c")
   stem=${id%.desktop}
-  echo "-- $id: $(jq -c '{argv, alone, dbus, wm_class, icon}' <<<"$c")"
+  echo "-- $id: $(jq -c '{argv, alone, unavailable, dbus, wm_class, icon}' <<<"$c")"
   if [[ "$(jq -r .alone <<<"$c")" != true ]]; then
-    problem "$id: Selkie's Apps tab can't open it on its own"
+    problem "$id: Selkie's Apps tab can't open it on its own$(jq -r '.unavailable // empty | " (droidc: \(.))"' <<<"$c")"
     continue
   fi
   icon=$(jq -r '.icon // empty' <<<"$c")
   [[ -n "$icon" && -f "$icon" ]] || problem "$id: droidc found no icon file for Selkie to show"
   TRIED=$((TRIED + 1))
   mapfile -t argv < <(jq -r '.argv[]' <<<"$c")
-  wm=$(jq -r '.wm_class // empty' <<<"$c")
   name=app-$stem
+  comp_start "$name" "$SCALE"
   gbg "$name" "${DIAG[@]}" "${SESSION_DEFAULTS[@]}" "${JOIN[@]}" "${WAYLAND_ONLY[@]}" WAYLAND_DISPLAY=wayland-0 \
     /usr/bin/droidc supervise --systemd auto -- "${argv[@]}"
   seen=
   t0=$SECONDS
   for _ in $(seq 120); do
-    if views | jq -e --arg a "$stem" --arg w "$wm" '
-      def lc: (. // "") | ascii_downcase;
-      any(.[]; (.app_id | lc) == ($a | lc) or ($w != "" and ((.app_id | lc) == ($w | lc) or (.class | lc) == ($w | lc))))' >/dev/null; then
+    if [[ "$(toplevels)" -ge 1 ]]; then
       seen=1
       break
     fi
@@ -532,19 +604,19 @@ for c in "${CANDIDATES[@]}"; do
     sleep 1
   done
   if [[ -z "$seen" ]]; then
-    echo "windows: $(views)"
     tail_log "$name" 60
     diagnose
     problem "$id opened no window in 120s$(alive "$name" || echo ' (its process exited)')"
     portal_waits "$id" "$name"
     gstop "$name"
+    comp_stop
     continue
   fi
   echo "its window came after $((SECONDS - t0))s"
   sleep 4 # its first frames
-  echo "window: $(views | jq -c '.[0] | {app_id, name, rect}')"
+  echo "compositor: $(comp_stats)"
   if ! shot "$name"; then
-    problem "$id: grim failed"
+    problem "$id: its window showed no frame"
   elif blank "$name" 1; then
     problem "$id's window is blank ($(cat "$WORK/$name.json"))"
   elif ! changed empty "$name" 0.2; then
@@ -555,10 +627,7 @@ for c in "${CANDIDATES[@]}"; do
   fi
   portal_waits "$id" "$name"
   gstop "$name"
-  for _ in $(seq 20); do
-    [[ "$(views | jq length)" == 0 ]] && break
-    sleep 0.5
-  done
+  comp_stop
 done
 echo "opened $OPENED of $TRIED apps"
 [[ $TRIED -ge 2 ]] || problem "only $TRIED of ${APPS[*]} are in the image for Selkie's Apps tab"
@@ -569,7 +638,8 @@ echo "opened $OPENED of $TRIED apps"
 # password, so a lock screen can't be unlocked; and Android owns the screen,
 # so phosh turning its output off takes the window away from Selkie.
 phosh_checks() {
-  [[ "$SESSION" == wayland ]] || return 0
+  shell_identity
+  [[ "$SHELL_PROC" == phosh ]] || return 0
   local calls
   calls=$(tail -n +"$((SESSION_FROM + 1))" "$WORK/keeper.log" | grep -avE '^journal: ' || true)
   if grep -qaF '"phosh lockscreen")' <<<"$calls"; then
@@ -578,13 +648,15 @@ phosh_checks() {
   if grep -qaE 'zwlr_output_power_v1#[0-9]+\.set_mode\(0\)' <<<"$calls"; then
     problem "Phosh turned its screen off when idle, so Selkie's window went away (factory #72)"
   fi
-  # The image's session label names the desktop (#156); phosh and the apps it
-  # starts read it from XDG_CURRENT_DESKTOP.
+}
+# The desktop's identity: the shell and the apps it starts read it from
+# XDG_CURRENT_DESKTOP (for Hooded, the image's session label names it, #156).
+shell_identity() {
   local pid desktop
-  for pid in $(pgrep -u "$U" -x phosh 2>/dev/null); do
+  for pid in $(pgrep -u "$U" -x "$SHELL_PROC" 2>/dev/null); do
     desktop=$(tr '\0' '\n' <"/proc/$pid/environ" 2>/dev/null | sed -n 's/^XDG_CURRENT_DESKTOP=//p')
-    [[ "$desktop" == Phosh:GNOME ]] \
-      || problem "Phosh's session has XDG_CURRENT_DESKTOP=${desktop:-unset}, want Phosh:GNOME"
+    [[ "$desktop" == "$DESKTOP" || ( "$DESKTOP" == GNOME && "$desktop" == GNOME* ) ]] \
+      || problem "$SHELL_PROC's session has XDG_CURRENT_DESKTOP=${desktop:-unset}, want $DESKTOP"
   done
 }
 
@@ -598,8 +670,11 @@ fi
 # a black shield over its output until it does), whether it started on its
 # lock screen, and whether it turned the screen off.
 SESSION_DEBUG=()
-[[ "$SESSION" == wayland ]] && SESSION_DEBUG=(WAYLAND_DEBUG=client)
+[[ "$SHELL_PROC" == phosh ]] && SESSION_DEBUG=(WAYLAND_DEBUG=client)
 SESSION_FROM=$(wc -l <"$WORK/keeper.log")
+# Session mode. (Selkie gives a phone shell its phone mode, with the screen's
+# dpi, which the Linux build doesn't take.)
+comp_start session
 gbg session "${DIAG[@]}" "${SESSION_DEFAULTS[@]}" "${JOIN[@]}" WAYLAND_DISPLAY=wayland-0 "${SESSION_DEBUG[@]}" \
   /usr/bin/droidc supervise --session --systemd auto --session-id "$SID" --width "$W" --height "$H" --scale 1
 # Wait for a window that shows something. Note when the window came and went
@@ -609,7 +684,7 @@ up= mapped= unmapped= shots=0
 for i in $(seq 100); do
   sleep 3
   alive session || break
-  if [[ "$(views | jq length)" -eq 0 ]]; then
+  if [[ "$(toplevels)" -eq 0 ]]; then
     [[ -n "$mapped" && -z "$unmapped" ]] && unmapped=$((i * 3))
     continue
   fi
@@ -622,10 +697,10 @@ for i in $(seq 100); do
     break
   fi
 done
-[[ "$(readlink "$RUNTIME/wayland-0")" == "$SWAY_SOCK" ]] ||
+[[ -S "$RUNTIME/wayland-0" ]] && running "$COMP_PID" ||
   problem "the $SID session took wayland-0, Selkie's display ($(ls -l "$RUNTIME"/wayland-* 2>&1 | tr '\n' ' '))"
 if [[ -z "$up" ]]; then
-  echo "windows: $(views)"
+  echo "compositor: $(comp_stats)"
   tail_log session 150
   DIAGNOSED=
   diagnose
@@ -636,7 +711,7 @@ if [[ -z "$up" ]]; then
     [[ -n "$unmapped" ]] && what+=" and was gone by ${unmapped}s"
     echo "== the session's last frame: $(cat "$WORK/session-start.json")"
     python3 "$HERE/frame.py" ascii "$WORK/session-start.ppm" || true
-    if [[ "$SESSION" == wayland ]]; then
+    if [[ "$SHELL_PROC" == phosh ]]; then
       echo "== the shell's state, as phoc and phosh tell it"
       grep -ahiE 'shell state|shield|\(phosh:[0-9]+\): [a-z-]*-(WARNING|CRITICAL)' "$WORK/keeper.log" "$WORK/session.log" 2>/dev/null |
         grep -avE 'keybinding|Found icon of unknown type' | cut -c1-240 | head -n 40 || true
@@ -654,9 +729,9 @@ if [[ -z "$up" ]]; then
   phosh_checks
   finish
 fi
-echo "the session showed its first frame after ${up}s: $(views | jq -c '[.[] | {app_id, name}]')"
+echo "the session showed its first frame after ${up}s: $(comp_stats)"
 sleep 20 # the shell settles: animations, the overview, first-run dialogs
-shot session || problem "grim failed on the session"
+shot session || problem "the session showed no frame"
 if blank session; then problem "the session's screen went blank ($(cat "$WORK/session.json"))"; fi
 alive session || { tail_log session 150; fatal "the $SID session exited after its first frame"; }
 phosh_checks
@@ -664,17 +739,16 @@ phosh_checks
 # The session's own compositor socket, for its apps.
 SOCK=
 for s in "$RUNTIME"/wayland-[1-9]*; do
-  [[ "$(basename "$s")" == "$SWAY_SOCK" ]] && continue
+  [[ "$(basename "$s")" == wayland-0 ]] && continue
   [[ -S "$s" && ( -z "$SOCK" || "$s" -nt "$RUNTIME/$SOCK" ) ]] && SOCK=$(basename "$s")
 done
 [[ -n "$SOCK" ]] || problem "the session made no Wayland socket of its own"
 echo "session socket: ${SOCK:-none}"
-case "$SESSION" in screencast) SHELL_PROC=gnome-shell ;; wayland) SHELL_PROC=phosh ;; esac
 pgrep -u "$U" -x "$SHELL_PROC" >/dev/null || problem "no $SHELL_PROC process in the session"
 
-# The session bus names it owns. Every app the gate opens is a GApplication,
-# which owns its app id there while it runs. (GNOME Shell's own window list,
-# org.gnome.Shell.Introspect, only answers in unsafe mode.)
+# Proof that the app runs: its app id on the session bus (a GApplication owns
+# it while it runs), else a process of its own. (GNOME Shell's own window
+# list, org.gnome.Shell.Introspect, only answers in unsafe mode.)
 section "apps in the session"
 DIAGNOSED= # the first app that doesn't show here gets its own look at the session
 prev=session
@@ -686,14 +760,15 @@ for c in "${CANDIDATES[@]}"; do
   path=$(jq -r .path <<<"$c")
   stem=${id%.desktop}
   name=session-$stem
-  argv0=$(jq -r '.argv[0] // empty' <<<"$c")
+  mapfile -t argv < <(jq -r '.argv[]' <<<"$c")
+  argv0=${argv[0]:-}
   STRIED=$((STRIED + 1))
   # As the session's own launcher would. GNOME Shell and Phosh activate a
   # DBusActivatable app over the session bus from their own connection, and
   # the bus starts it on the display droidc announced to it; `gio launch`
   # sends that call and exits before it is delivered, so the gate makes the
   # call itself and waits for the answer. Other apps: gio launch, on the
-  # session's display.
+  # session's display, or the app's command where the image has no gio.
   if [[ "$(jq -r '.dbus // false' <<<"$c")" == true ]]; then
     objpath="/${stem//./\/}"
     objpath=${objpath//-/_}
@@ -702,14 +777,15 @@ for c in "${CANDIDATES[@]}"; do
         --method org.freedesktop.Application.Activate "{}" || exit 1; exec sleep 900' sh "$stem" "$objpath"
   else
     gbg "launch-$stem" "${JOIN[@]}" WAYLAND_DISPLAY="$SOCK" XDG_SESSION_TYPE=wayland \
-      /usr/bin/droidc supervise -- /bin/sh -c 'gio launch "$1" || exit 1; exec sleep 900' sh "$path"
+      /usr/bin/droidc supervise -- /bin/sh -c 'if command -v gio >/dev/null; then gio launch "$1" || exit 1; exec sleep 900; fi
+        shift; exec "$@"' sh "$path" "${argv[@]}"
   fi
   ok=
   for _ in $(seq 40); do
     sleep 3
     shot "$name" || continue
     if changed "$prev" "$name"; then
-      if bus_names | grep -q "'$stem'"; then
+      if bus_names | grep -q "'$stem'" || { [[ -n "$argv0" ]] && pgrep -u "$U" -x "$(basename "$argv0" | cut -c1-15)" >/dev/null; }; then
         ok=1
         break
       fi
@@ -743,7 +819,7 @@ echo "opened $SOPENED of $STRIED apps in the session"
 
 section "the session after its apps"
 sleep 5
-shot session-end || problem "grim failed on the session's last frame"
+shot session-end || problem "the session showed no last frame"
 if blank session-end; then problem "the session ended up blank ($(cat "$WORK/session-end.json"))"; fi
 alive session || { tail_log session 150; problem "the $SID session exited while its apps opened"; }
 pgrep -u "$U" -x "$SHELL_PROC" >/dev/null || problem "$SHELL_PROC exited while the apps opened"

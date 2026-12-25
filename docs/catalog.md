@@ -97,3 +97,6 @@ catalog's session, and CI checks Selkie's built-in picker against the
 catalog. [droidc-gate.md](droidc-gate.md) has the details. After publishing, CI
 also checks that droidc's default policy accepts each published `-droidc` tag
 (`switch --verify-only`).
+
+The script takes any reference, so droidc's own e2e jobs can run it against
+the published tags: `tests/droidc-gate.sh ./droidc ghcr.io/pinniped-os/harbor:45-droidc screencast harbor-droidc`.

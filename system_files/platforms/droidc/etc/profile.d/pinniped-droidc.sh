@@ -1,5 +1,6 @@
 # shellcheck shell=sh
-# Pinniped OS droidc overlay: login-shell settings for Selkie's terminal.
+# Pinniped OS droidc overlay: shell settings for Selkie's terminal and, through
+# ~/.bashrc and /etc/bashrc, for non-login shells such as Ptyxis.
 
 # Links from terminal programs open in Android's browser through droidc.
 if [ -x /usr/bin/droidc ] && [ -z "${BROWSER:-}" ]; then
@@ -15,6 +16,13 @@ if [ -n "${HOME:-}" ] && [ -L "$HOME" ] && [ ! -e "$HOME" ]; then
     mkdir -p -m 0700 "$(readlink -f "$HOME")" 2>/dev/null || true
 elif [ -n "${HOME:-}" ] && [ ! -e "$HOME" ]; then
     mkdir -p -m 0700 "$HOME" 2>/dev/null || true
+fi
+
+# Nothing runs useradd for that user either, so ~ has no .bashrc. Ptyxis and
+# other non-login shells read only ~/.bashrc, which sources /etc/bashrc, which
+# sources this file and the rest of /etc/profile.d, so seed it from /etc/skel.
+if [ -x /usr/libexec/pinniped-os/droidc-skel ]; then
+    /usr/libexec/pinniped-os/droidc-skel || true
 fi
 
 # There's no systemd under droidc, so pinniped-brew-setup.service never

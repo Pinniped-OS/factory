@@ -1,0 +1,104 @@
+#!/usr/bin/env bash
+# Weddell: Lomiri, the convergent phone, tablet and desktop shell that Ubuntu
+# Touch uses, on Debian (factory#179). debian/build.sh runs this after the
+# parts every Debian image shares.
+#
+# Lomiri leaves forky's archive on 10 January 2027, so images.toml pins
+# Weddell to the snapshot.debian.org date Kepler chose. A missing or replaced
+# lomiri has to stop the build, not shrink the image.
+set -euo pipefail
+
+want=0.6.2-3
+: "${APT_SNAPSHOT:?Weddell installs only from a pinned snapshot (images.toml apt_snapshot)}"
+
+policy="$(apt-cache policy lomiri)"
+echo "${policy}"
+candidate="$(awk '/Candidate:/ {print $2}' <<< "${policy}")"
+if [[ "${candidate}" != "${want}" ]]; then
+    echo "lomiri's candidate is '${candidate:-none}', want ${want}" >&2
+    exit 1
+fi
+if ! grep -q "snapshot.debian.org/archive/debian/${APT_SNAPSHOT} " <<< "${policy}"; then
+    echo "lomiri doesn't come from the ${APT_SNAPSHOT} snapshot" >&2
+    exit 1
+fi
+
+# By name: the desktop task only recommends these, and a recommendation that
+# can't be met is dropped without an error.
+lomiri=(lomiri lomiri-greeter lomiri-desktop-session lomiri-desktop)
+
+# What those recommend and a phone or laptop needs: Mir's drivers for real
+# displays, the on-screen keyboard with its layouts (it crashes in a loop
+# without at least one), sound, networking and the core apps.
+extra=(
+    lomiri-polkit-agent
+    mir-platform-graphics-gbm-kms
+    mir-platform-rendering-egl-generic
+    mir-platform-input-evdev10
+    libgl1-mesa-dri
+    lomiri-keyboard
+    lomiri-keyboard-dutch
+    lomiri-keyboard-emoji
+    lomiri-keyboard-english
+    lomiri-keyboard-french
+    lomiri-keyboard-german
+    lomiri-keyboard-italian
+    lomiri-keyboard-portuguese
+    lomiri-keyboard-russian
+    lomiri-keyboard-spanish
+    lomiri-keyboard-swedish
+    pipewire-pulse
+    wireplumber
+    rtkit
+    network-manager
+    modemmanager
+    bluez
+    upower
+    iio-sensor-proxy
+    polkitd
+    libpam-systemd
+    dbus-user-session
+    xwayland
+    fonts-noto-core
+    fonts-noto-color-emoji
+    lomiri-calculator-app
+    lomiri-calendar-app
+    lomiri-camera-app
+    lomiri-clock-app
+    lomiri-docviewer-app
+    lomiri-filemanager-app
+    lomiri-gallery-app
+    lomiri-mediaplayer-app
+    lomiri-music-app
+    lomiri-terminal-app
+    lomiri-weather-app
+    morph-browser
+)
+apt-get install -y --no-install-recommends "${lomiri[@]}" "${extra[@]}"
+
+for package in "${lomiri[@]}"; do
+    version="$(dpkg-query -W -f='${Version}' "${package}")"
+    echo "${package} ${version}"
+    case "${package}" in
+        lomiri | lomiri-greeter) [[ "${version}" == "${want}" ]] ;;
+        *) [[ -n "${version}" ]] ;;
+    esac
+done
+
+# NetworkManager, which Lomiri's network indicator talks to, has the wired
+# ports as well as Wi-Fi, so systemd-networkd stays off.
+rm -f /usr/lib/systemd/network/80-pinniped-wired.network
+systemctl disable systemd-networkd.service systemd-networkd.socket
+systemctl enable NetworkManager.service
+
+# The login screen is Lomiri's own, under LightDM.
+systemctl set-default graphical.target
+ln -sf /usr/lib/systemd/system/lightdm.service /etc/systemd/system/display-manager.service
+[[ "$(readlink -f /etc/systemd/system/display-manager.service)" == */lightdm.service ]]
+lightdm --show-config 2>&1 | tee /tmp/lightdm.conf
+grep -q 'greeter-session=lomiri-greeter' /tmp/lightdm.conf
+grep -q 'user-session=lomiri' /tmp/lightdm.conf
+test -f /usr/share/wayland-sessions/lomiri.desktop
+
+# Debian's base image has no locale set, and Qt wants UTF-8.
+echo 'LANG=C.UTF-8' > /etc/default/locale

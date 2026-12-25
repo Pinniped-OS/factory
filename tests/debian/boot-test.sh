@@ -31,7 +31,9 @@
 # composefs.digest= and bootc-root-setup finished), with the image's own
 # Debian kernel flavour (amd64, arm64 or armmp). Fails on a kernel panic,
 # an emergency shell, a firmware that finds nothing to boot, or no login
-# within BOOT_TIMEOUT seconds (TCG is slow). The disk is opened with
+# within BOOT_TIMEOUT seconds (TCG is slow). PRETTY_NAME is the image's name
+# in os-release (default Monk). WANT_UNIT names a unit systemd must also report
+# started on the console, such as a graphical image's login screen. The disk is opened with
 # snapshot=on, so a boot never changes it and each boot sees the install.
 set -euo pipefail
 
@@ -195,10 +197,18 @@ grep -a -q -E 'Finished .*bootc-root-setup' "${LOG}" ||
     fail "bootc-root-setup didn't finish in the initramfs"
 grep -a -q 'pinniped login:' "${LOG}" ||
     fail "The login prompt doesn't carry the image's hostname (pinniped)"
-grep -a -q "Pinniped OS Monk ${RELEASE:-forky}" "${LOG}" ||
+grep -a -q "Pinniped OS ${PRETTY_NAME:-Monk} ${RELEASE:-forky}" "${LOG}" ||
     fail "systemd didn't report the image's PRETTY_NAME"
 grep -a -q -E "Linux version [^ ]*${flavour}" "${LOG}" ||
     fail "The image's ${flavour#-} kernel didn't boot"
+if [[ -n "${WANT_UNIT:-}" ]]; then
+    # It can start after the console login does.
+    while ! grep -a -q -E "Started .*${WANT_UNIT//./\\.}" "${LOG}"; do
+        ((SECONDS < deadline)) || fail "${WANT_UNIT} didn't start"
+        kill -0 "${qemu}" 2>/dev/null || fail "QEMU exited before ${WANT_UNIT} started"
+        sleep "${POLL}"
+    done
+fi
 
 echo "Booted to a login prompt with ${firmware_name} in ${SECONDS}s:"
 grep -a -E 'efi: EFI v|Linux version|Kernel command line|bootc-root-setup|Welcome to|login:' "${LOG}" | sed 's/\r//'

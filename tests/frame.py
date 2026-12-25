@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Look at screenshots the droidc gate takes (tests/droidc-gate.sh).
 
-The gate captures the host compositor with `grim -t ppm`, which is raw RGB, so
+The gate reads frames from Selkie's compositor as PPM, which is raw RGB, so
 this needs nothing beyond the standard library.
 
   frame.py stats FILE.ppm [MAX_DOMINANT]

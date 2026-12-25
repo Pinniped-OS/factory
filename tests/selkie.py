@@ -13,10 +13,18 @@ again when that ref moves (the files are named next to each function).
       per device and the id Selkie picks on the image's first device.
 
   selkie.py picker CATALOG.json ImageCatalog.kt
-      Checks Selkie's built-in image list (ImageCatalog.tuned) against the
+      Checks Selkie's built-in image list (ImageCatalog.tuned), which it
+      falls back to when it can't fetch or verify the catalog, against the
       catalog: every Pinniped OS image Selkie offers must be a signed droidc
-      tag in the catalog with the same name and devices, so the picker
-      shows the same thing whether it reads the catalog or its own list.
+      tag in the catalog, by its tag or an alias, with the same name and
+      devices, so the picker shows the same thing either way.
+
+  selkie.py accepts CATALOG.json [--published]
+      Checks the catalog the way Selkie does before it uses it
+      (PinnipedCatalog.verify): Selkie drops the whole catalog, and falls
+      back to its built-in list, when any signed droidc entry breaks a rule.
+      With --published the entries must also carry their digests, which only
+      the catalog job adds.
 
   selkie.py apps APPS.json PREFERRED...
       APPS.json is `droidc apps` (its .data). Prints the apps from PREFERRED
@@ -111,8 +119,9 @@ def cmd_sessions(sessions_path, catalog_path, image_id):
 
 
 def kotlin_variants(src):
-    """ImageCatalog.tuned, parsed from the Kotlin source."""
-    consts = dict(re.findall(r'const val (\w+) = "([^"]*)"', src))
+    """ImageCatalog.tuned, parsed from the Kotlin source, and object PinnipedOs's constants."""
+    obj = re.search(r"object PinnipedOs \{(.*?)\n\}", src, re.S)
+    consts = dict(re.findall(r'const val (\w+) = "([^"]*)"', obj.group(1) if obj else src))
     block = src[src.index("val tuned") : src.index("val known")]
     out = []
     for m in re.finditer(r"TunedVariant\((.*?)\)(?=,\s*(?:TunedVariant|\)))", block, re.S):
@@ -122,7 +131,9 @@ def kotlin_variants(src):
         ref = None
         r = re.search(r'ref = PinnipedOs\.droidcRef\("([^"]+)"\)', body)
         if r:
-            ref = f"{consts['REGISTRY']}/{r.group(1)}:{consts['RELEASE']}-{consts['PLATFORM']}"
+            # PinnipedOs.droidcRef: the floating alias (fedora-droidc), or once the release.
+            tag = consts.get("BASE") or consts.get("RELEASE")
+            ref = f"{consts['REGISTRY']}/{r.group(1)}:{tag}-{consts['PLATFORM']}"
         elif re.search(r'ref = "([^"]+)"', body):
             ref = re.search(r'ref = "([^"]+)"', body).group(1)
         out.append(
@@ -143,15 +154,28 @@ def cmd_picker(catalog_path, kt_path):
     catalog = json.load(open(catalog_path))
     consts, variants = kotlin_variants(open(kt_path).read())
     problems = []
-    if consts.get("RELEASE") != catalog["release"]:
+    if "BASE" in consts:
+        if not any(e.get("base") == consts["BASE"] for e in catalog["images"] if e.get("platform") == "droidc"):
+            problems.append(f"Selkie offers {consts['BASE']} images, the catalog has no droidc image on that base")
+    elif consts.get("RELEASE") != catalog["release"]:
         problems.append(f"Selkie offers release {consts.get('RELEASE')}, the catalog is release {catalog['release']}")
     if consts.get("REGISTRY") != catalog["registry"]:
         problems.append(f"Selkie pulls from {consts.get('REGISTRY')}, the catalog lists {catalog['registry']}")
-    by_ref = {e["ref"]: e for e in catalog["images"]}
+    # An entry by its own tag and by each alias.
+    by_ref = {}
+    for e in catalog["images"]:
+        by_ref[e["ref"]] = e
+        for alias in e.get("aliases") or []:
+            by_ref.setdefault(f"{catalog['registry']}/{e['repo']}:{alias}", e)
     offered = set()
+    by_name = {e["pretty_name"]: e for e in catalog["images"] if e.get("platform") == "droidc"}
     for v in variants:
         if v["ref"] is None:
             print(f"{v['name']}: Selkie shows it as coming later")
+            e = by_name.get(v["name"])
+            if e and not e["any_device"] and sorted(e["form_factors"]) != v["fits"]:
+                print(f"::warning::{v['name']}: Selkie's built-in list has it for {v['fits']}, the catalog for "
+                      f"{sorted(e['form_factors'])} ({e['description']})")
             continue
         offered.add(v["ref"])
         before = len(problems)
@@ -159,6 +183,7 @@ def cmd_picker(catalog_path, kt_path):
         if e is None:
             problems.append(f"Selkie offers {v['name']} as {v['ref']}, which the catalog doesn't list")
             continue
+        offered.add(e["ref"])
         if e.get("platform") != "droidc":
             problems.append(f"{v['ref']} is in Selkie's picker but isn't a droidc tag")
         if e["pretty_name"] != v["name"]:
@@ -179,6 +204,67 @@ def cmd_picker(catalog_path, kt_path):
     return not problems
 
 
+# app/.../ui/PinnipedCatalog.kt: what Selkie requires of the catalog.
+MAX_CATALOG = 256 * 1024
+REPOSITORY = re.compile(r"[a-z0-9]+(?:[._-][a-z0-9]+)*")
+TAG = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}")
+DIGEST = re.compile(r"sha256:[0-9a-f]{64}")
+SESSIONS = {"none", "wayland", "screencast"}
+
+
+def control(text):
+    return any(ord(c) < 32 or 127 <= ord(c) < 160 for c in text)
+
+
+def cmd_accepts(catalog_path, published):
+    raw = open(catalog_path, "rb").read()
+    problems = []
+    if not 1 <= len(raw) <= MAX_CATALOG:
+        problems.append(f"the catalog is {len(raw)} bytes; Selkie takes at most {MAX_CATALOG}")
+    catalog = json.loads(raw.decode("utf-8"))
+    if catalog.get("schema") != 1:
+        problems.append(f"schema {catalog.get('schema')}, Selkie reads schema 1")
+    if catalog.get("registry") != "ghcr.io/pinniped-os":
+        problems.append(f"registry {catalog.get('registry')}, Selkie wants ghcr.io/pinniped-os")
+    images = catalog.get("images") or []
+    if len(images) > 256:
+        problems.append(f"{len(images)} images; Selkie takes at most 256")
+    tuned = [e for e in images if e.get("platform") == "droidc" and e.get("signed")]
+    names = {}
+    for e in tuned:
+        r = e.get("ref")
+        repo, tag = e.get("repo", ""), e.get("tag", "")
+        if not (len(repo) <= 128 and REPOSITORY.fullmatch(repo) and TAG.fullmatch(tag)):
+            problems.append(f"{r}: repo or tag isn't one Selkie accepts")
+        if r != f"ghcr.io/pinniped-os/{repo}:{tag}":
+            problems.append(f"{r}: the ref isn't ghcr.io/pinniped-os/{repo}:{tag}")
+        if published and not (isinstance(e.get("digest"), str) and DIGEST.fullmatch(e["digest"])):
+            problems.append(f"{r}: no sha256 digest ({e.get('digest')})")
+        aliases = e.get("aliases")
+        if not isinstance(aliases, list) or len(aliases) > 32 or not all(isinstance(a, str) and TAG.fullmatch(a) for a in aliases):
+            problems.append(f"{r}: aliases Selkie won't take: {aliases}")
+        name, desc = e.get("pretty_name") or "", e.get("description") or ""
+        if not name.strip() or len(name) > 64 or control(name):
+            problems.append(f"{r}: name Selkie won't take: {name!r}")
+        if not desc.strip() or len(desc) > 512 or control(desc):
+            problems.append(f"{r}: description Selkie won't take ({len(desc)} characters)")
+        if e.get("session") not in SESSIONS:
+            problems.append(f"{r}: session {e.get('session')!r}, Selkie knows {sorted(SESSIONS)}")
+        for key in ("base", "form_factors", "any_device", "arches"):
+            if key not in e:
+                problems.append(f"{r}: no {key}, which Selkie reads")
+        names.setdefault(name, set()).add(repo)
+    # Each repo is one variant, named after its entries; two repos may not share a name.
+    for name, repos in names.items():
+        if len(repos) > 1:
+            problems.append(f"{name} names {len(repos)} images ({', '.join(sorted(repos))}); Selkie drops the catalog")
+    for p in problems:
+        print(f"FAIL: {p}")
+    if not problems:
+        print(f"Selkie accepts the catalog: {len(tuned)} signed droidc images")
+    return not problems
+
+
 def cmd_apps(apps_path, preferred):
     data = json.load(open(apps_path))
     apps = {a["id"]: a for a in data.get("apps", [])}
@@ -186,8 +272,9 @@ def cmd_apps(apps_path, preferred):
         a = apps.get(want)
         if a is None:
             continue
-        # AppsTab.appOpen: Alone unless it is a terminal program, has no command or needs its desktop.
-        alone = not a.get("terminal") and a.get("argv") and not a.get("needs_desktop")
+        # AppsTab.appOpen: Alone unless droidc says it can't start, it is a terminal
+        # program, has no command or needs its desktop.
+        alone = a.get("available", True) and not a.get("terminal") and a.get("argv") and not a.get("needs_desktop")
         print(
             json.dumps(
                 {
@@ -195,6 +282,7 @@ def cmd_apps(apps_path, preferred):
                     "name": a["name"],
                     "argv": a["argv"],
                     "alone": bool(alone),
+                    "unavailable": a.get("unavailable_reason"),
                     "wm_class": a.get("startup_wm_class"),
                     "dbus": a.get("dbus_activatable"),
                     "icon": (a.get("icon") or {}).get("host_path"),
@@ -211,6 +299,8 @@ def main():
         ok = cmd_sessions(a[1], a[2], a[3])
     elif len(a) == 3 and a[0] == "picker":
         ok = cmd_picker(a[1], a[2])
+    elif len(a) in (2, 3) and a[0] == "accepts" and a[2:] in ([], ["--published"]):
+        ok = cmd_accepts(a[1], a[2:] == ["--published"])
     elif len(a) >= 2 and a[0] == "apps":
         ok = cmd_apps(a[1], a[2:])
     else:

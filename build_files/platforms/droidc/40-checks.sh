@@ -12,6 +12,34 @@ done
 grep -q 'create user namespaces' /etc/profile.d/pinniped-droidc.sh \
     || fail "the login script doesn't explain why containers fail"
 
+# Nothing runs useradd for Selkie's guest user, so its home needs seeding from
+# /etc/skel, or non-login shells (Ptyxis) get no PS1, no /etc/profile.d and
+# no Homebrew PATH (#347).
+for f in .bashrc .bash_profile .bash_logout; do
+    [[ -f /etc/skel/${f} ]] || fail "/etc/skel/${f} is missing, so the droidc user's home can't be seeded"
+done
+[[ -x /usr/libexec/pinniped-os/droidc-skel ]] || fail "droidc-skel is missing or not executable"
+for f in .bashrc .bash_profile .bash_logout; do
+    grep -Eq "^C[[:space:]]+%h/${f//./\\.}[[:space:]]+-[[:space:]]+-[[:space:]]+-[[:space:]]+-[[:space:]]+/etc/skel/${f//./\\.}\$" \
+        /usr/share/user-tmpfiles.d/pinniped-skel.conf \
+        || fail "pinniped-skel.conf doesn't copy ${f} into the user's home"
+done
+grep -q 'droidc-skel' /etc/profile.d/pinniped-droidc.sh \
+    || fail "the droidc login script doesn't seed the home from /etc/skel"
+skel_home=$(mktemp -d)
+/usr/libexec/pinniped-os/droidc-skel "${skel_home}"
+for f in .bashrc .bash_profile .bash_logout; do
+    cmp -s "/etc/skel/${f}" "${skel_home}/${f}" || fail "droidc-skel didn't copy ${f} into an empty home"
+done
+echo 'mine' >"${skel_home}/.bashrc"
+rm "${skel_home}/.bash_profile"
+/usr/libexec/pinniped-os/droidc-skel "${skel_home}"
+[[ "$(cat "${skel_home}/.bashrc")" == mine && ! -e "${skel_home}/.bash_profile" ]] \
+    || fail "droidc-skel overwrote a home the user had already set up"
+# Fedora's ~/.bashrc must reach /etc/bashrc, which sources /etc/profile.d in non-login shells.
+grep -q '/etc/bashrc' /etc/skel/.bashrc || fail "/etc/skel/.bashrc doesn't source /etc/bashrc"
+grep -q 'profile.d' /etc/bashrc || fail "/etc/bashrc doesn't source /etc/profile.d in non-login shells"
+
 if rpm -q phosh >/dev/null 2>&1; then
     grep -qs '^DesktopNames=.*Phosh' /usr/share/wayland-sessions/*.desktop \
         || fail "no Phosh session entry"
@@ -29,6 +57,10 @@ elif rpm -q gnome-shell >/dev/null 2>&1; then
         || fail "GNOME session has no droidc keys"
     grep -qs '^X-Droidc-Services=.*pipewire-pulse' /usr/share/wayland-sessions/gnome.desktop \
         || fail "GNOME session doesn't start pipewire-pulse"
+    if [[ "${IMAGE_NAME}" == ribbon ]]; then
+        grep -qx 'X-Droidc-FormFactors=phone;tablet' /usr/share/wayland-sessions/gnome.desktop \
+            || fail "GNOME Mobile isn't offered on phones"
+    fi
     for tool in gst-launch-1.0 pw-link pipewire pipewire-pulse wireplumber; do
         command -v "${tool}" >/dev/null || fail "${tool} is missing (droidc's screencast bridge needs it)"
     done
@@ -37,13 +69,45 @@ elif rpm -q gnome-shell >/dev/null 2>&1; then
     [[ -f "${ext}/extension.js" && -f "${ext}/metadata.json" ]] || fail "the no-touch-keyboard extension is missing"
     grep -qx 'system-db:pinniped-droidc' /etc/dconf/profile/user || fail "the dconf profile doesn't read the droidc defaults"
     [[ -f /etc/dconf/db/pinniped-droidc ]] || fail "the droidc dconf database isn't compiled"
+elif rpm -q kwin >/dev/null 2>&1; then
+    entry=/usr/share/wayland-sessions/plasma.desktop start=startplasma-wayland form_factors='tablet;desktop'
+    if [[ "${IMAGE_NAME}" == harp ]]; then
+        entry=/usr/share/wayland-sessions/plasma-mobile.desktop start=startplasmamobile form_factors='phone;tablet'
+    elif [[ "${IMAGE_NAME}" == elephant ]]; then
+        entry=/usr/share/wayland-sessions/plasma-bigscreen-wayland.desktop start=plasma-bigscreen-wayland form_factors='tv'
+    fi
+    for line in 'X-Droidc-Renderer=wayland' "X-Droidc-Exec=${start}" "X-Droidc-FormFactors=${form_factors}"; do
+        grep -Fxq "${line}" "${entry}" || fail "the Plasma session has no ${line}"
+    done
+    for tool in "${start}" kwin_wayland plasmashell Xwayland; do
+        command -v "${tool}" >/dev/null || fail "${tool} is missing"
+    done
+    # Read as Plasma does, without anyone's own settings.
+    plasma_default() {
+        [[ "$(env XDG_CONFIG_HOME=/nonexistent XDG_CONFIG_DIRS=/etc/xdg kreadconfig6 "${@:2}")" == "$1" ]] \
+            || fail "Plasma's default for ${*:2} must be $1"
+    }
+    plasma_default false --file kscreenlockerrc --group Daemon --key Autolock
+    plasma_default false --file kscreenlockerrc --group Daemon --key LockOnResume
+    for profile in AC Battery LowBattery; do
+        plasma_default false --file powerdevilrc --group "${profile}" --group Display --key TurnOffDisplayWhenIdle
+        plasma_default 0 --file powerdevilrc --group "${profile}" --group SuspendAndShutdown --key AutoSuspendAction
+    done
+    plasma_default 0 --file kdeglobals --group KDE --key AnimationDurationFactor
+    if [[ "${IMAGE_NAME}" == elephant ]]; then
+        [[ -f /usr/lib64/qt6/plugins/kf6/kded/kded_plasma_welcome.so ]] \
+            || fail "Plasma's welcome module moved, so turning it off may do nothing"
+        plasma_default false --file kded5rc --group Module-kded_plasma_welcome --key autoload
+    fi
+    [[ "$(readlink /etc/systemd/user/plasma-polkit-agent.service)" == /dev/null ]] \
+        || fail "Plasma's polkit agent isn't masked"
 fi
 
 # Read the effective defaults without a user database or a session bus.
 grep -qx 'system-db:pinniped-droidc' /etc/dconf/profile/user || fail "the dconf profile doesn't read the droidc defaults"
 [[ -f /etc/dconf/db/pinniped-droidc ]] || fail "the droidc dconf database isn't compiled"
 config=$(mktemp -d)
-trap 'rm -rf "${config}"' EXIT
+trap 'rm -rf "${config}" "${skel_home}"' EXIT
 [[ "$(env GSETTINGS_BACKEND=dconf DCONF_PROFILE=user XDG_CONFIG_HOME="${config}" \
     gsettings get org.gnome.desktop.screensaver lock-enabled)" == false ]] \
     || fail "lock-enabled must default to false (the guest has no unlock password)"

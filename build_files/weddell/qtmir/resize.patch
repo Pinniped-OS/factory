@@ -1,0 +1,29 @@
+Description: Ask Mir for a new surface when the output changes size
+ Mir's Wayland platform makes a new EGL window for a new size but keeps the same
+ DisplaySink, so the cached surface went on drawing at the old size.
+--- a/src/platforms/mirserver/platformscreen.cpp
++++ b/src/platforms/mirserver/platformscreen.cpp
+@@ -490,9 +490,12 @@
+ #if MIR_SERVER_VERSION >= MIR_VERSION_NUMBER(2, 20, 0)
+ void PlatformScreen::setMirDisplaySink(mir::graphics::GLRenderingProvider &glProvider, mir::graphics::DisplaySink *sink, mir::graphics::DisplaySyncGroup *group)
+ {
+-    if (sink != m_lastDisplaySink) {
++    const auto sinkSize = sink->view_area().size;
++    if (sink != m_lastDisplaySink || sinkSize != m_lastDisplaySinkSize) {
++        m_outputSurface.reset(); // two EGL surfaces can't share one native window
+         m_outputSurface = glProvider.surface_for_sink(*sink, MirGLConfig{});
+         m_lastDisplaySink = sink;
++        m_lastDisplaySinkSize = sinkSize;
+         DEBUG_MSG_SCREENS << "(outputSurface=" << m_outputSurface.get() << ", outputSink=" << sink <<  ", displayGroup=" << group << ") [new sink]";
+     } else {
+         DEBUG_MSG_SCREENS << "(outputSurface=" << m_outputSurface.get() << ", outputSink=" << sink <<  ", displayGroup=" << group << ") [cached sink]";
+--- a/src/platforms/mirserver/platformscreen.h
++++ b/src/platforms/mirserver/platformscreen.h
+@@ -175,6 +175,7 @@
+     std::unique_ptr<mir::graphics::gl::OutputSurface> m_outputSurface;
+     mir::graphics::DisplaySink *m_displaySink;
+     mir::graphics::DisplaySink *m_lastDisplaySink = nullptr;
++    mir::geometry::Size m_lastDisplaySinkSize;
+ #else
+     mir::renderer::gl::RenderTarget *m_renderTarget;
+ #endif

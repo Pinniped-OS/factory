@@ -126,6 +126,21 @@ arches = ["x86_64", "aarch64"]
 experimental = true
 publish = false
 
+# Weddell: Lomiri, on Debian because no other base packages it (factory#179).
+# Lomiri leaves forky on 10 January 2027, so it installs from the snapshot
+# before that. A snapshot gets no security updates: move the date forward, or
+# drop it, once Lomiri is safe in forky again. Built and booted, not published.
+[images.weddell]
+base = "debian"
+pretty_name = "Weddell"
+description = "Pinniped OS with Lomiri, one shell for phones, tablets and desktops"
+form_factors = ["phone", "tablet", "desktop"]
+arches = ["x86_64", "aarch64"]
+apt_snapshot = "20261203T000000Z"
+boot_unit = "lightdm.service"
+experimental = true
+publish = false
+
 # Platform overlays: the same image with build_files/platforms/<platform>/
 # on top, published as <repo>:<release>-<platform>.
 
@@ -154,6 +169,50 @@ description = "Pinniped OS Hooded (Phosh) tuned for droidc and Selkie on Android
 session = "wayland"
 session_compat = "phosh"
 arches = ["aarch64", "x86_64"]
+
+[images.ribbon-droidc]
+repo = "ribbon"
+platform = "droidc"
+pretty_name = "Ribbon"
+description = "Pinniped OS Ribbon (GNOME Mobile) tuned for droidc and Selkie on Android phones and tablets"
+session = "screencast"
+arches = ["aarch64", "x86_64"]
+
+[images.harp-droidc]
+repo = "harp"
+platform = "droidc"
+pretty_name = "Harp"
+description = "Pinniped OS Harp (Plasma Mobile) tuned for droidc and Selkie on Android phones and tablets"
+session = "wayland"
+arches = ["aarch64", "x86_64"]
+
+[images.ringed-droidc]
+repo = "ringed"
+platform = "droidc"
+pretty_name = "Ringed"
+description = "Pinniped OS Ringed (KDE Plasma) tuned for droidc and Selkie on Android tablets and desktop windows"
+session = "wayland"
+arches = ["aarch64", "x86_64"]
+
+[images.elephant-droidc]
+repo = "elephant"
+platform = "droidc"
+pretty_name = "Elephant"
+description = "Pinniped OS Elephant (Plasma Bigscreen) tuned for droidc and Selkie on Android TV"
+session = "wayland"
+arches = ["aarch64", "x86_64"]
+
+# Last, so Selkie never picks an experimental image over another by itself.
+[images.weddell-droidc]
+repo = "weddell"
+base = "debian"
+platform = "droidc"
+pretty_name = "Weddell"
+description = "Pinniped OS Weddell (Lomiri) tuned for droidc and Selkie on Android phones and tablets"
+session = "wayland"
+arches = ["aarch64", "x86_64"]
+apt_snapshot = "20261203T000000Z"
+experimental = true
 
 # Raspberry Pi 4 and 5: unpublished until both have booted on real hardware.
 [images.monk-rpi]
