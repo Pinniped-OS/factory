@@ -9,6 +9,26 @@ image="${IMAGE_NAME:?}"
 apt-get install -y --no-install-recommends \
     adb dconf-cli gsettings-desktop-schemas xdg-utils skopeo
 
+# gh, where Debian doesn't carry it (testing dropped it): GitHub's own
+# package, pinned by checksum. apt fetches it and checks the checksum itself.
+if ! command -v gh >/dev/null; then
+    gh_version=2.108.0
+    case "$(dpkg --print-architecture)" in
+        amd64) gh_sha256=76a64c047e63e296c7dc193ec56918dd852b6da8f1dbeeab5e60eb1faed01b7f ;;
+        arm64) gh_sha256=dc79baf37de1cd59e48ea51176ab2e2f86822da14fc1f7aec7a9c5f6792843ac ;;
+        *) gh_sha256= ;;
+    esac
+    if [[ -n "${gh_sha256}" ]]; then
+        gh_deb="/tmp/gh_${gh_version}.deb"
+        /usr/lib/apt/apt-helper download-file \
+            "https://github.com/cli/cli/releases/download/v${gh_version}/gh_${gh_version}_linux_$(dpkg --print-architecture).deb" \
+            "${gh_deb}" "SHA256:${gh_sha256}"
+        apt-get install -y --no-install-recommends "${gh_deb}"
+        rm -f "${gh_deb}"
+        gh --version
+    fi
+fi
+
 # The same login script, browser and home seeding as on Fedora.
 cp -a /ctx/system_files/platforms/droidc/etc/profile.d/. /etc/profile.d/
 mkdir -p /usr/libexec/pinniped-os /usr/share/user-tmpfiles.d
