@@ -1,0 +1,37 @@
+name: Lomiri in Debian testing
+
+# Weddell is pinned to a Debian snapshot from before Lomiri's scheduled
+# removal from forky (factory#179). Checks weekly whether the pin can move
+# forward, and fails when it can. It reads two files from Debian and
+# changes nothing.
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - .github/scripts/lomiri_testing.py
+      - .github/scripts/test_lomiri_testing.py
+      - .github/workflows/lomiri-testing.yml
+  schedule:
+    - cron: "35 6 * * 1"
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions: {}
+
+jobs:
+  check:
+    name: Check whether Weddell's snapshot can move
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - run: python3 -m unittest discover -s .github/scripts -p test_lomiri_testing.py -v
+      - run: python3 .github/scripts/lomiri_testing.py
