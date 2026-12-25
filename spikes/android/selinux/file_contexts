@@ -1,0 +1,20 @@
+# File contexts for what the spike adds to the AOSP root, appended to
+# Android's own (later entries win). Everything is given a type Android's
+# policy already has.
+
+# The glibc side: kernel, modules, bootc and the tools it calls.
+/usr(/.*)?          u:object_r:system_file:s0
+/lib64              u:object_r:rootfs:s0
+# bootc runs in su's domain (pinniped.cil).
+/usr/bin/pinniped-bootc     u:object_r:su_exec:s0
+
+# Mount points bootc expects in the image.
+/var(/.*)?          u:object_r:rootfs:s0
+/sysroot            u:object_r:rootfs:s0
+/boot               u:object_r:rootfs:s0
+/run                u:object_r:rootfs:s0
+/tmp                u:object_r:rootfs:s0
+
+# /etc as a directory of links (fix-etc.sh). Android mounts /system/etc over
+# it, so these labels are only seen before that happens.
+/etc(/.*)?          u:object_r:system_file:s0

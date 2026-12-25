@@ -9,7 +9,7 @@ ctx=/ctx
 out=/out
 kver="$(ls /usr/lib/modules)"
 
-dnf -y install busybox systemd-boot-unsigned cpio
+dnf -y install busybox systemd-boot-unsigned cpio attr secilc
 
 # Android has neither glibc nor /usr. Everything from Fedora goes under /usr,
 # with the three root symlinks a merged /usr needs, so Fedora binaries run
@@ -37,7 +37,7 @@ copy_bin() {
 # What the booted system gets: bootc, the tools it calls for status, upgrade
 # and switch, and kmod so the kernel can load modules on demand.
 copy_bin "${out}" bootc skopeo bootctl unshare nsenter findmnt lsblk blkid losetup fsfreeze \
-    tune2fs chattr cp kmod mount umount
+    tune2fs chattr cp kmod mount umount getfattr
 ln -s kmod "${out}/usr/bin/modprobe"
 # Fedora's kernel calls /usr/sbin/modprobe to load a module on demand.
 ln -s bin "${out}/usr/sbin"
@@ -78,6 +78,35 @@ install -D -m 0644 "${ctx}/setup-root-conf.toml" "${out}/usr/lib/composefs/setup
 # reads. The initramfs also hands them to init as arguments.
 install -D -m 0644 "${ctx}/kargs.toml" "${out}/usr/lib/bootc/kargs.d/10-android.toml"
 
+# SELinux. off: the kernel's SELinux is disabled, as on a host without it.
+# permissive and enforcing: the kernel's is on, Android's init loads Android's
+# policy, and bootc labels the image from Android's file contexts (fix-etc.sh
+# lays those out where bootc looks). androidboot.selinux=permissive is
+# honoured by userdebug builds only.
+case "${SELINUX:-off}" in
+    off) selinux_kargs='"selinux=0"' ;;
+    permissive) selinux_kargs='"androidboot.selinux=permissive"' ;;
+    enforcing) selinux_kargs='' ;;
+    *) echo "SELINUX must be off, permissive or enforcing" >&2; exit 1 ;;
+esac
+echo "kargs = [${selinux_kargs}]" > "${out}/usr/lib/bootc/kargs.d/20-selinux.toml"
+install -D -m 0644 "${ctx}/selinux/file_contexts" "${out}/usr/lib/pinniped/selinux/file_contexts"
+if [ "${SELINUX:-off}" != off ]; then
+    # Android's policy, recompiled from the CIL sources the build ships, the
+    # way Android's own build makes precompiled_sepolicy, with the spike's
+    # additions: pinniped.cil is what composefs and bootc need, redroid.cil
+    # papers over this AOSP build's SELinux stubs.
+    android=/android
+    vers="$(cat "${android}/vendor/etc/selinux/plat_sepolicy_vers.txt")"
+    secilc -m -M true -G -N -c 30 \
+        "${android}/system/etc/selinux/plat_sepolicy.cil" \
+        "${android}/system/etc/selinux/mapping/${vers}.cil" \
+        "${android}/vendor/etc/selinux/plat_pub_versioned.cil" \
+        "${android}/vendor/etc/selinux/vendor_sepolicy.cil" \
+        "${ctx}/selinux/pinniped.cil" "${ctx}/selinux/redroid.cil" \
+        -o "${out}/usr/lib/pinniped/selinux/policy.30" -f /dev/null
+fi
+
 # The containers policy skopeo insists on. /etc is /system/etc here. The spike
 # accepts any image; a real seal would carry the factory's signature policy
 # (build_files/signing.sh).
@@ -97,7 +126,7 @@ mkdir -p "${ird}"/{bin,dev,proc,sys,run,tmp,sysroot,etc,usr/bin,usr/lib64,usr/li
 ln -s usr/lib64 "${ird}/lib64"
 ln -s usr/lib "${ird}/lib"
 install -m 0755 "$(command -v busybox)" "${ird}/bin/busybox"
-for applet in sh seq mount umount mkdir cat echo sleep findfs switch_root ip ls ln grep sed dmesg basename dirname; do
+for applet in sh seq mount umount mkdir cat echo sleep findfs switch_root ip ls ln grep sed dmesg basename dirname dd; do
     ln -s busybox "${ird}/bin/${applet}"
 done
 copy_bin "${ird}" kmod blkid udevadm

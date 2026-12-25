@@ -89,11 +89,33 @@ fi
 # efivarfs on the other seals; Android's init doesn't.
 [ -d /sys/firmware/efi/efivars ] && mount -t efivarfs efivarfs /sys/firmware/efi/efivars
 
+# SELinux. When the image carries a policy store (fix-etc.sh), load its
+# binary policy here, the way Android's init would between its two stages:
+# from then on the kernel labels every process by the file it runs, and
+# Android's init comes up in its own domain. The whole policy has to go to
+# the kernel in one write.
+enforce=""
+policy=""
+for p in /sysroot/etc/selinux/*/policy/policy.*; do
+    [ -f "${p}" ] && policy="${p}"
+done
+if [ -n "${policy}" ] && mount -t selinuxfs selinuxfs /sys/fs/selinux 2> /dev/null; then
+    dd if="${policy}" of=/sys/fs/selinux/load bs=16M 2> /dev/null || die "could not load ${policy}"
+    if grep -q 'androidboot.selinux=permissive' /proc/cmdline; then
+        log "SELinux: loaded ${policy#/sysroot}, permissive"
+    else
+        enforce=1
+        log "SELinux: loaded ${policy#/sysroot}, enforcing"
+    fi
+fi
+
 mount --move /run /sysroot/run
 mount -t tmpfs tmpfs /sysroot/tmp
 mount --move /dev /sysroot/dev
 mount --move /sys /sysroot/sys
 mount --move /proc /sysroot/proc
+
+[ -z "${enforce}" ] || echo 1 > /sysroot/sys/fs/selinux/enforce
 
 # shellcheck disable=SC2086
 exec switch_root /sysroot /init ${args}

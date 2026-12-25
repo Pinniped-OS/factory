@@ -1,0 +1,43 @@
+; What Android's policy needs added to enforce on a bootc composefs root.
+; Compiled into the image's policy by build-linux.sh.
+
+; --- composefs is overlayfs ---------------------------------------------------
+; Mainline overlayfs opens, maps and executes every lower file a second time
+; with the credentials of whoever made the mount, and SELinux checks that
+; access too. Here the mount is made in the initramfs, which runs in the
+; kernel domain, so the kernel domain has to be able to read and execute
+; everything in the image. Android's own answer for its overlayfs mounts is
+; the override_creds=off mount option, which is not in mainline.
+(allow kernel file_type (file (read getattr open map execute)))
+(allow kernel file_type (dir (read getattr open search)))
+(allow kernel file_type (lnk_file (read getattr)))
+(allow kernel oemfs (dir (getattr search)))
+
+; The files' data is in bootc's object store on the disk, outside the image.
+; bootc labels the disk from the installer's policy, not the image's, so to
+; this policy the store is unlabeled.
+(allow kernel unlabeled (file (read getattr open map execute)))
+(allow kernel unlabeled (dir (read getattr open search)))
+
+; --- the initramfs ------------------------------------------------------------
+; Between loading the policy and starting Android's init, the initramfs is
+; still running, in the kernel domain: BusyBox moves the root into place.
+(allow kernel rootfs (file (execute execute_no_trans unlink)))
+(allow kernel rootfs (dir (mounton write remove_name rmdir)))
+(allow kernel rootfs (lnk_file (unlink)))
+(allow kernel sysfs (dir (mounton)))
+(allow kernel proc (dir (mounton)))
+(allow kernel device (dir (mounton)))
+(allow kernel tmpfs (dir (mounton)))
+(allow kernel tmpfs (filesystem (mount)))
+(allow kernel self (capability (dac_override dac_read_search sys_chroot sys_admin)))
+(allow kernel rootfs (chr_file (read write open getattr)))
+(allow kernel device (chr_file (read write open getattr ioctl)))
+
+; --- bootc --------------------------------------------------------------------
+; A real build wants a domain for bootc. The spike borrows su, which
+; userdebug builds have and leave permissive: pinniped-bootc is labeled
+; su_exec (file_contexts), and init enters su when it runs it at shutdown.
+(typetransition init su_exec process su)
+(allow init su (process (transition siginh rlimitinh noatsecure)))
+(allow init su_exec (file (read getattr open map execute)))

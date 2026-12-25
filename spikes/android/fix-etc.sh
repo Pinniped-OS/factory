@@ -17,8 +17,24 @@ for f in /system/etc/* /system/etc/.[!.]*; do
     [ -e "${f}" ] || [ -L "${f}" ] || continue
     name="${f##*/}"
     # Android reads its SELinux policy from /system/etc/selinux directly.
-    # Left out of /etc so bootc doesn't take it for a Linux policy store.
+    # /etc/selinux is bootc's (below), or absent.
     [ "${name}" = selinux ] && continue
     "${bb}" ln -s "${f}" "/etc/${name}"
 done
 "${bb}" ls /etc | "${bb}" wc -l
+
+# bootc labels an image from the policy store it finds in the image's
+# /etc/selinux: `config` names the policy, and the file contexts and the
+# binary policy sit under that name. Android keeps the same things in
+# /system/etc/selinux and /vendor/etc/selinux under other names, so lay them
+# out the Linux way. At run time Android mounts /system/etc over /etc and
+# never sees this directory; bootc, in its own mount namespace, does.
+if [ "${SELINUX:-off}" != off ]; then
+    store=/etc/selinux/android
+    "${bb}" mkdir -p "${store}/contexts/files" "${store}/policy"
+    "${bb}" printf 'SELINUX=%s\nSELINUXTYPE=android\n' "${SELINUX}" > /etc/selinux/config
+    "${bb}" cat /system/etc/selinux/plat_file_contexts /vendor/etc/selinux/vendor_file_contexts \
+        /usr/lib/pinniped/selinux/file_contexts > "${store}/contexts/files/file_contexts"
+    "${bb}" cp /usr/lib/pinniped/selinux/policy.30 "${store}/policy/policy.30"
+    "${bb}" wc -l "${store}/contexts/files/file_contexts"
+fi

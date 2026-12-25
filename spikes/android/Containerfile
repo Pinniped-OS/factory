@@ -42,12 +42,17 @@ RUN git clone --depth 1 --branch "${BOOTC_VERSION}" https://github.com/bootc-dev
 # root has no partitioning or mkfs tools bootc can call.
 FROM ${FEDORA_BOOTC} AS linux
 ARG IMAGE_VERSION=spike
+# off, permissive or enforcing. See build-linux.sh.
+ARG SELINUX=off
 COPY --from=bootc-build /out/ /
 COPY spikes/android /ctx
-RUN IMAGE_VERSION="${IMAGE_VERSION}" /ctx/build-linux.sh
+RUN --mount=type=bind,from=android,source=/system/etc/selinux,target=/android/system/etc/selinux \
+    --mount=type=bind,from=android,source=/vendor/etc/selinux,target=/android/vendor/etc/selinux \
+    IMAGE_VERSION="${IMAGE_VERSION}" SELINUX="${SELINUX}" /ctx/build-linux.sh
 
 # --- the image ----------------------------------------------------------------
 FROM android AS bootc
+ARG SELINUX=off
 COPY --from=linux /out/ /
 RUN --mount=type=bind,from=linux,source=/usr/sbin/busybox,target=/.bb/busybox \
     --mount=type=bind,from=linux,source=/ctx/fix-etc.sh,target=/.bb/fix-etc.sh \

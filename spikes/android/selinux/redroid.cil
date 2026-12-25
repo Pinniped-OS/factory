@@ -1,0 +1,87 @@
+; Crutches for the AOSP build the spike borrows, not for a seal.
+;
+; redroid stubs SELinux out of Android's userspace: its init never loads a
+; policy, and its libselinux can't label a file or change a process's
+; context. With a policy loaded all the same (initramfs/init), the kernel
+; still puts each native service in its domain by the file it runs. What the
+; stubs leave undone is papered over here, and so is NOT tested:
+
+; Zygote can't move an app into its own domain, so every app and
+; system_server stay in zygote's. No app sandboxing.
+(typepermissive zygote)
+
+; Nothing labels /data, /cache or /metadata as init creates them, so
+; everything in them is unlabeled.
+(allow domain unlabeled (file (all)))
+(allow domain unlabeled (dir (all)))
+(allow domain unlabeled (lnk_file (all)))
+(allow domain unlabeled (sock_file (all)))
+(allow domain unlabeled (fifo_file (all)))
+
+; init ignores a service's seclabel, so the console's shell stays in init's
+; domain, and init runs redroid's vendor scripts without leaving its own.
+(allow init shell_exec (file (execute_no_trans)))
+(allow init vendor_file (file (execute execute_no_trans)))
+
+; Nothing labels /dev either: ueventd and init create its nodes and sockets
+; with whatever label they inherit, so every device is "device" and every
+; socket init makes for a service is init's own.
+(allow domain device (chr_file (all)))
+(allow domain device (blk_file (all)))
+(allow domain device (sock_file (all)))
+(allow domain device (dir (all)))
+(allow domain device (lnk_file (all)))
+(allow domain device (fifo_file (all)))
+(allow domain init (unix_dgram_socket (all)))
+(allow domain init (unix_stream_socket (all)))
+(allow domain init (fd (use)))
+(allow domain init (fifo_file (read write getattr)))
+
+; redroid shares graphics buffers as memfds (mainline has no ashmem), and a
+; memfd carries its creator's tmpfs type.
+(allow hal_graphics_composer_default hal_graphics_allocator_default_tmpfs (file (read write map getattr)))
+(allow surfaceflinger hal_graphics_allocator_default_tmpfs (file (read write map getattr)))
+
+; More of the same: files init makes in /dev and on tmpfs (the property
+; area, the linker configuration) keep init's defaults, ueventd is init's
+; binary and stays in init's domain, and anything that talks to system_server
+; or to a service whose seclabel was ignored talks to zygote or init.
+(allow domain device (file (all)))
+(allow domain init_tmpfs (file (all)))
+(allow domain init_tmpfs (dir (all)))
+(allow domain init_tmpfs (lnk_file (all)))
+(allow domain tmpfs (file (all)))
+(allow domain tmpfs (dir (all)))
+(allow domain tmpfs (lnk_file (all)))
+(allow domain tmpfs (sock_file (all)))
+(allow init self (netlink_kobject_uevent_socket (all)))
+(allow domain zygote (binder (call transfer)))
+(allow domain zygote (fd (use)))
+(allow domain init (binder (call transfer)))
+
+; redroid's own files have no entries in its file contexts: its gralloc
+; module is plain vendor_file, and the libraries of its flattened APEXes are
+; plain system_file where a mounted APEX would label them itself.
+(allow domain system_file (file (read getattr open map execute)))
+(allow domain vendor_file (file (read getattr open map execute)))
+
+; Sockets, pipes and memfds that system_server and apps hand to services
+; carry zygote's labels.
+(allow domain zygote_tmpfs (file (read write map getattr)))
+(allow domain zygote (udp_socket (read write getopt setopt getattr)))
+(allow domain zygote (tcp_socket (read write getopt setopt getattr)))
+(allow domain zygote (unix_stream_socket (connectto read write getopt setopt getattr)))
+(allow domain zygote (unix_dgram_socket (sendto read write)))
+(allow domain zygote (fifo_file (read write getattr)))
+
+; Paths in sysfs and /proc that Android's policy labels by device-specific
+; name fall back to the generic types on this kernel and machine.
+(allow domain sysfs (dir (read open getattr search)))
+(allow domain sysfs (file (read open getattr)))
+(allow netd usermodehelper (file (read open getattr)))
+(allow init hwservicemanager (binder (call transfer)))
+(allow init self (netlink_route_socket (all)))
+(allow init sysfs_power (file (mounton)))
+(allow init proc_vmallocinfo (file (mounton)))
+(allow init kernel (system (module_request)))
+(allow hal_graphics_composer_default vndbinder_device (chr_file (read write open ioctl map getattr)))
