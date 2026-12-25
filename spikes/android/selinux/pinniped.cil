@@ -41,3 +41,17 @@
 (typetransition init su_exec process su)
 (allow init su (process (transition siginh rlimitinh noatsecure)))
 (allow init su_exec (file (read getattr open map execute)))
+
+; The policy is loaded before Android's first-stage init, not between its two
+; stages, so init is already in its own domain when it runs itself again for
+; the second stage, and its console is the one the initramfs opened.
+(allow init init_exec (file (execute_no_trans)))
+(allow init rootfs (chr_file (read write getattr ioctl)))
+(allow kernel rootfs (chr_file (unlink)))
+
+; /dev is the devtmpfs the initramfs hands over, where Android's own first
+; stage would have mounted a tmpfs; what init creates in it with a label of
+; its own (the property area) has to be allowed onto that filesystem.
+(allow property_type device (filesystem (associate)))
+(allow file_type device (filesystem (associate)))
+(allow dev_type device (filesystem (associate)))
