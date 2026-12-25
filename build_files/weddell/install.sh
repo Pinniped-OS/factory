@@ -29,7 +29,9 @@ lomiri=(lomiri lomiri-greeter lomiri-desktop-session lomiri-desktop)
 
 # What those recommend and a phone or laptop needs: Mir's drivers for real
 # displays, the on-screen keyboard with its layouts (it crashes in a loop
-# without at least one), sound, networking and the core apps.
+# without at least one) and the Qt 6 Wayland plugins its server draws with
+# (only recommended, and it aborts without xdg-shell), sound, networking and
+# the core apps.
 extra=(
     lomiri-polkit-agent
     mir-platform-graphics-gbm-kms
@@ -37,6 +39,7 @@ extra=(
     mir-platform-input-evdev10
     libgl1-mesa-dri
     lomiri-keyboard
+    qt6-wayland
     lomiri-keyboard-dutch
     lomiri-keyboard-emoji
     lomiri-keyboard-english
@@ -84,6 +87,15 @@ for package in "${lomiri[@]}"; do
         *) [[ -n "${version}" ]] ;;
     esac
 done
+
+# The keyboard's server is a Qt 6 Wayland client of Lomiri: without this
+# plugin it aborts at start, over and over (factory#179).
+if ! find /usr/lib -path '*/qt6/plugins/wayland-shell-integration/*xdg-shell*.so' | grep -q .; then
+    echo "Qt 6 has no xdg-shell integration plugin; the on-screen keyboard can't start" >&2
+    find /usr/lib -path '*/qt6/plugins/wayland*' >&2 || true
+    apt-cache search --names-only 'qt6.*wayland|wayland.*qt6' >&2 || true
+    exit 1
+fi
 
 # NetworkManager, which Lomiri's network indicator talks to, has the wired
 # ports as well as Wi-Fi, so systemd-networkd stays off.
