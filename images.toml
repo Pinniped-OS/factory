@@ -163,6 +163,30 @@ description = "Pinniped OS Ribbon (GNOME Mobile) tuned for droidc and Selkie on 
 session = "screencast"
 arches = ["aarch64", "x86_64"]
 
+[images.harp-droidc]
+repo = "harp"
+platform = "droidc"
+pretty_name = "Harp"
+description = "Pinniped OS Harp (Plasma Mobile) tuned for droidc and Selkie on Android phones and tablets"
+session = "wayland"
+arches = ["aarch64", "x86_64"]
+
+[images.ringed-droidc]
+repo = "ringed"
+platform = "droidc"
+pretty_name = "Ringed"
+description = "Pinniped OS Ringed (KDE Plasma) tuned for droidc and Selkie on Android tablets and desktop windows"
+session = "wayland"
+arches = ["aarch64", "x86_64"]
+
+[images.elephant-droidc]
+repo = "elephant"
+platform = "droidc"
+pretty_name = "Elephant"
+description = "Pinniped OS Elephant (Plasma Bigscreen) tuned for droidc and Selkie on Android TV"
+session = "wayland"
+arches = ["aarch64", "x86_64"]
+
 # Raspberry Pi 4 and 5: unpublished until both have booted on real hardware.
 [images.monk-rpi]
 repo = "monk"

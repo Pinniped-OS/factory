@@ -12,6 +12,9 @@ The droidc overlay tunes Pinniped OS images to run under
 | `ghcr.io/pinniped-os/harbor:45-droidc` | Harbor (GNOME) | GNOME Shell, headless, through droidc's ScreenCast bridge | tablet, desktop |
 | `ghcr.io/pinniped-os/hooded:45-droidc` | Hooded (Phosh) | Phosh, nested in Selkie's compositor | phone |
 | `ghcr.io/pinniped-os/ribbon:45-droidc` | Ribbon (GNOME Mobile) | GNOME Mobile's Shell, headless, through droidc's ScreenCast bridge | phone, tablet |
+| `ghcr.io/pinniped-os/harp:45-droidc` | Harp (Plasma Mobile) | Plasma Mobile, its KWin nested in Selkie's compositor | phone, tablet |
+| `ghcr.io/pinniped-os/ringed:45-droidc` | Ringed (KDE Plasma) | Plasma, its KWin nested in Selkie's compositor | tablet, desktop |
+| `ghcr.io/pinniped-os/elephant:45-droidc` | Elephant (Plasma Bigscreen) | Plasma Bigscreen, its KWin nested in Selkie's compositor | TV |
 
 Adding another base is one entry in `images.toml` with `platform = "droidc"`.
 
@@ -38,6 +41,12 @@ Adding another base is one entry in `images.toml` with `platform = "droidc"`.
   WirePlumber, `gst-launch-1.0` with the PipeWire plugin, and `pw-link`.
   `pipewire-pulse` serves the PulseAudio socket, so apps that speak
   PulseAudio have somewhere to play.
+  Plasma starts as it does anywhere (`startplasmamobile` on Harp,
+  `startplasma-wayland` on Ringed, `plasma-bigscreen-wayland` on Elephant), and KWin
+  nests in Selkie's compositor when it sees `WAYLAND_DISPLAY`. KWin 6.8 has
+  no renderer without dma-bufs, so with no GPU it draws with llvmpipe
+  through `/dev/udmabuf`, which droidc's bufshim stands in for. That needs
+  droidc 0.22.1 and Selkie with dma-buf feedback (droidc-dev/Selkie#376).
   Hooded also carries session OCI labels for older Selkie releases whose
   bundled droidc does not yet read these desktop-entry keys. Labels take
   precedence; remove the shim when Selkie ships droidc with

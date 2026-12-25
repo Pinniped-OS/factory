@@ -15,6 +15,11 @@
 #   so it runs headless and droidc's bridge shows it through Mutter's
 #   ScreenCast API. That needs PipeWire, WirePlumber, gst-launch-1.0 with the
 #   PipeWire plugin, and pw-link.
+# - Plasma (Harp, Ringed, Elephant) starts as it does anywhere: startplasma has
+#   systemd --user start KWin, which sees WAYLAND_DISPLAY and runs nested in
+#   Selkie's compositor. KWin 6.8 has no renderer without OpenGL and dma-bufs;
+#   with no GPU it draws with llvmpipe through /dev/udmabuf, which droidc's
+#   bufshim stands in for.
 set -euo pipefail
 
 sessions=/usr/share/wayland-sessions
@@ -69,6 +74,26 @@ X-Droidc-Services=pipewire;wireplumber;pipewire-pulse
 X-Droidc-FormFactors=${form_factors}
 KEYS
     echo "GNOME session for droidc:"
+    cat "${entry}"
+elif rpm -q kwin >/dev/null 2>&1; then
+    entry="${sessions}/plasma.desktop" start=startplasma-wayland form_factors='tablet;desktop'
+    if [[ "${IMAGE_NAME}" == harp ]]; then
+        entry="${sessions}/plasma-mobile.desktop" start=startplasmamobile form_factors='phone;tablet'
+    elif [[ "${IMAGE_NAME}" == elephant ]]; then
+        entry="${sessions}/plasma-bigscreen-wayland.desktop" start=plasma-bigscreen-wayland form_factors='tv'
+    fi
+    if [[ ! -f "${entry}" ]]; then
+        echo "No ${entry} to give droidc keys to. Sessions here:" >&2
+        ls "${sessions}" >&2 || true
+        exit 1
+    fi
+    sed -i '/^X-Droidc-/d' "${entry}"
+    cat >>"${entry}" <<KEYS
+X-Droidc-Renderer=wayland
+X-Droidc-Exec=${start}
+X-Droidc-FormFactors=${form_factors}
+KEYS
+    echo "Plasma session for droidc:"
     cat "${entry}"
 else
     echo "No graphical session in this image"

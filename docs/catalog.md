@@ -96,8 +96,10 @@ The gate unpacks the tag with `droidc switch`, checks the session `droidc
 session show` finds, opens a login shell as an unprivileged user and checks
 brew, `$BROWSER` and the dev tools, then starts the session: Harbor's GNOME
 through droidc's screencast bridge (one frame must come out), Hooded's Phosh
-nested in a headless weston. The droidc it uses is built from the commit in
-`tests/droidc.ref`. After publishing, CI also checks that droidc's default
+and Harp's, Ringed's and Elephant's Plasma nested in Selkie's own compositor, built for Linux,
+which must show a desktop at a phone's size. The droidc and the compositor
+it uses are built from the commits in `tests/droidc.ref` and
+`tests/selkie.ref`. After publishing, CI also checks that droidc's default
 policy accepts each published `-droidc` tag (`switch --verify-only`).
 
 The script takes any reference, so droidc's own e2e jobs can run it against

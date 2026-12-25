@@ -40,6 +40,20 @@ class SessionCompat(unittest.TestCase):
         self.assertEqual({entry["tag"] for entry in ribbon}, {"45-droidc"})
         self.assertIn("ribbon-droidc", {entry["id"] for entry in merge})
 
+    def test_plasma_droidc_images_nest_their_sessions(self):
+        result = self.run_matrix((ROOT / "images.toml").read_text())
+        self.assertEqual(result.returncode, 0, result.stderr)
+        lines = result.stdout.splitlines()
+        build = json.loads(lines[0].removeprefix("build="))["include"]
+        merge = json.loads(lines[1].removeprefix("merge="))["include"]
+        for image in ("harp-droidc", "ringed-droidc", "elephant-droidc"):
+            with self.subTest(image):
+                entries = [entry for entry in build if entry["id"] == image]
+                self.assertEqual({entry["arch"] for entry in entries}, {"aarch64", "x86_64"})
+                self.assertEqual({entry["session"] for entry in entries}, {"wayland"})
+                self.assertEqual({entry["tag"] for entry in entries}, {"45-droidc"})
+                self.assertIn(image, {entry["id"] for entry in merge})
+
     def test_rejects_shim_on_other_images(self):
         images = (ROOT / "images.toml").read_text().replace(
             'session = "screencast"', 'session = "screencast"\nsession_compat = "phosh"'
