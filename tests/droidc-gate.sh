@@ -253,6 +253,14 @@ WAYLAND_DISPLAY=wayland-host WLR_RENDERER=pixman DROIDC_JOURNAL=stderr DROIDC_SY
 echo "supervise exited $?"
 GUEST
   OUT=$(guest "$WORK/session.sh") || true
+  # The whole output, for the uploaded artifact.
+  printf '%s\n' "$OUT" >"$WORK/session.log"
+  # What systemd did with the units, from the whole output: the tail below
+  # can miss the moment a shell went down (factory#179).
+  section "unit lifecycle (whole session output, with line numbers)"
+  grep -nE 'systemd \[[^]]*\]: .*(Start(ed|ing) |Stopp(ed|ing) |Main process exited|Scheduled restart|Failed with result|[Ss]tart request repeated|Failed to start|Dependency failed|core dump)|^(shell up: |[a-z]+ (exited|never started)$|supervise exited )' \
+    <<<"$OUT" | tail -n 200 || true
+  section "session output (tail)"
   # Lomiri's menus log the same QML TypeError hundreds of times; it would
   # push why a shell left out of the lines shown.
   echo "$OUT" | grep -v 'qml:[0-9]*: TypeError: Cannot read property' | tail -n 150
