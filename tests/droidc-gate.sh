@@ -253,7 +253,9 @@ WAYLAND_DISPLAY=wayland-host WLR_RENDERER=pixman DROIDC_JOURNAL=stderr DROIDC_SY
 echo "supervise exited $?"
 GUEST
   OUT=$(guest "$WORK/session.sh") || true
-  echo "$OUT" | tail -n 150
+  # Lomiri's menus log the same QML TypeError hundreds of times; it would
+  # push why a shell left out of the lines shown.
+  echo "$OUT" | grep -v 'qml:[0-9]*: TypeError: Cannot read property' | tail -n 150
   grep -q '^shell up: ' <<<"$OUT" || { echo "== compositor.log (tail)"; tail -n 5 "$WORK/compositor.log"; fail "the session did not start"; }
   grep -q '^supervise exited 0$' <<<"$OUT" || fail "supervise did not exit cleanly"
   # A desktop is more than a flat colour, and fills the phone's screen.
