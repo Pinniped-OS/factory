@@ -35,7 +35,7 @@ env:
 jobs:
   matrix:
     name: Read images.toml
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     outputs:
       build: ${{ steps.matrix.outputs.build }}
       fedora: ${{ steps.matrix.outputs.fedora }}
@@ -45,7 +45,7 @@ jobs:
       debian: ${{ steps.matrix.outputs.debian }}
       date: ${{ steps.date.outputs.date }}
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - run: python3 .github/scripts/check_workflow_pins.py
@@ -68,9 +68,9 @@ jobs:
 
   script-tests:
     name: Test build scripts and fixtures
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - run: python3 -m unittest discover -s .github/scripts -p test_debian_packages.py -v
@@ -97,13 +97,13 @@ jobs:
 
   signing:
     name: Test signature checking
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - uses: sigstore/cosign-installer@398d4b0eeef1380460a10c8013a76f728fb906ac # v3.9.1
+      - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
         with:
-          cosign-release: v2.6.3
+          cosign-release: v3.1.7
 
       # Runs build_files/signing.sh with a throwaway key, then has skopeo
       # (the same containers/image code bootc uses) pull a signed and an
@@ -261,27 +261,27 @@ jobs:
           - { arch: x86_64, runner: ubuntu-24.04 }
           - { arch: aarch64, runner: ubuntu-24.04-arm }
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - id: ref
         run: |
           echo "ref=$(cat tests/droidc.ref)" >> "$GITHUB_OUTPUT"
           echo "selkie=$(cat tests/selkie.ref)" >> "$GITHUB_OUTPUT"
 
-      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         id: cache
         with:
           path: bin
           key: droidc-${{ steps.ref.outputs.ref }}-selkie-${{ steps.ref.outputs.selkie }}-${{ matrix.arch }}-musl-shims
 
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         if: steps.cache.outputs.cache-hit != 'true'
         with:
           repository: droidc-dev/droidc
           ref: ${{ steps.ref.outputs.ref }}
           path: droidc-src
 
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         if: steps.cache.outputs.cache-hit != 'true'
         with:
           repository: droidc-dev/Selkie
@@ -330,7 +330,7 @@ jobs:
           bin/droidc --version
           file bin/*.so
 
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: droidc-${{ matrix.arch }}
           path: bin/
@@ -339,9 +339,9 @@ jobs:
 
   merge-order:
     name: Test the merge order script
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - working-directory: .github/scripts
         run: python3 -m unittest -v test_merge_order
 
@@ -349,9 +349,9 @@ jobs:
   # distinct tags, and the Fedora tags published so far must still be built.
   tags:
     name: Test the tag scheme
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - working-directory: .github/scripts
         run: python3 -m unittest -v test_tags
 
@@ -361,12 +361,12 @@ jobs:
   # PR that bumps the digest mirrors it here while quay.io still has it.
   base:
     name: Mirror the Fedora base
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     permissions:
       contents: read
       packages: write
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - env:
           GH_ACTOR: ${{ github.actor }}
           GH_TOKEN: ${{ github.token }}
@@ -403,10 +403,10 @@ jobs:
   # "CI passed".
   debian-packages:
     name: Check the Debian bootc stack
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - id: check
@@ -446,17 +446,17 @@ jobs:
             /usr/local/share/boost /opt/hostedtoolcache || true
           df -h /
 
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
-      - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3.12.0
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
 
       # bootc container lint runs as the last build step.
       - name: Build
         id: build
         continue-on-error: true
-        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6.19.2
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: .
           file: ${{ matrix.containerfile }}
@@ -578,7 +578,7 @@ jobs:
             done
           fi
 
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
           name: debian-${{ matrix.id }}--${{ matrix.arch }}
@@ -619,7 +619,7 @@ jobs:
   vm-boot:
     name: Boot Monk (x86_64) in a VM
     needs: [matrix, build-monk]
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     timeout-minutes: 30
     permissions:
       contents: read
@@ -630,11 +630,11 @@ jobs:
             /usr/local/share/boost /opt/hostedtoolcache || true
           df -h /
 
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: vm-image-monk-x86_64
           path: ${{ runner.temp }}/vm-image
@@ -663,7 +663,7 @@ jobs:
           TARGET: ${{ needs.matrix.outputs.monk-target }}
         run: tests/vm/boot.sh localhost/vm-boot:monk "${TARGET}"
 
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: failure()
         with:
           name: vm-boot-monk-x86_64
@@ -683,7 +683,7 @@ jobs:
   vm-switch:
     name: Switch Monk (x86_64) to the new build and back in a VM
     needs: [build-monk]
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     timeout-minutes: 60
     permissions:
       contents: read
@@ -694,11 +694,11 @@ jobs:
             /usr/local/share/boost /opt/hostedtoolcache || true
           df -h /
 
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: vm-image-monk-x86_64
           path: ${{ runner.temp }}/vm-image
@@ -743,7 +743,7 @@ jobs:
           BOOT_TIMEOUT: "600"
         run: tests/vm/boot.sh "${TARGET}" "${TARGET}"
 
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: failure()
         with:
           name: vm-switch-monk-x86_64
@@ -775,7 +775,7 @@ jobs:
     name: CI passed
     needs: [matrix, script-tests, signing, merge-order, tags, base, droidc, build-monk, build, vm-boot, vm-switch, bringup]
     if: always()
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     steps:
       - env:
           RESULTS: ${{ toJSON(needs.*.result) }}
@@ -790,7 +790,7 @@ jobs:
     name: Publish ${{ matrix.image }}:${{ matrix.tag }}
     needs: [matrix, script-tests, build-monk, build]
     if: github.event_name != 'pull_request' && github.event_name != 'merge_group' && github.ref == 'refs/heads/main'
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     permissions:
       contents: read
       packages: write
@@ -804,7 +804,7 @@ jobs:
       DATE: ${{ needs.matrix.outputs.date }}
       SIGNING_SECRET: ${{ secrets.SIGNING_SECRET }}
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       # Images that ship cosign.pub refuse unsigned updates, so never
       # publish unsigned once the key is committed.
@@ -822,25 +822,25 @@ jobs:
             echo "sign=false" >> "$GITHUB_OUTPUT"
           fi
 
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           path: ${{ runner.temp }}/digests
           pattern: digests-${{ matrix.id }}--*
           merge-multiple: true
 
-      - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3.12.0
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
 
-      - uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3.7.0
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
-      - uses: sigstore/cosign-installer@398d4b0eeef1380460a10c8013a76f728fb906ac # v3.9.1
+      - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
         if: steps.signing.outputs.sign == 'true'
         with:
           # cosign 2 writes the .sig tags that podman and bootc read.
-          cosign-release: v2.6.3
+          cosign-release: v3.1.7
 
       # factory#317: sign each architecture's image before any tag moves.
       # bootc and podman check the signature of the image for their
@@ -910,7 +910,7 @@ jobs:
     name: SBOM and provenance ${{ matrix.image }}:${{ matrix.tag }} (${{ matrix.arch }})
     needs: [matrix, script-tests, build-monk, build]
     if: github.event_name != 'pull_request' && github.event_name != 'merge_group' && github.ref == 'refs/heads/main'
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     timeout-minutes: 60
     permissions:
       contents: read
@@ -924,12 +924,12 @@ jobs:
       REPO: ${{ matrix.registry }}/${{ matrix.image }}
       PUBLISHED: ${{ matrix.publish }}
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         if: env.PUBLISHED == 'true'
         with:
           persist-credentials: false
 
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         if: env.PUBLISHED == 'true'
         with:
           name: digests-${{ matrix.id }}--${{ matrix.arch }}
@@ -947,7 +947,7 @@ jobs:
           fi
           echo "digest=sha256:$(basename "${files[0]}")" >> "$GITHUB_OUTPUT"
 
-      - uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3.7.0
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         if: env.PUBLISHED == 'true'
         with:
           registry: ghcr.io
@@ -985,10 +985,10 @@ jobs:
           jq -r '[.components[] | select(.purl // "" | test("^pkg:(rpm|deb|apk)/"))] | "\(length) OS packages"' \
             "${RUNNER_TEMP}/sbom.cdx.json"
 
-      - uses: sigstore/cosign-installer@398d4b0eeef1380460a10c8013a76f728fb906ac # v3.9.1
+      - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
         if: env.PUBLISHED == 'true'
         with:
-          cosign-release: v2.6.3
+          cosign-release: v3.1.7
 
       # The same key and secrets as the image signature, so the one public key
       # in keys/ checks both.
@@ -1031,7 +1031,7 @@ jobs:
     name: Provenance ${{ matrix.image }}:${{ matrix.tag }}
     needs: [matrix, publish]
     if: github.event_name != 'pull_request' && github.event_name != 'merge_group' && github.ref == 'refs/heads/main'
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     permissions:
       contents: read
       packages: read
@@ -1041,7 +1041,7 @@ jobs:
       fail-fast: false
       matrix: ${{ fromJSON(needs.matrix.outputs.merge) }}
     steps:
-      - uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3.7.0
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
@@ -1074,19 +1074,19 @@ jobs:
     name: Publish the image catalog
     needs: [matrix, droidc, publish]
     if: github.event_name != 'pull_request' && github.event_name != 'merge_group' && github.ref == 'refs/heads/main'
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     permissions:
       contents: write
     env:
       BASE: https://github.com/${{ github.repository }}/releases/download/catalog
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - uses: sigstore/cosign-installer@398d4b0eeef1380460a10c8013a76f728fb906ac # v3.9.1
+      - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
         with:
-          cosign-release: v2.6.3
+          cosign-release: v3.1.7
 
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: droidc-x86_64
           path: ${{ runner.temp }}/droidc
