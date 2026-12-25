@@ -15,8 +15,13 @@ The droidc overlay tunes Pinniped OS images to run under
 | `ghcr.io/pinniped-os/harp:45-droidc` | Harp (Plasma Mobile) | Plasma Mobile, its KWin nested in Selkie's compositor | phone, tablet |
 | `ghcr.io/pinniped-os/ringed:45-droidc` | Ringed (KDE Plasma) | Plasma, its KWin nested in Selkie's compositor | tablet, desktop |
 | `ghcr.io/pinniped-os/elephant:45-droidc` | Elephant (Plasma Bigscreen) | Plasma Bigscreen, its KWin nested in Selkie's compositor | TV |
+| `ghcr.io/pinniped-os/weddell:forky-droidc` | Weddell (Lomiri, on Debian; experimental) | Lomiri, its Mir nested in Selkie's compositor | phone, tablet, desktop |
 
 Adding another base is one entry in `images.toml` with `platform = "droidc"`.
+
+Weddell is on Debian, so its overlay is `debian/droidc.sh` and
+`build_files/weddell/droidc.sh`; see [debian.md](debian.md). It goes through
+the same droidc gate, signing and publishing as the others.
 
 ## What droidc already does, so the image doesn't
 

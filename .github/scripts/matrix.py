@@ -140,12 +140,12 @@ def main(path: str = "images.toml") -> None:
 
         if cfg["base"] != "debian":
             sys.exit(f"{name}: build.yml has no job for base {cfg['base']!r}")
-        if overlay:
-            sys.exit(f"{name}: the Debian lane has no platform overlays yet")
+        if overlay not in {"", "droidc"}:
+            sys.exit(f"{name}: the Debian lane has no {overlay} overlay")
         # The lane's shared parts are Monk; every other image adds its own.
         if repo != "monk" and not Path(f"build_files/{repo}/install.sh").is_file():
             sys.exit(f"{name}: no build_files/{repo}/install.sh for the Debian lane")
-        if common["publish"]:
+        if common["publish"] and not overlay:
             sys.exit(f"{name}: the Debian lane doesn't publish from build.yml yet "
                      "(arm32-spike.yml publishes monk:forky); set publish = false")
         if not cfg.get("containerfile"):
@@ -158,6 +158,15 @@ def main(path: str = "images.toml") -> None:
         apt_snapshot = cfg.get("apt_snapshot", "")
         if apt_snapshot and not APT_SNAPSHOT.fullmatch(str(apt_snapshot)):
             sys.exit(f"{name}: apt_snapshot must look like 20261203T000000Z")
+        # A droidc image never boots: it goes with the other -droidc rows, to
+        # the same gate, signing and publishing, from Debian's Containerfile.
+        if overlay == "droidc":
+            for arch in arches:
+                build.append({**common, "arch": arch, **ARCHES[arch],
+                              "containerfile": cfg["containerfile"], "apt_snapshot": apt_snapshot})
+            if common["publish"]:
+                merge.append({**common, "arches": " ".join(arches)})
+            continue
         # What the boot test must see started besides a console login: a
         # graphical image's login screen.
         boot_unit = cfg.get("boot_unit", "")

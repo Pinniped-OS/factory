@@ -12,7 +12,8 @@
 #   SESSION  the default session the image must offer and start:
 #            none        no graphical session (Monk)
 #            screencast  headless compositor shown through droidc's bridge (Harbor)
-#            wayland     nested in Selkie's compositor (Hooded, Harp, Ringed, Elephant)
+#            wayland     nested in Selkie's compositor (Hooded, Harp, Ringed, Elephant,
+#                        Weddell)
 #
 # Env: GATE_UNSIGNED=1 passes --insecure-allow-unsigned (images in a local
 # registry before signing). GATE_WORK picks the work directory.
@@ -228,6 +229,7 @@ cat >/home/gate/.gate-wait <<'WAIT'
 case "${XDG_CURRENT_DESKTOP:-}" in
   Phosh:GNOME) shell=phosh ;;
   KDE) shell=plasmashell ;;
+  Lomiri) shell=lomiri ;;
   *) echo "wrong desktop identity: ${XDG_CURRENT_DESKTOP:-unset}"; exit 1 ;;
 esac
 for i in $(seq 120); do

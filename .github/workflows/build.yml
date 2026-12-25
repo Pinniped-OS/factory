@@ -470,7 +470,7 @@ jobs:
             BASE_DIGEST=${{ matrix.base_digest }}
             APT_SNAPSHOT=${{ matrix.apt_snapshot }}
             IMAGE_NAME=${{ matrix.image }}
-            PRETTY_NAME=${{ matrix.pretty_name }}
+            IMAGE_PRETTY_NAME=${{ matrix.pretty_name }}
             IMAGE_VERSION=${{ matrix.tag }}.${{ needs.matrix.outputs.date }}
           labels: |
             org.opencontainers.image.title=Pinniped OS ${{ matrix.pretty_name }}

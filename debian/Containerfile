@@ -21,8 +21,16 @@ ARG BASE_DIGEST=
 FROM scratch AS ctx
 COPY debian /debian
 COPY keys /keys
-COPY build_files/signing.sh /signing.sh
+COPY build_files/signing.sh /build_files/signing.sh
 COPY build_files/weddell /images/weddell
+
+# What the droidc overlay shares with the Fedora images, apart so a change
+# there doesn't rebuild the images that boot.
+FROM ctx AS droidc-ctx
+COPY build_files/shared/30-homebrew.sh /build_files/shared/30-homebrew.sh
+COPY system_files/platforms/droidc /system_files/platforms/droidc
+COPY system_files/shared/etc/profile.d/pinniped-brew.sh /system_files/shared/etc/profile.d/
+COPY system_files/shared/usr/libexec/pinniped-os/brew-setup /system_files/shared/usr/libexec/pinniped-os/
 
 # Only what the bootc build reads, so a change elsewhere in debian/ keeps
 # the bootc build's cached layers.
@@ -47,7 +55,7 @@ FROM ${BASE_IMAGE}:${RELEASE}${BASE_DIGEST} AS bootc
 
 ARG RELEASE
 ARG IMAGE_NAME=monk
-ARG PRETTY_NAME=Monk
+ARG IMAGE_PRETTY_NAME=Monk
 ARG IMAGE_VERSION=""
 # A snapshot.debian.org timestamp (20261203T000000Z) to install from instead
 # of the live suite, or empty (images.toml apt_snapshot).
@@ -59,7 +67,7 @@ RUN --mount=type=bind,from=ctx,source=/,target=/ctx \
     --mount=type=bind,from=bootc-build,source=/src,target=/src,rw \
     --mount=type=tmpfs,dst=/tmp \
     --mount=type=tmpfs,dst=/boot \
-    IMAGE_NAME="${IMAGE_NAME}" PRETTY_NAME="${PRETTY_NAME}" \
+    IMAGE_NAME="${IMAGE_NAME}" IMAGE_PRETTY_NAME="${IMAGE_PRETTY_NAME}" \
     RELEASE="${RELEASE}" IMAGE_VERSION="${IMAGE_VERSION}" APT_SNAPSHOT="${APT_SNAPSHOT}" \
     /ctx/debian/build.sh
 
@@ -72,3 +80,34 @@ COPY --chmod=0644 debian/hostname /etc/hostname
 LABEL containers.bootc=1 ostree.bootable=1
 
 RUN bootc container lint
+
+# --- <image>:<release>-droidc, for Selkie on Android --------------------------
+# Weddell's qtmir, patched to follow a window that changes size.
+FROM ${BASE_IMAGE}:${RELEASE}${BASE_DIGEST} AS qtmir-build
+ARG RELEASE
+ARG APT_SNAPSHOT=""
+RUN --mount=type=bind,from=ctx,source=/,target=/ctx \
+    RELEASE="${RELEASE}" APT_SNAPSHOT="${APT_SNAPSHOT}" /ctx/debian/apt-source.sh src && \
+    /ctx/images/weddell/qtmir/build.sh
+
+# The same build without a kernel or bootc, so nothing needs stripping after.
+FROM ${BASE_IMAGE}:${RELEASE}${BASE_DIGEST} AS droidc
+ARG RELEASE
+ARG IMAGE_NAME
+ARG IMAGE_PRETTY_NAME
+ARG IMAGE_VERSION=""
+ARG APT_SNAPSHOT=""
+RUN --mount=type=bind,from=droidc-ctx,source=/,target=/ctx \
+    --mount=type=bind,from=qtmir-build,source=/out,target=/qtmir \
+    --mount=type=tmpfs,dst=/tmp \
+    IMAGE_NAME="${IMAGE_NAME}" IMAGE_PRETTY_NAME="${IMAGE_PRETTY_NAME}" IMAGE_PLATFORM=droidc \
+    RELEASE="${RELEASE}" IMAGE_VERSION="${IMAGE_VERSION}" APT_SNAPSHOT="${APT_SNAPSHOT}" \
+    /ctx/debian/build.sh
+COPY --chmod=0644 debian/hostname /etc/hostname
+ENV container=oci
+LABEL containers.bootc=1
+STOPSIGNAL SIGRTMIN+3
+CMD ["/sbin/init"]
+
+# Last, so a build with no --target is the bootable image.
+FROM bootc
