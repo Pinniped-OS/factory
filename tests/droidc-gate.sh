@@ -260,6 +260,16 @@ GUEST
   section "unit lifecycle (whole session output, with line numbers)"
   grep -nE 'systemd \[[^]]*\]: .*(Start(ed|ing) |Stopp(ed|ing) |Main process exited|Scheduled restart|Failed with result|[Ss]tart request repeated|Failed to start|Dependency failed|core dump)|^(shell up: |[a-z]+ (exited|never started)$|supervise exited )' \
     <<<"$OUT" | tail -n 200 || true
+  # Why systemd stopped or restarted a unit is in how the units depend on
+  # each other: show that for each unit it stopped or that failed.
+  while IFS= read -r unit; do
+    for dir in etc/systemd/user usr/lib/systemd/user; do
+      [[ -f "$RF/$dir/$unit" ]] || continue
+      echo "-- $dir/$unit"
+      grep -E '^(Requires|Requisite|BindsTo|PartOf|Wants|After|Before|Conflicts|OnFailure|Upholds|Restart|RestartSec|StartLimit[A-Za-z]*|Type|ExecStart|ExecStop[A-Za-z]*)=' "$RF/$dir/$unit" || true
+    done
+  done < <(grep -oE 'systemd \[[^]]*\]: (Stopping |Stopped )?[A-Za-z0-9@_.-]+\.service(: (Failed with result|Scheduled restart))?' <<<"$OUT" \
+    | grep -E 'Stopping |Stopped |Failed with|Scheduled restart' | grep -oE '[A-Za-z0-9@_.-]+\.service' | sort -u | head -n 12)
   section "session output (tail)"
   # Lomiri's menus log the same QML TypeError hundreds of times; it would
   # push why a shell left out of the lines shown.
