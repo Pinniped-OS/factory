@@ -78,14 +78,12 @@ Each of these stopped the install or the boot until it was dealt with.
 | Finishing an update | `bootc-finalize-staged.service` finishes the update at shutdown, under systemd. | `pinniped-bootc.rc` runs the same command from Android init's `on shutdown`. |
 | podman | bootc before 1.17.6 runs podman on every upgrade and switch. | bootc is built from v1.17.6. |
 | CPU baseline | Android for x86_64 needs SSE4.2 and POPCNT, and bootc built from source uses instructions QEMU's default TCG CPU lacks. Both die with an illegal instruction. | The VMs run with `-cpu max`. Not an issue on KVM or real hardware. |
-| SELinux | bootc labels the image from a Linux policy in `/etc/selinux`. Android has its own policy, loaded by its own init. | Off: `selinux=0`. See below. |
+| SELinux | Off by default: `selinux=0`. | The `SELINUX` build argument turns it on; see [SELinux](#selinux). |
 
 ## What it doesn't cover
 
-- **SELinux is off.** redroid's AOSP build runs without it, and the spike
-  boots with `selinux=0`. A real Android enforces its own policy and labels
-  every file; composefs would have to carry those labels, and the glibc
-  `/usr` would need a domain. This is the largest unknown.
+- **SELinux is only half tested.** See [SELinux](#selinux): the kernel side
+  enforces on composefs, but this AOSP build can't do Android's side.
 - **No Android verified boot.** There is no AVB, vbmeta or dm-verity.
   Integrity is bootc's: fs-verity on each object, the image digest on the
   kernel command line. Nothing signs that command line here (no UKI, no
@@ -104,6 +102,70 @@ Each of these stopped the install or the boot until it was dealt with.
 - **x86_64 only**, and only in QEMU.
 - **Unsigned.** The image accepts any update (`insecureAcceptAnything`); a
   seal would carry the factory's signature policy.
+
+## SELinux
+
+Built with `--build-arg SELINUX=permissive` or `SELINUX=enforcing`, the image
+boots with Android's policy loaded and, for `enforcing`, enforced from before
+Android's init starts. Tried by hand, not by `boot-test.sh`.
+
+What works, enforcing, on the composefs root:
+
+- **bootc labels the image from Android's own file contexts.** `fix-etc.sh`
+  lays `plat_file_contexts` and `vendor_file_contexts` out as a Linux policy
+  store in `/etc/selinux`, and bootc's composefs backend writes the labels
+  into the image at install and at `bootc switch`. Spot checks match
+  (`surfaceflinger_exec`, `system_lib_file`, `vendor_hal_file`).
+- **Fedora's kernel loads Android 14's policy.** It is version 30; the kernel
+  reports one class and a few permissions it has that the policy doesn't.
+- **Domains come from the labels.** Android's init runs as `u:r:init:s0` and
+  each native service (`surfaceflinger`, `servicemanager`, `vold`, `netd`,
+  `logd`, `installd`, …) in its own domain, and the policy is enforced
+  against them: a tool in the `toolbox` domain is refused `init`'s binary.
+- **Android boots.** `sys.boot_completed=1` with `enforce=1`, and the
+  provisioning and home activities start.
+- **bootc works.** `bootc status` runs under enforcement, and `bootc switch`
+  from a permissive system to the enforcing image, and the reboot into it,
+  worked.
+
+What it took, in `selinux/pinniped.cil` (about 30 rules, compiled into the
+policy by `build-linux.sh`):
+
+- **The overlay mounter.** composefs is overlayfs. Mainline overlayfs
+  repeats every open, map and execute of a lower file with the credentials of
+  whoever made the mount, and SELinux checks that too. The mount is made in
+  the initramfs, in the `kernel` domain, which Android's policy lets do next
+  to nothing. So `kernel` is allowed to read and execute every file type.
+  Android's overlayfs mounts avoid this with `override_creds=off`, which
+  mainline doesn't have. This is the one cost that comes from composefs
+  itself, and it is a widening of the `kernel` domain a seal would have to
+  justify or replace (for example by mounting from a domain made for it).
+- **The object store is unlabeled.** bootc labels the disk outside the image
+  from the installer's policy (Fedora's `usr_t` and `root_t`), which Android's
+  policy doesn't know.
+- **The policy loads early.** Android loads it between init's two stages;
+  the initramfs loads it before the first. So `init` re-runs itself in its
+  own domain, and `/dev` is devtmpfs where the policy expects a tmpfs.
+- **bootc has no domain.** It borrows `su`, which only userdebug builds have.
+
+What is not tested, because redroid's AOSP build has SELinux stubbed out of
+userspace (its init never loads a policy and its libselinux reads every label
+as `HACKED`). `selinux/redroid.cil` papers over each of these, so none of it
+is enforced:
+
+- **Apps.** Zygote can't move a process into an app domain, so
+  `system_server` and every app stay in `zygote`'s, which is made permissive.
+- **Anything init labels at run time.** `/data`, the nodes and sockets in
+  `/dev`, the property area's files, `/linkerconfig`: all left with default
+  labels and opened to every domain.
+- **Android loading the policy itself**, and with it whether a stock init
+  would keep or replace the policy the initramfs loaded.
+- `surfaceflinger` is denied `execmem` (redroid's software renderer); what
+  that costs on screen wasn't looked at.
+
+The real answer needs an AOSP build with SELinux intact. What this shows is
+that nothing in composefs or bootc stops Android's policy being enforced, and
+that the price is the overlay mounter rule above.
 
 ## Updates
 
