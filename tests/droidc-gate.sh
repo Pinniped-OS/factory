@@ -203,7 +203,9 @@ set -u
 rm -f /home/gate/frame.png
 DROIDC_JOURNAL=stderr DROIDC_SYSTEMD_STDIO=inherit \
   timeout 300 droidc supervise --session --systemd auto -- droidc bridge --dump-frame /home/gate/frame.png --timeout 180
-echo "supervise exited $?"
+rc=$?
+# On a line of its own: a journal line cut off without a newline would otherwise run into it.
+printf '\nsupervise exited %s\n' "$rc"
 GUEST
   OUT=$(guest "$WORK/session.sh") || true
   echo "$OUT" | tail -n 60
@@ -235,7 +237,7 @@ esac
 for i in $(seq 120); do
   if pgrep -x "$shell" >/dev/null; then
     sleep 20
-    pgrep -x "$shell" >/dev/null && { echo "shell up: $shell"; exit 0; }
+    pgrep -x "$shell" >/dev/null && { printf '\nshell up: %s\n' "$shell"; exit 0; }
     echo "$shell exited"; exit 1
   fi
   sleep 1
@@ -250,7 +252,9 @@ fi
 # stand-in and the units' own output.
 WAYLAND_DISPLAY=wayland-host WLR_RENDERER=pixman DROIDC_JOURNAL=stderr DROIDC_SYSTEMD_STDIO=inherit \
   timeout 300 droidc supervise --session --systemd auto -- /bin/bash /home/gate/.gate-wait
-echo "supervise exited $?"
+rc=$?
+# On a line of its own: a journal line cut off without a newline would otherwise run into it.
+printf '\nsupervise exited %s\n' "$rc"
 GUEST
   OUT=$(guest "$WORK/session.sh") || true
   # Lomiri's menus log the same QML TypeError hundreds of times; it would
