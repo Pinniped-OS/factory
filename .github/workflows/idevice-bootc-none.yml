@@ -63,7 +63,7 @@ jobs:
 
       # Python 3.12 has no zstd module; Fedora's initramfs and kernel are zstd.
       - name: Install zstd
-        run: command -v zstd || (sudo apt-get update && sudo apt-get install -y --no-install-recommends zstd)
+        run: command -v zstd || .github/scripts/apt-install.sh --no-install-recommends zstd
 
       - name: List the stock initramfs by size
         run: |
@@ -384,8 +384,7 @@ jobs:
         if: ${{ !cancelled() }}
         run: |
           set -euo pipefail
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends qemu-system-arm
+          .github/scripts/apt-install.sh --no-install-recommends qemu-system-arm
           qemu-system-aarch64 --version
           # The udev rule build.yml uses, so the runner user can open
           # /dev/kvm if the runner has one.

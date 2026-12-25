@@ -45,8 +45,7 @@ jobs:
 
       - name: Install tools
         run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends flex bison python3-venv
+          .github/scripts/apt-install.sh --no-install-recommends flex bison python3-venv
           python3 -m venv "${RUNNER_TEMP}/dts"
           "${RUNNER_TEMP}/dts/bin/pip" install --quiet "dtschema==${DTSCHEMA_VERSION}"
           echo "${RUNNER_TEMP}/dts/bin" >> "$GITHUB_PATH"

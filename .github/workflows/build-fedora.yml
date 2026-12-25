@@ -152,8 +152,7 @@ jobs:
         run: |
           chmod +x "${RUNNER_TEMP}/droidc/droidc"
           if [[ "${SESSION}" == wayland ]]; then
-            sudo apt-get update -q
-            sudo apt-get install -y -q --no-install-recommends weston
+            .github/scripts/apt-install.sh --no-install-recommends weston
           fi
           tests/droidc-gate.sh "${RUNNER_TEMP}/droidc/droidc" "${REF}" "${SESSION}"
 
