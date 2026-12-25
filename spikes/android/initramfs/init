@@ -19,6 +19,15 @@ while read -r m; do
     modprobe -q "${m}" || log "could not load ${m}"
 done < /etc/modules
 
+# bootc finds the ESP it booted from by partition UUID, through lsblk, and
+# lsblk reads that from udev's database. Android has ueventd, not udev, so
+# run udev once over the block devices here and leave its database in /run.
+# The disks a system boots from don't come and go, so one pass is enough.
+/usr/lib/systemd/systemd-udevd --daemon
+udevadm trigger --type=devices --subsystem-match=block --action=add
+udevadm settle --timeout=30 || log "udev didn't settle"
+udevadm control --exit
+
 root=""
 args=""
 for a in $(cat /proc/cmdline); do

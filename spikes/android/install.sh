@@ -58,7 +58,9 @@ rm -f "${disk}"
 truncate -s "${DISK_SIZE}" "${disk}"
 : > "${log}"
 
-accel=(-accel tcg,thread=multi)
+# QEMU's default TCG CPU is a bare x86-64; bootc built from source uses
+# instructions it lacks (it dies with SIGILL part way through the pull).
+accel=(-accel tcg,thread=multi -cpu max)
 if [ -w /dev/kvm ]; then
     accel=(-accel kvm -cpu host)
 fi

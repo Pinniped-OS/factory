@@ -28,7 +28,7 @@ FROM ${ANDROID} AS android
 FROM ${FEDORA_BOOTC} AS bootc-build
 ARG BOOTC_VERSION=v1.17.6
 RUN dnf -y install cargo rust git-core gcc make pkgconf-pkg-config \
-        openssl-devel ostree-devel glib2-devel libzstd-devel
+        openssl-devel ostree-devel glib2-devel libzstd-devel libselinux-devel clang-devel
 RUN git clone --depth 1 --branch "${BOOTC_VERSION}" https://github.com/bootc-dev/bootc /src && \
     cd /src && \
     CARGO_HOME=/tmp/cargo cargo build --release --locked -p bootc -p bootc-initramfs-setup && \

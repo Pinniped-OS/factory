@@ -1,0 +1,170 @@
+# Android (AOSP) bootc spike
+
+An AOSP userspace as the payload of a bootc image, to find out whether
+Android can be delivered, installed and updated the way the other seals are.
+This is Android as the operating system the image boots, not Android running
+as a guest on a Linux seal (Waydroid, redroid) and not a Linux seal running
+on Android ([droidc](../../docs/droidc.md)).
+
+Nothing here is published. `images.toml`, `build.yml` and the catalog are
+untouched, and there is no workflow yet: the results below are from a local
+run.
+
+## What it proves
+
+On QEMU's x86_64 q35 machine under OVMF, without KVM:
+
+- `bootc install to-disk --composefs-backend --bootloader systemd` installs
+  the image: a GPT disk with an ESP and one ext4 root, the image in bootc's
+  composefs repository with fs-verity on every object.
+- systemd-boot starts Fedora's kernel with bootc's
+  `composefs.digest=v1-sha512-12:<digest>` argument and the image's own
+  `kargs.d` arguments.
+- The image's initramfs runs bootc's own root setup
+  (`/usr/lib/bootc/initramfs-setup`), which mounts the sealed composefs image
+  read-only, then starts Android's `init` as PID 1. No systemd runs at any
+  point.
+- Android 14 boots to `sys.boot_completed=1` with `system_server`,
+  SurfaceFlinger, SystemUI and the launcher running, on binder from Fedora's
+  stock kernel.
+- `bootc status`, run inside Android, reports the booted image, its digest
+  and its fs-verity hash.
+
+- `bootc switch` to a second image, run inside Android, pulls it from a
+  registry and stages it. Android's init finishes the update at shutdown. The
+  next boot runs the new image, keeps the first as the rollback, and still
+  has a file written to `/data` before the switch.
+- `bootc rollback` and a reboot bring the first image back, with `/data`
+  intact.
+
+`boot-test.sh` checks all of that over the serial console; the update steps
+run when `SWITCH_TO` names a second image.
+
+## How the pieces fit
+
+| Piece | Where it comes from |
+|---|---|
+| Android userspace | redroid's AOSP 14 build for x86_64, pinned by digest, used only as a prebuilt generic AOSP root filesystem. It is never run as a container. |
+| Kernel | Fedora 45's `kernel`, unchanged. Binder is built in (`CONFIG_ANDROID_BINDER_IPC_RUST=y`; the C driver is off). |
+| Initramfs | Built here: BusyBox, kmod, blkid, udev for one pass, and bootc's `initramfs-setup`. No dracut, and systemd is never PID 1. |
+| Init | Android's `/init`, both stages. |
+| bootc | Built from the release the Debian lane pins (v1.17.6), in a glibc `/usr` beside the Android root. |
+| Bootloader | Fedora's `systemd-boot-unsigned`, installed by bootc. |
+| Storage | bootc's composefs backend. Android's `/data`, `/cache` and `/metadata` are directories in bootc's `/var`. |
+
+The image is the AOSP root with one layer on top. That layer adds `/usr`
+(kernel, modules, bootc, skopeo, the util-linux tools bootc calls, glibc), the
+links `/lib`, `/lib64` and `/sbin` into it, the empty directories `/var`,
+`/run`, `/tmp`, `/sysroot` and `/boot`, and two files under `/system/etc`. It
+changes one thing in the Android root: `/etc`.
+
+## What Android breaks in bootc, and what the spike does about it
+
+Each of these stopped the install or the boot until it was dealt with.
+
+| Where | What happens | In the spike |
+|---|---|---|
+| `bootc container lint` | On the unchanged AOSP root, 11 of 15 lints pass. `sysusers`, `runtime-deps` and `buildah-injected` fail with "a path led outside of the filesystem": Android's `/etc` and `/bin` are absolute symlinks into `/system`. | Lint isn't run, and wasn't tried again after the `/etc` change below. |
+| `bootc install`, generating the boot image | "Directory entry "etc" is not a subdirectory". composefs walks `etc/` and needs a directory. | `fix-etc.sh` makes `/etc` a directory of links into `/system/etc`. |
+| `/etc` at boot | bootc binds a writable, 3-way-merged copy of `/etc` over the image's. Android's `/etc` is part of the read-only system image. | `[etc] mount = "none"` in `setup-root-conf.toml`: `/etc` stays in the sealed root. |
+| Install environment | bootc calls sfdisk, mkfs and bootctl. An Android root has none, and its shell can't run at build time (bionic's linker is in an APEX). | bootc runs from the Fedora build stage with `--source-imgref`. |
+| Root partition | A generic bootc image has no `root=`; systemd's gpt-auto generator finds it. | The initramfs finds it by GPT type with blkid. |
+| Kernel modules | Android's `init.rc` empties `/proc/sys/kernel/modprobe`, so the kernel can't load a module on demand, and Android never reads `/usr/lib/modules`. | The initramfs loads everything up front: erofs, overlay, loop, FAT, virtio-net, FUSE. |
+| Tools bootc calls by name | Android's toybox and e2fsprogs have `unshare`, `blkid`, `mount` and `findmnt` with other options. `bootc status` fails on each in turn. | Fedora's are in `/usr/bin`, and `pinniped-bootc` puts that first on `PATH`. |
+| Bootloader detection | bootc reads an EFI variable to tell systemd-boot from GRUB. Android doesn't mount efivarfs, so bootc looks for GRUB's files and fails. | The initramfs mounts efivarfs. |
+| Finding the ESP | bootc matches the partition UUID systemd-boot reports against `lsblk`, which reads partition UUIDs from udev's database. Android has ueventd, not udev: "ESP with uuid … not found". | The initramfs runs udev once over the block devices and leaves its database in `/run`. |
+| `/etc` at update time | Android's init bind-mounts `/system/etc` over `/etc`. bootc compares the running `/etc` with the image's before it stages an update, and reports every directory as a merge conflict. | `pinniped-bootc` runs bootc in a private mount namespace with that mount taken off. |
+| Staging an update | bootc runs `systemctl start bootc-finalize-staged.service` first and stops if it can't. | A `systemctl` in `/usr/bin` that accepts exactly that call and fails any other. |
+| Finishing an update | `bootc-finalize-staged.service` finishes the update at shutdown, under systemd. | `pinniped-bootc.rc` runs the same command from Android init's `on shutdown`. |
+| podman | bootc before 1.17.6 runs podman on every upgrade and switch. | bootc is built from v1.17.6. |
+| CPU baseline | Android for x86_64 needs SSE4.2 and POPCNT, and bootc built from source uses instructions QEMU's default TCG CPU lacks. Both die with an illegal instruction. | The VMs run with `-cpu max`. Not an issue on KVM or real hardware. |
+| SELinux | bootc labels the image from a Linux policy in `/etc/selinux`. Android has its own policy, loaded by its own init. | Off: `selinux=0`. See below. |
+
+## What it doesn't cover
+
+- **SELinux is off.** redroid's AOSP build runs without it, and the spike
+  boots with `selinux=0`. A real Android enforces its own policy and labels
+  every file; composefs would have to carry those labels, and the glibc
+  `/usr` would need a domain. This is the largest unknown.
+- **No Android verified boot.** There is no AVB, vbmeta or dm-verity.
+  Integrity is bootc's: fs-verity on each object, the image digest on the
+  kernel command line. Nothing signs that command line here (no UKI, no
+  Secure Boot).
+- **No Android update machinery.** No `update_engine`, no A/B slots, no
+  dynamic partitions. `/system`, `/vendor` and `/product` are directories in
+  one composefs image, not partitions.
+- **Flattened APEXes only.** redroid's build activates APEXes by bind mount.
+  A stock build mounts `.apex` files through loop devices and dm-verity,
+  which wasn't tried.
+- **No graphics, input, audio or radio.** The build renders in software to a
+  virtual display. Nothing was looked at on a screen. Real hardware needs the
+  mainline graphics stack (Mesa, a DRM hardware composer) built into AOSP.
+- **Not a build from source.** A seal would need its own AOSP build, which is
+  a different kind of work from anything else in the factory.
+- **x86_64 only**, and only in QEMU.
+- **Unsigned.** The image accepts any update (`insecureAcceptAnything`); a
+  seal would carry the factory's signature policy.
+
+## Updates
+
+Updates go through bootc alone, from inside Android:
+
+```sh
+su 0 /usr/bin/pinniped-bootc switch <image>    # or: upgrade, rollback, status
+su 0 reboot
+```
+
+The switch pulls the image into the composefs repository under
+`/sysroot/composefs`, writes a boot entry for it to the ESP and marks it
+staged. At shutdown Android's init runs `bootc composefs-finalize-staged`,
+which makes the staged entry the default. `/data` is untouched: it lives in
+`/var/lib/android/data`, which every deployment shares.
+
+Two things are different from the other seals:
+
+- **`/etc` is never merged.** It is part of the sealed image, so a new image
+  replaces it whole. Android keeps its settings in `/data`, so nothing is
+  lost, but bootc still writes a merged copy of `/etc` for each deployment
+  that nothing mounts.
+- **Nothing updates on a timer.** There is no
+  `bootc-fetch-apply-updates.timer`; something in Android would have to call
+  `bootc upgrade`.
+
+Not tried: `bootc upgrade` on the same tag (it shares the path `switch`
+takes), a soft reboot, a signed image, an update interrupted by power loss,
+and whether Android's own data migrations cope with booting an older image
+after a rollback across Android versions.
+
+## Run it locally
+
+```sh
+docker run -d --name registry --network host registry:2
+docker build -f spikes/android/Containerfile --target bootc \
+    -t localhost:5000/pinniped-os/android:spike .
+docker build -f spikes/android/Containerfile --target linux \
+    -t localhost/android-installer:spike .
+docker push localhost:5000/pinniped-os/android:spike
+
+mkdir -p out
+spikes/android/install.sh localhost/android-installer:spike \
+    docker://10.0.2.2:5000/pinniped-os/android:spike out/disk.raw out/install.log
+spikes/android/boot-test.sh out/disk.raw out/boot.log
+```
+
+`install.sh` runs bootc in a QEMU VM on Fedora's kernel, not in a privileged
+container, so the install doesn't depend on the build host's kernel having
+fs-verity, FAT or partition scanning on loop devices. Both scripts use KVM
+when `/dev/kvm` is writable. Without it the install takes about two minutes,
+Android two to three and a half to boot, and the whole switch and rollback
+test about twelve.
+
+For the switch test, build a second image and name it:
+
+```sh
+docker build -f spikes/android/Containerfile --target bootc \
+    --build-arg IMAGE_VERSION=spike2 \
+    -t localhost:5000/pinniped-os/android:spike2 .
+docker push localhost:5000/pinniped-os/android:spike2
+SWITCH_TO=10.0.2.2:5000/pinniped-os/android:spike2 \
+    spikes/android/boot-test.sh out/disk.raw out/boot.log
+```

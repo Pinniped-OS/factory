@@ -1,6 +1,18 @@
 #!/system/bin/sh
-# Runs bootc on Android. bootc calls util-linux's unshare, findmnt, lsblk and
-# mount by name; Android's toybox has tools with the same names and different
-# options, so the Fedora ones in /usr/bin have to come first.
+# Runs bootc inside Android.
+#
+# bootc calls findmnt, lsblk, mount and others by name and needs util-linux's,
+# so the glibc /usr/bin goes ahead of Android's toybox on PATH.
+#
+# Android's init bind-mounts /system/etc over /etc. bootc compares the running
+# /etc with the image's to carry local changes into an update, and would see
+# every directory in it as a conflict: the image's /etc is a directory of
+# links (see fix-etc.sh). So bootc runs in a mount namespace of its own with
+# that mount taken off, where /etc is what the image shipped. Private
+# propagation keeps the unmount out of Android's namespace.
 export PATH="/usr/bin:${PATH}"
+if [ "$(id -u)" = 0 ]; then
+    exec /usr/bin/unshare --mount --propagation private /system/bin/sh -c \
+        '/usr/bin/umount -l /etc 2>/dev/null; exec /usr/bin/bootc "$@"' pinniped-bootc "$@"
+fi
 exec /usr/bin/bootc "$@"

@@ -1,0 +1,13 @@
+#!/system/bin/sh
+# Stands in for systemctl, which bootc calls by name. There is no systemd on
+# Android.
+#
+# Before it stages an update, bootc starts bootc-finalize-staged.service so
+# that its stop job finishes the update at shutdown. Android's init does that
+# from pinniped-bootc.rc, on every shutdown, so there is nothing to start.
+# Everything else fails, so bootc can't believe it reached a service manager.
+case "$*" in
+    "start --quiet bootc-finalize-staged.service") exit 0 ;;
+esac
+echo "systemctl: no systemd on Android (asked for: $*)" >&2
+exit 1

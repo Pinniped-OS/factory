@@ -42,6 +42,7 @@ ln -s kmod "${out}/usr/bin/modprobe"
 # Fedora's kernel calls /usr/sbin/modprobe to load a module on demand.
 ln -s bin "${out}/usr/sbin"
 install -m 0755 "${ctx}/pinniped-bootc" "${out}/usr/bin/pinniped-bootc"
+install -m 0755 "${ctx}/systemctl" "${out}/usr/bin/systemctl"
 install -D -m 0644 "${ctx}/pinniped-bootc.rc" "${out}/system/etc/init/pinniped-bootc.rc"
 cp -a /usr/lib/bootc "${out}/usr/lib/bootc"
 rm -f "${out}/usr/lib/bootc/storage" "${out}/usr/lib/bootc/fedora-bootc-destructive-cleanup"
@@ -89,8 +90,8 @@ mkdir -p "${out}/var" "${out}/run" "${out}/tmp" "${out}/sysroot" "${out}/boot"
 
 # --- the initramfs ------------------------------------------------------------
 # BusyBox for the shell, kmod for Fedora's compressed modules, blkid to find
-# the root partition, and bootc's own root setup program. No dracut, no
-# systemd.
+# the root partition, udev for the one pass described in initramfs/init, and
+# bootc's own root setup program. No dracut, and systemd is never PID 1.
 ird="$(mktemp -d)"
 mkdir -p "${ird}"/{bin,dev,proc,sys,run,tmp,sysroot,etc,usr/bin,usr/lib64,usr/lib/bootc,usr/lib/composefs}
 ln -s usr/lib64 "${ird}/lib64"
@@ -99,7 +100,12 @@ install -m 0755 "$(command -v busybox)" "${ird}/bin/busybox"
 for applet in sh seq mount umount mkdir cat echo sleep findfs switch_root ip ls ln grep sed dmesg basename dirname; do
     ln -s busybox "${ird}/bin/${applet}"
 done
-copy_bin "${ird}" kmod blkid
+copy_bin "${ird}" kmod blkid udevadm
+# udev, run once over the block devices (see initramfs/init).
+mkdir -p "${ird}/usr/lib/systemd" "${ird}/usr/lib/udev/rules.d"
+ln -s ../../bin/udevadm "${ird}/usr/lib/systemd/systemd-udevd"
+cp /usr/lib/udev/rules.d/60-block.rules /usr/lib/udev/rules.d/60-persistent-storage.rules \
+    "${ird}/usr/lib/udev/rules.d/"
 ln -s ../usr/bin/kmod "${ird}/bin/modprobe"
 install -m 0755 /usr/lib/bootc/initramfs-setup "${ird}/usr/lib/bootc/initramfs-setup"
 ldd /usr/lib/bootc/initramfs-setup | awk '$3 ~ /^\// {print $3} $1 ~ /^\// {print $1}' | while read -r lib; do
