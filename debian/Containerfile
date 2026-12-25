@@ -13,7 +13,7 @@
 # EFI disk there, the other fixes a type that doesn't build there.
 
 ARG BASE_IMAGE=docker.io/library/debian
-ARG RELEASE=forky
+ARG RELEASE=forky@sha256:d284dd278f6a1c62dccd4ec5f6a3fe6a4f332ffc73a9d9cc402886177026e754
 # "@sha256:..." to pin the base, or empty to follow the tag. CI passes the
 # digest from images.toml.
 ARG BASE_DIGEST=
