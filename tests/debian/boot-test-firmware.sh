@@ -131,11 +131,18 @@ run "a login screen that drew passes" pass pflash "${weddell[@]}" WANT_FRAME=1 F
 grep -qx 'virtio-gpu-pci' "${work}/args" || { echo "FAIL: WANT_FRAME gives the machine no display"; failures=$((failures + 1)); }
 grep -q 'colours sampled' "${work}/out" || { echo "FAIL: no report of what the screen shows"; failures=$((failures + 1)); }
 [[ -s "${work}/boot.ppm" ]] || { echo "FAIL: the frame isn't kept beside the log"; failures=$((failures + 1)); }
+# The diagnostic unit reaches systemd as SMBIOS credentials, and is a unit systemd can parse a command from.
+unit="$(sed -n 's/^type=11,value=io\.systemd\.credential\.binary:systemd\.extra-unit\.boot-test-diag\.service=//p' "${work}/args" | base64 -d)"
+grep -q '^ExecStart=/bin/sh -c ' <<<"${unit}" || { echo "FAIL: WANT_FRAME passes no diagnostic unit"; failures=$((failures + 1)); }
+if grep -E '(^|[^$])\$[a-z]' <<<"${unit}"; then echo "FAIL: a shell variable systemd would expand itself"; failures=$((failures + 1)); fi
+sed -n 's/^type=11,value=io\.systemd\.credential\.binary:systemd\.unit-dropin\.graphical\.target=//p' "${work}/args" | base64 -d |
+    grep -qx 'Wants=boot-test-diag.service' || { echo "FAIL: nothing starts the diagnostic unit"; failures=$((failures + 1)); }
 run "a screen still on the text console fails" fail pflash "${weddell[@]}" WANT_FRAME=1 FAKE_SCREEN=console BOOT_TIMEOUT=3
 grep -q 'The login screen drew nothing' "${work}/out" || { echo "FAIL: no failure message for an empty screen"; failures=$((failures + 1)); }
 run "a display that can't be read fails" fail pflash "${weddell[@]}" WANT_FRAME=1 FAKE_SCREEN=refuse BOOT_TIMEOUT=3
 run "without WANT_FRAME the machine has no display device" pass pflash "${weddell[@]}"
 if grep -q 'virtio-gpu' "${work}/args"; then echo "FAIL: a display device without WANT_FRAME"; failures=$((failures + 1)); fi
+if grep -q 'smbios' "${work}/args"; then echo "FAIL: a diagnostic unit without WANT_FRAME"; failures=$((failures + 1)); fi
 run "WANT_FRAME on armhf fails" fail none WANT_FRAME=1
 run "an unknown ARCH fails" fail none ARCH=riscv64
 

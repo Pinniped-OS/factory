@@ -50,6 +50,8 @@ WANT_FRAME="${WANT_FRAME:-0}"
 FRAME="${LOG%.log}.ppm"
 # A console on the framebuffer has two or three colours.
 FRAME_COLOURS="${FRAME_COLOURS:-16}"
+# How long after WANT_UNIT started the screen may take to draw, in seconds.
+FRAME_TIMEOUT="${FRAME_TIMEOUT:-300}"
 here="$(cd "$(dirname "$0")" && pwd)"
 FIRMWARE="${FIRMWARE:-auto}"
 UBOOT="${UBOOT_BIN:-/usr/lib/u-boot/qemu_arm/u-boot.bin}"
@@ -152,6 +154,31 @@ if [[ "${WANT_FRAME}" == 1 ]]; then
     # -display none keeps the display device and shows it nowhere: QMP's
     # screendump reads it.
     display_args+=(-vga none -device virtio-gpu-pci -qmp "unix:${work}/qmp.sock,server=on,wait=off")
+    # The serial console says a display manager started, not why its screen
+    # stayed empty. systemd takes units as credentials from the firmware's
+    # SMBIOS strings: add one, to this boot only, that prints what the login
+    # screen logged. The disk is not changed.
+    cat > "${work}/diag.service" <<'UNIT'
+[Unit]
+Description=Boot test: what the login screen logged
+After=display-manager.service
+[Service]
+Type=oneshot
+StandardOutput=journal+console
+ExecStart=/bin/sh -c 'sleep 60; echo "== boot-test: login screen =="; \
+  systemctl --no-pager --lines=0 status display-manager.service; loginctl --no-pager list-sessions; \
+  ls -l /dev/dri /sys/class/drm 2>&1; \
+  journalctl -b --no-pager -o cat -u display-manager.service | tail -n 60; \
+  for f in /var/log/lightdm/*.log; do echo "-- $$f"; tail -n 80 "$$f"; done; \
+  echo "-- journal, warnings and worse"; journalctl -b --no-pager -o short-monotonic -p warning | tail -n 80; \
+  echo "-- journal, session"; journalctl -b --no-pager -o short-monotonic | grep -iE "lomiri|greeter|mir|wayland|egl|drm" | tail -n 120; \
+  echo "== boot-test: end =="'
+UNIT
+    printf '[Unit]\nWants=boot-test-diag.service\n' > "${work}/diag.conf"
+    display_args+=(
+        -smbios "type=11,value=io.systemd.credential.binary:systemd.extra-unit.boot-test-diag.service=$(base64 -w0 "${work}/diag.service")"
+        -smbios "type=11,value=io.systemd.credential.binary:systemd.unit-dropin.graphical.target=$(base64 -w0 "${work}/diag.conf")"
+    )
 fi
 echo "::notice::Booting ${DISK} (${ARCH}) with ${firmware_name}"
 : > "${LOG}"
@@ -174,6 +201,10 @@ fail() {
     sed 's/\r//' "${LOG}" | grep -a -E 'U-Boot 20|UEFI firmware|BdsDxe|Booting /|efi: EFI v|Linux version|Kernel command line|composefs|bootc|Welcome to|login:' | cut -c1-400 || true
     echo "--- last lines ---"
     tail -n 80 "${LOG}"
+    if grep -a -q '== boot-test: login screen ==' "${LOG}"; then
+        echo "--- what the login screen logged ---"
+        sed 's/\r//' "${LOG}" | sed -n '/== boot-test: login screen ==/,/== boot-test: end ==/p' | cut -c1-400
+    fi
     exit 1
 }
 
@@ -226,7 +257,10 @@ if [[ -n "${WANT_UNIT:-}" ]]; then
     done
 fi
 if [[ "${WANT_FRAME}" == 1 ]]; then
-    # The login screen draws some time after its service starts.
+    # The login screen draws some time after its service starts, but not
+    # long after: don't sit out the boot's whole allowance on an empty one.
+    frame_deadline=$((SECONDS + FRAME_TIMEOUT))
+    ((frame_deadline < deadline)) || frame_deadline=${deadline}
     shot=
     while :; do
         if shot="$(python3 "${here}/screen.py" "${work}/qmp.sock" "${FRAME}" 2>&1)" &&
@@ -234,7 +268,7 @@ if [[ "${WANT_FRAME}" == 1 ]]; then
             echo "The screen shows ${shot% *} with ${shot#* } colours sampled"
             break
         fi
-        ((SECONDS < deadline)) || fail "The login screen drew nothing: the screen shows '${shot}', want more than ${FRAME_COLOURS} colours"
+        ((SECONDS < frame_deadline)) || fail "The login screen drew nothing: the screen shows '${shot}', want more than ${FRAME_COLOURS} colours"
         kill -0 "${qemu}" 2>/dev/null || fail "QEMU exited before the login screen drew"
         sleep "${POLL}"
     done
