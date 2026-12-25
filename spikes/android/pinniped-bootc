@@ -1,0 +1,6 @@
+#!/system/bin/sh
+# Runs bootc on Android. bootc calls util-linux's unshare, findmnt, lsblk and
+# mount by name; Android's toybox has tools with the same names and different
+# options, so the Fedora ones in /usr/bin have to come first.
+export PATH="/usr/bin:${PATH}"
+exec /usr/bin/bootc "$@"

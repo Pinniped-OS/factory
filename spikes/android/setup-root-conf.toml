@@ -1,0 +1,4 @@
+# bootc-setup-root-conf(5), read by bootc's initramfs root setup.
+# Android's /etc is a link into the read-only system image.
+[etc]
+mount = "none"

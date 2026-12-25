@@ -1,0 +1,55 @@
+# Android (AOSP) as the payload of a bootc image: a spike, not a published
+# image. See spikes/android/README.md.
+#
+#   docker build -f spikes/android/Containerfile --target bootc \
+#       -t localhost/android:spike .
+#
+# The root filesystem is an unmodified AOSP userspace. Next to it sits a small
+# glibc /usr from Fedora carrying what bootc needs and Android lacks: the
+# kernel and its modules, an initramfs that mounts the composefs root and
+# hands over to Android's init, bootc itself, and systemd-boot's EFI binary.
+# Nothing in the image runs systemd.
+
+# The Android userspace: redroid's AOSP 14 build for x86_64, used here only as
+# a prebuilt generic AOSP root filesystem. It is never run as a container.
+ARG ANDROID=docker.io/redroid/redroid:14.0.0_64only-latest@sha256:0a611199ba2e0b5d60af39b3327a517f6407231f4352114ed3bd3cbfe2be69aa
+# Fedora's kernel, bootc and glibc. Not pinned: the factory's pinned base
+# digest is for the mirror the main build uses.
+ARG FEDORA_BOOTC=quay.io/fedora/fedora-bootc:45
+
+FROM ${ANDROID} AS android
+
+# --- bootc -------------------------------------------------------------------
+# Built from the release the Debian lane pins. Fedora 45 ships bootc 1.17.1,
+# which runs podman on every `bootc upgrade` and `bootc switch` (factory#329);
+# from 1.17.6 it doesn't, and podman is one more thing an Android root can't
+# reasonably carry. (/root is a dangling link in the bootc base, so cargo's
+# home goes elsewhere.)
+FROM ${FEDORA_BOOTC} AS bootc-build
+ARG BOOTC_VERSION=v1.17.6
+RUN dnf -y install cargo rust git-core gcc make pkgconf-pkg-config \
+        openssl-devel ostree-devel glib2-devel libzstd-devel
+RUN git clone --depth 1 --branch "${BOOTC_VERSION}" https://github.com/bootc-dev/bootc /src && \
+    cd /src && \
+    CARGO_HOME=/tmp/cargo cargo build --release --locked -p bootc -p bootc-initramfs-setup && \
+    install -D -m 0755 target/release/bootc /out/usr/bin/bootc && \
+    install -D -m 0755 target/release/bootc-initramfs-setup /out/usr/lib/bootc/initramfs-setup && \
+    rm -rf target /tmp/cargo && \
+    /out/usr/bin/bootc --version
+
+# --- the Linux side: kernel, initramfs, bootc ---------------------------------
+# Also the image `bootc install` runs from (install.sh), since the Android
+# root has no partitioning or mkfs tools bootc can call.
+FROM ${FEDORA_BOOTC} AS linux
+ARG IMAGE_VERSION=spike
+COPY --from=bootc-build /out/ /
+COPY spikes/android /ctx
+RUN IMAGE_VERSION="${IMAGE_VERSION}" /ctx/build-linux.sh
+
+# --- the image ----------------------------------------------------------------
+FROM android AS bootc
+COPY --from=linux /out/ /
+RUN --mount=type=bind,from=linux,source=/usr/sbin/busybox,target=/.bb/busybox \
+    --mount=type=bind,from=linux,source=/ctx/fix-etc.sh,target=/.bb/fix-etc.sh \
+    ["/.bb/busybox", "sh", "/.bb/fix-etc.sh"]
+LABEL containers.bootc=1

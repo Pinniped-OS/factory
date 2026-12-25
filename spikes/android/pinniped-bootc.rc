@@ -1,0 +1,4 @@
+# Android init's side of bootc. On the other seals systemd runs
+# bootc-finalize-staged.service at shutdown; here init does.
+on shutdown
+    exec - root root -- /usr/bin/pinniped-bootc composefs-finalize-staged

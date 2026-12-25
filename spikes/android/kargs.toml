@@ -1,0 +1,15 @@
+# Kernel arguments for the Android spike.
+#
+# selinux=0: this AOSP build is redroid's, which runs without SELinux. With
+# Fedora's kernel enforcing nothing until a policy loads, turning it off is
+# the same as a host that has no SELinux at all.
+# androidboot.*: redroid's device properties. Software rendering, and memfd
+# where ashmem used to be (mainline has no ashmem).
+kargs = [
+    "console=ttyS0,115200n8",
+    "selinux=0",
+    "qemu=1",
+    "androidboot.hardware=redroid",
+    "androidboot.redroid_gpu_mode=guest",
+    "androidboot.use_memfd=true",
+]

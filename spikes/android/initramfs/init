@@ -1,0 +1,90 @@
+#!/bin/sh
+# The Android spike's initramfs: mount the disk, let bootc's root setup put
+# the composefs image at /sysroot, then start Android's init as PID 1.
+export PATH=/bin:/usr/bin
+
+mount -t proc proc /proc
+mount -t sysfs sysfs /sys
+mount -t devtmpfs devtmpfs /dev
+mount -t tmpfs -o mode=0755 tmpfs /run
+
+log() { echo "pinniped-initramfs: $*" > /dev/kmsg; }
+die() {
+    log "FAILED: $*"
+    echo "pinniped-initramfs: FAILED: $*"
+    exec sh
+}
+
+while read -r m; do
+    modprobe -q "${m}" || log "could not load ${m}"
+done < /etc/modules
+
+root=""
+args=""
+for a in $(cat /proc/cmdline); do
+    case "${a}" in
+        root=*) root="${a#root=}" ;;
+        # Android's init takes its boot properties as arguments too.
+        androidboot.* | qemu=*) args="${args} ${a}" ;;
+    esac
+done
+# A generic bootc image has no root= argument: the root partition is found by
+# its GPT type, as the Discoverable Partitions Specification says and as
+# systemd's gpt-auto generator does on the other seals.
+root_type=4f68bce3-e8cd-4db1-96e7-fbcaf984b709 # Linux root (x86-64)
+find_root() {
+    case "${root}" in
+        UUID=* | LABEL=*) findfs "${root}" 2> /dev/null ;;
+        /dev/*) [ -b "${root}" ] && echo "${root}" ;;
+        "")
+            for p in /sys/class/block/*/partition; do
+                [ -e "${p}" ] || continue
+                d="/dev/$(basename "$(dirname "${p}")")"
+                if [ "$(blkid -p -o value -s PART_ENTRY_TYPE "${d}" 2> /dev/null)" = "${root_type}" ]; then
+                    echo "${d}"
+                    return
+                fi
+            done
+            ;;
+    esac
+}
+dev=""
+for _ in $(seq 1 100); do
+    dev="$(find_root)"
+    [ -n "${dev}" ] && break
+    sleep 0.1
+done
+[ -n "${dev}" ] || die "no root partition (root=${root:-by GPT type})"
+mount "${dev}" /sysroot || die "could not mount ${dev}"
+log "mounted ${dev}, running bootc's root setup"
+
+# Leaves the composefs image at /sysroot, the disk at /sysroot/sysroot and
+# the deployment's /var at /sysroot/var.
+/usr/lib/bootc/initramfs-setup || die "bootc's root setup failed"
+
+# Android's writable state lives in bootc's /var, so it survives updates and
+# rollbacks the way /var and /home do on the other seals.
+mkdir -p /sysroot/var/lib/android/data /sysroot/var/lib/android/cache /sysroot/var/lib/android/metadata
+mount --bind /sysroot/var/lib/android/data /sysroot/data || die "could not mount /data"
+mount --bind /sysroot/var/lib/android/cache /sysroot/cache
+mount --bind /sysroot/var/lib/android/metadata /sysroot/metadata
+
+# A static address on QEMU's user network, so adb can reach the guest.
+if ip link show eth0 > /dev/null 2>&1; then
+    ip link set eth0 up
+    ip addr add 10.0.2.15/24 dev eth0
+    ip route add default via 10.0.2.2
+fi
+
+# bootc tells systemd-boot from GRUB by an EFI variable. systemd mounts
+# efivarfs on the other seals; Android's init doesn't.
+[ -d /sys/firmware/efi/efivars ] && mount -t efivarfs efivarfs /sys/firmware/efi/efivars
+
+mount --move /run /sysroot/run
+mount -t tmpfs tmpfs /sysroot/tmp
+mount --move /dev /sysroot/dev
+mount --move /sys /sysroot/sys
+mount --move /proc /sysroot/proc
+
+# shellcheck disable=SC2086
+exec switch_root /sysroot /init ${args}
