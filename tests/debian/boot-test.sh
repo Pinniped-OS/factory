@@ -33,8 +33,12 @@
 # an emergency shell, a firmware that finds nothing to boot, or no login
 # within BOOT_TIMEOUT seconds (TCG is slow). PRETTY_NAME is the image's name
 # in os-release (default Monk). WANT_UNIT names a unit systemd must also report
-# started on the console, such as a graphical image's login screen. The disk is opened with
-# snapshot=on, so a boot never changes it and each boot sees the install.
+# started on the console, such as a graphical image's login screen. With
+# WANT_FRAME=1 the machine also gets a display (virtio-gpu) and, once that
+# unit has started, its screen must show more than a text console does: the
+# login screen drew (screen.py; the frame is kept beside the log as .ppm).
+# The disk is opened with snapshot=on, so a boot never changes it and each
+# boot sees the install.
 set -euo pipefail
 
 DISK="${1:?disk image}"
@@ -42,6 +46,11 @@ LOG="${2:-boot.log}"
 ARCH="${ARCH:?ARCH must be amd64, arm64 or armhf}"
 BOOT_TIMEOUT="${BOOT_TIMEOUT:-1500}"
 POLL="${POLL:-10}"
+WANT_FRAME="${WANT_FRAME:-0}"
+FRAME="${LOG%.log}.ppm"
+# A console on the framebuffer has two or three colours.
+FRAME_COLOURS="${FRAME_COLOURS:-16}"
+here="$(cd "$(dirname "$0")" && pwd)"
 FIRMWARE="${FIRMWARE:-auto}"
 UBOOT="${UBOOT_BIN:-/usr/lib/u-boot/qemu_arm/u-boot.bin}"
 
@@ -137,6 +146,13 @@ case "${FIRMWARE}" in
         firmware_name="U-Boot's EFI (${UBOOT})"
         ;;
 esac
+display_args=(-display none)
+if [[ "${WANT_FRAME}" == 1 ]]; then
+    [[ "${ARCH}" != armhf ]] || { echo "::error::WANT_FRAME is for amd64 and arm64"; exit 1; }
+    # -display none keeps the display device and shows it nowhere: QMP's
+    # screendump reads it.
+    display_args+=(-vga none -device virtio-gpu-pci -qmp "unix:${work}/qmp.sock,server=on,wait=off")
+fi
 echo "::notice::Booting ${DISK} (${ARCH}) with ${firmware_name}"
 : > "${LOG}"
 
@@ -147,7 +163,7 @@ echo "::notice::Booting ${DISK} (${ARCH}) with ${firmware_name}"
     -device "${disk_device},drive=hd0" \
     -netdev user,id=net0 -device "${net_device},netdev=net0" \
     -device "${rng_device}" \
-    -display none -serial "file:${LOG}" -monitor none \
+    "${display_args[@]}" -serial "file:${LOG}" -monitor none \
     -no-reboot &
 qemu=$!
 trap 'kill "${qemu}" 2>/dev/null || true; rm -rf "${work}"' EXIT
@@ -206,6 +222,20 @@ if [[ -n "${WANT_UNIT:-}" ]]; then
     while ! grep -a -q -E "Started .*${WANT_UNIT//./\\.}" "${LOG}"; do
         ((SECONDS < deadline)) || fail "${WANT_UNIT} didn't start"
         kill -0 "${qemu}" 2>/dev/null || fail "QEMU exited before ${WANT_UNIT} started"
+        sleep "${POLL}"
+    done
+fi
+if [[ "${WANT_FRAME}" == 1 ]]; then
+    # The login screen draws some time after its service starts.
+    shot=
+    while :; do
+        if shot="$(python3 "${here}/screen.py" "${work}/qmp.sock" "${FRAME}" 2>&1)" &&
+            [[ "${shot}" =~ ^[0-9]+x[0-9]+\ ([0-9]+)$ ]] && ((BASH_REMATCH[1] > FRAME_COLOURS)); then
+            echo "The screen shows ${shot% *} with ${shot#* } colours sampled"
+            break
+        fi
+        ((SECONDS < deadline)) || fail "The login screen drew nothing: the screen shows '${shot}', want more than ${FRAME_COLOURS} colours"
+        kill -0 "${qemu}" 2>/dev/null || fail "QEMU exited before the login screen drew"
         sleep "${POLL}"
     done
 fi
