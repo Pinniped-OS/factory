@@ -64,6 +64,7 @@ import os
 import re
 import shutil
 import sys
+import zlib
 from pathlib import Path
 
 PROG = "lk2nd-sync"
@@ -373,8 +374,11 @@ def kernel_load_size(path):
     if magic == b"\x1f\x8b":
         # lk2nd decompresses gzip kernels (is_gzip_package). The gzip
         # trailer holds the size mod 2**32, which is enough here.
-        with gzip.open(path, "rb") as stream:
-            size = sum(len(block) for block in iter(lambda: stream.read(1 << 20), b""))
+        try:
+            with gzip.open(path, "rb") as stream:
+                size = sum(len(block) for block in iter(lambda: stream.read(1 << 20), b""))
+        except (gzip.BadGzipFile, EOFError, zlib.error) as error:
+            raise Refuse(f"{path.name}: starts like a gzip kernel but does not decompress ({error})")
     # lk2nd rounds the loaded size up: ((ret >> 4) + 1) << 4.
     return ((size >> 4) + 1) << 4
 
