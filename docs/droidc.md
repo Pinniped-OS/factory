@@ -11,6 +11,7 @@ The droidc overlay tunes Pinniped OS images to run under
 | `ghcr.io/pinniped-os/monk:45-droidc` | Monk | none, terminal only | any |
 | `ghcr.io/pinniped-os/harbor:45-droidc` | Harbor (GNOME) | GNOME Shell, headless, through droidc's ScreenCast bridge | tablet, desktop |
 | `ghcr.io/pinniped-os/hooded:45-droidc` | Hooded (Phosh) | Phosh, nested in Selkie's compositor | phone |
+| `ghcr.io/pinniped-os/ribbon:45-droidc` | Ribbon (GNOME Mobile) | GNOME Mobile's Shell, headless, through droidc's ScreenCast bridge | phone, tablet |
 
 Adding another base is one entry in `images.toml` with `platform = "droidc"`.
 
@@ -30,7 +31,7 @@ Adding another base is one entry in `images.toml` with `platform = "droidc"`.
 - **A session droidc can start.** droidc reads `/usr/share/wayland-sessions`
   and its `X-Droidc-*` keys (droidc's docs/design-mvp.md, "Graphical
   session"). Phosh runs nested as shipped, so Hooded needs nothing. GNOME
-  Shell has no nested mode, so on Harbor the overlay adds
+  Shell has no nested mode, so on Harbor and Ribbon the overlay adds
   `X-Droidc-Renderer=screencast`, `X-Droidc-Exec=gnome-shell --headless`
   and `X-Droidc-Services=pipewire;wireplumber;pipewire-pulse` to
   `gnome.desktop`, and installs what the bridge needs: PipeWire,
@@ -76,7 +77,7 @@ Adding another base is one entry in `images.toml` with `platform = "droidc"`.
 - **`BROWSER=/usr/libexec/pinniped-os/droidc-browser`** when `/usr/bin/droidc`
   is there, so sign-in links from terminal programs open in Android's
   browser.
-- **GNOME defaults on Harbor-droidc**, in the `pinniped-droidc` dconf
+- **GNOME defaults on Harbor-droidc and Ribbon-droidc**, in the `pinniped-droidc` dconf
   database. GNOME's touch keyboard stays hidden (the
   `pinniped-droidc-no-osk@pinniped-os` extension, with
   `screen-keyboard-enabled` off), because Android shows its own keyboard

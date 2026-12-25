@@ -11,9 +11,10 @@
 #   phosh-session (0.57) sets WLR_BACKENDS=drm,libinput when it is unset, and
 #   phoc then finds no GPU and exits. So droidc's command for it sets
 #   WLR_BACKENDS=wayland.
-# - Harbor's GNOME Shell has no nested mode, so it runs headless and droidc's
-#   bridge shows it through Mutter's ScreenCast API. That needs PipeWire,
-#   WirePlumber, gst-launch-1.0 with the PipeWire plugin, and pw-link.
+# - GNOME Shell (Harbor, and Ribbon's mobile build of it) has no nested mode,
+#   so it runs headless and droidc's bridge shows it through Mutter's
+#   ScreenCast API. That needs PipeWire, WirePlumber, gst-launch-1.0 with the
+#   PipeWire plugin, and pw-link.
 set -euo pipefail
 
 sessions=/usr/share/wayland-sessions
@@ -58,12 +59,14 @@ elif rpm -q gnome-shell >/dev/null 2>&1; then
         ls "${sessions}" >&2 || true
         exit 1
     fi
+    form_factors='tablet;desktop'
+    [[ "${IMAGE_NAME}" != ribbon ]] || form_factors='phone;tablet'
     sed -i '/^X-Droidc-/d' "${entry}"
-    cat >>"${entry}" <<'KEYS'
+    cat >>"${entry}" <<KEYS
 X-Droidc-Renderer=screencast
 X-Droidc-Exec=gnome-shell --headless
 X-Droidc-Services=pipewire;wireplumber;pipewire-pulse
-X-Droidc-FormFactors=tablet;desktop
+X-Droidc-FormFactors=${form_factors}
 KEYS
     echo "GNOME session for droidc:"
     cat "${entry}"
