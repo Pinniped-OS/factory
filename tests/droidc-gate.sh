@@ -276,6 +276,16 @@ GUEST
   echo "$OUT" | grep -v 'qml:[0-9]*: TypeError: Cannot read property' | tail -n 150
   grep -q '^shell up: ' <<<"$OUT" || { echo "== compositor.log (tail)"; tail -n 5 "$WORK/compositor.log"; fail "the session did not start"; }
   grep -q '^supervise exited 0$' <<<"$OUT" || fail "supervise did not exit cleanly"
+  # A shell that is up at the end can still have been taken down and started
+  # again on the way: systemd restarts a unit along with one it Requires, and
+  # stops it for good once that one runs out of restarts (factory#179).
+  shell_unit="$(sed -n 's/^shell up: //p' <<<"$OUT" | head -n 1).service"
+  if grep -E "systemd \\[[^]]*\\]: Stopping ${shell_unit//./\\.}( |\$)" <<<"$OUT"; then
+    fail "systemd stopped ${shell_unit} while the session was starting"
+  fi
+  if grep -E 'systemd \[[^]]*\]: [A-Za-z0-9@_.-]+\.service: Main process exited, code=dumped' <<<"$OUT" | sort | uniq -c; then
+    fail "a unit of the session crashed"
+  fi
   # A desktop is more than a flat colour, and fills the phone's screen.
   grep '^{' "$WORK/compositor.log" \
     | jq -es 'any(.[]; .frame != null and .frame.width == 1080 and .frame.height == 2340 and .frame.sampled_colors > 16)' >/dev/null \
