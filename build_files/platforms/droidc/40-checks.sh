@@ -57,6 +57,10 @@ elif rpm -q gnome-shell >/dev/null 2>&1; then
         || fail "GNOME session has no droidc keys"
     grep -qs '^X-Droidc-Services=.*pipewire-pulse' /usr/share/wayland-sessions/gnome.desktop \
         || fail "GNOME session doesn't start pipewire-pulse"
+    if [[ "${IMAGE_NAME}" == ribbon ]]; then
+        grep -qx 'X-Droidc-FormFactors=phone;tablet' /usr/share/wayland-sessions/gnome.desktop \
+            || fail "GNOME Mobile isn't offered on phones"
+    fi
     for tool in gst-launch-1.0 pw-link pipewire pipewire-pulse wireplumber; do
         command -v "${tool}" >/dev/null || fail "${tool} is missing (droidc's screencast bridge needs it)"
     done

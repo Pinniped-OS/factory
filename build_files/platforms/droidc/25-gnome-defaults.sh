@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# droidc overlay: desktop defaults, plus GNOME settings for Harbor-droidc.
+# droidc overlay: desktop defaults, plus GNOME settings for Harbor and Ribbon.
 #
 # - Locking (#72): Android owns locking and screen-off. The guest has no
 #   password with which to unlock Phosh, so disable locking and idling.
