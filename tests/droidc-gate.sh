@@ -575,6 +575,8 @@ J apps | jq '.data' >"$WORK/apps.json"
 jq -r '.apps[] | "\(.id)\t\(.name)"' "$WORK/apps.json" | head -n 60
 mapfile -t CANDIDATES < <(python3 "$HERE/selkie.py" apps "$WORK/apps.json" "${APPS[@]}")
 CANDIDATES=("${CANDIDATES[@]:0:3}")
+# Selkie opens an app that needs its desktop only inside the session: that one
+# is tried there alone. At least two must open on their own (checked below).
 OPENED=0
 TRIED=0
 for c in "${CANDIDATES[@]}"; do
@@ -582,7 +584,11 @@ for c in "${CANDIDATES[@]}"; do
   stem=${id%.desktop}
   echo "-- $id: $(jq -c '{argv, alone, unavailable, dbus, wm_class, icon}' <<<"$c")"
   if [[ "$(jq -r .alone <<<"$c")" != true ]]; then
-    problem "$id: Selkie's Apps tab can't open it on its own$(jq -r '.unavailable // empty | " (droidc: \(.))"' <<<"$c")"
+    if [[ -n "$(jq -r '.unavailable // empty' <<<"$c")" ]]; then
+      problem "$id: droidc says it can't start ($(jq -r .unavailable <<<"$c"))"
+    else
+      echo "$id needs its desktop, so Selkie opens it only in the session"
+    fi
     continue
   fi
   icon=$(jq -r '.icon // empty' <<<"$c")
@@ -630,7 +636,7 @@ for c in "${CANDIDATES[@]}"; do
   comp_stop
 done
 echo "opened $OPENED of $TRIED apps"
-[[ $TRIED -ge 2 ]] || problem "only $TRIED of ${APPS[*]} are in the image for Selkie's Apps tab"
+[[ $TRIED -ge 2 ]] || problem "only $TRIED of ${APPS[*]} are in the image and open on their own in Selkie's Apps tab"
 
 # --- The graphical session, as Selkie starts it
 # phosh_checks: what a phone user would hit in Phosh under Selkie, from the
