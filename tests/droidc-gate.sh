@@ -270,6 +270,13 @@ GUEST
     done
   done < <(grep -oE 'systemd \[[^]]*\]: (Stopping |Stopped )?[A-Za-z0-9@_.-]+\.service(: (Failed with result|Scheduled restart))?' <<<"$OUT" \
     | grep -E 'Stopping |Stopped |Failed with|Scheduled restart' | grep -oE '[A-Za-z0-9@_.-]+\.service' | sort -u | head -n 12)
+  # A message logged hundreds of times, and which renderer the shell and its
+  # clients ended up with, are also lost to the tail.
+  section "messages repeated in the whole session output (five times or more)"
+  sed -E 's/0x[0-9a-f]+/0x…/g' <<<"$OUT" | sort | uniq -c | sort -rn | awk '$1 >= 5' | head -n 30 | cut -c1-320 || true
+  section "rendering (whole session output, counted)"
+  grep -iE 'MESA|ZINK|EGL|llvmpipe|softpipe|lavapipe|swrast|pixman|OpenGL|GL_(RENDERER|VENDOR|VERSION)|renderer|graphics platform|mir::graphics|wl_drm|dmabuf' <<<"$OUT" \
+    | sed -E 's/0x[0-9a-f]+/0x…/g' | sort | uniq -c | sort -rn | head -n 40 | cut -c1-320 || true
   section "session output (tail)"
   # Lomiri's menus log the same QML TypeError hundreds of times; it would
   # push why a shell left out of the lines shown.
