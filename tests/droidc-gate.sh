@@ -851,6 +851,13 @@ sleep 5
 shot session-end || problem "the session showed no last frame"
 if blank session-end; then problem "the session ended up blank ($(cat "$WORK/session-end.json"))"; fi
 alive session || { tail_log session 150; problem "the $SID session exited while its apps opened"; }
-pgrep -u "$U" -x "$SHELL_PROC" >/dev/null || problem "$SHELL_PROC exited while the apps opened"
+if ! pgrep -u "$U" -x "$SHELL_PROC" >/dev/null; then
+  # Why it left: its own lines in the keeper's journal and the session's log,
+  # past Lomiri's repeated QML warnings.
+  echo "== $SHELL_PROC's last lines"
+  grep -ahE "$SHELL_PROC|[Ss]egmentation|[Aa]bort|core dump|signal|exited|[Ff]atal|terminate" "$WORK/keeper.log" "$WORK/session.log" 2>/dev/null |
+    grep -avE 'qml:[0-9]*: TypeError|Failed to get properties' | cut -c1-240 | tail -n 60 || true
+  problem "$SHELL_PROC exited while the apps opened"
+fi
 [[ ${#PROBLEMS[@]} -eq 0 ]] || tail_log session 80
 finish
