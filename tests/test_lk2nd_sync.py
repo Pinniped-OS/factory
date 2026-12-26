@@ -29,6 +29,7 @@ Fixture sources (read at these commits):
 
 import importlib.machinery
 import importlib.util
+import gzip
 import io
 import os
 import shutil
@@ -354,6 +355,18 @@ class Composefs(Case):
         self.assertIn("only", self.log)
         self.assertEqual(self.run_sync(window="4M"), 0, self.log)
         self.assertEqual(self.run_sync(window="4M", headroom="2M"), 1)
+
+    def test_a_kernel_with_gzip_magic_that_is_not_gzip_is_refused(self):
+        # What a random fixture kernel hit once in CI: the two magic bytes
+        # and then nothing gzip can read.
+        with tempfile.TemporaryDirectory() as tmp:
+            kernel = Path(tmp) / "vmlinuz"
+            kernel.write_bytes(b"\x1f\x8b" + bytes(64))
+            with self.assertRaises(sync.Refuse) as raised:
+                sync.kernel_load_size(kernel)
+            self.assertIn("does not decompress", str(raised.exception))
+            kernel.write_bytes(gzip.compress(bytes(100)))
+            self.assertEqual(sync.kernel_load_size(kernel), 112)
 
     def test_interrupted_run_keeps_the_old_entry_and_finishes_next_time(self):
         self.composefs(A, booted=True)

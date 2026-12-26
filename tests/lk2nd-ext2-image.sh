@@ -91,7 +91,9 @@ deployment() {
     local digest=$1 tree k
     k=$(kver "${digest}")
     mkdir -p "${bls}/bootc_composefs-${digest}"
-    head -c 3145728 /dev/urandom > "${work}/vmlinuz-${k}"
+    # A fixed first block: random bytes start with gzip's magic once in
+    # 65536 files, and lk2nd-sync then reads the kernel as a gzip one.
+    { head -c 4096 /dev/zero; head -c 3141632 /dev/urandom; } > "${work}/vmlinuz-${k}"
     head -c 5242880 /dev/urandom > "${work}/initrd-${k}"
     cp "${work}/vmlinuz-${k}" "${bls}/bootc_composefs-${digest}/vmlinuz"
     cp "${work}/initrd-${k}" "${bls}/bootc_composefs-${digest}/initrd"
