@@ -133,8 +133,9 @@ grep -q 'colours sampled' "${work}/out" || { echo "FAIL: no report of what the s
 [[ -s "${work}/boot.ppm" ]] || { echo "FAIL: the frame isn't kept beside the log"; failures=$((failures + 1)); }
 # The diagnostic unit reaches systemd as SMBIOS credentials, and is a unit systemd can parse a command from.
 unit="$(sed -n 's/^type=11,value=io\.systemd\.credential\.binary:systemd\.extra-unit\.boot-test-diag\.service=//p' "${work}/args" | base64 -d)"
-grep -q '^ExecStart=/bin/sh -c ' <<<"${unit}" || { echo "FAIL: WANT_FRAME passes no diagnostic unit"; failures=$((failures + 1)); }
-if grep -E '(^|[^$])\$[a-z]' <<<"${unit}"; then echo "FAIL: a shell variable systemd would expand itself"; failures=$((failures + 1)); fi
+grep -qx 'ExecStart=/bin/sh /run/credentials/@system/boot-test-diag.sh' <<<"${unit}" || { echo "FAIL: WANT_FRAME passes no diagnostic unit"; failures=$((failures + 1)); }
+sed -n 's/^type=11,value=io\.systemd\.credential\.binary:boot-test-diag\.sh=//p' "${work}/args" | base64 -d > "${work}/diag.sh"
+sh -n "${work}/diag.sh" && grep -q '== boot-test: end ==' "${work}/diag.sh" || { echo "FAIL: the diagnostic script isn't a shell script that ends its report"; failures=$((failures + 1)); }
 sed -n 's/^type=11,value=io\.systemd\.credential\.binary:systemd\.unit-dropin\.graphical\.target=//p' "${work}/args" | base64 -d |
     grep -qx 'Wants=boot-test-diag.service' || { echo "FAIL: nothing starts the diagnostic unit"; failures=$((failures + 1)); }
 run "a screen still on the text console fails" fail pflash "${weddell[@]}" WANT_FRAME=1 FAKE_SCREEN=console BOOT_TIMEOUT=3
