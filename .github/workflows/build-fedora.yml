@@ -143,24 +143,30 @@ jobs:
           name: droidc-${{ matrix.arch }}
           path: ${{ runner.temp }}/droidc
 
-      # factory#45: droidc unpacks the tag, a terminal session must find brew,
-      # $BROWSER and the dev tools, and its session, if it has one, must start.
+      # factory#45: start the tag the way Selkie does (docs/droidc-gate.md):
+      # its user and guest files, a terminal with a real brew install, each app
+      # on its own and in the session Selkie picks, shown by Selkie's own
+      # compositor built for Linux, with its frames read back.
       - name: Start the tag under droidc
         if: env.GATE == 'true'
         env:
           REF: localhost:5000/${{ matrix.image }}:${{ matrix.tag }}
           SESSION: ${{ matrix.session }}
+          IMAGE: ${{ matrix.id }}
           GATE_UNSIGNED: "1"
           GATE_WORK: ${{ runner.temp }}/gate
         run: |
           chmod +x "${RUNNER_TEMP}/droidc/droidc" "${RUNNER_TEMP}/droidc/selkie-compositor"
-          tests/droidc-gate.sh "${RUNNER_TEMP}/droidc/droidc" "${REF}" "${SESSION}"
+          tests/droidc-gate.sh "${RUNNER_TEMP}/droidc/droidc" "${REF}" "${SESSION}" "${IMAGE}"
 
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: always() && env.GATE == 'true'
         with:
           name: droidc-gate-${{ matrix.id }}--${{ matrix.arch }}
-          path: ${{ runner.temp }}/gate/*.log
+          path: |
+            ${{ runner.temp }}/gate/*.log
+            ${{ runner.temp }}/gate/*.png
+            ${{ runner.temp }}/gate/*.json
           if-no-files-found: ignore
           retention-days: 7
 
