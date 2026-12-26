@@ -30,11 +30,14 @@ udevadm control --exit
 
 root=""
 args=""
+shell=""
 for a in $(cat /proc/cmdline); do
     case "${a}" in
         root=*) root="${a#root=}" ;;
-        # Android's init takes its boot properties as arguments too.
+        # redroid's init takes its boot properties as arguments too.
         androidboot.* | qemu=*) args="${args} ${a}" ;;
+        # For debugging: a shell in the initramfs, before Android's init.
+        pinniped.shell) shell=1 ;;
     esac
 done
 # A generic bootc image has no root= argument: the root partition is found by
@@ -71,12 +74,66 @@ log "mounted ${dev}, running bootc's root setup"
 # the deployment's /var at /sysroot/var.
 /usr/lib/bootc/initramfs-setup || die "bootc's root setup failed"
 
+# What differs between Android payloads (build-linux.sh).
+LOAD_POLICY=no
+DATA=bind
+FIRST_STAGE=android
+ETC=android
+[ -f /sysroot/usr/lib/pinniped/android.conf ] && . /sysroot/usr/lib/pinniped/android.conf
+
 # Android's writable state lives in bootc's /var, so it survives updates and
 # rollbacks the way /var and /home do on the other seals.
-mkdir -p /sysroot/var/lib/android/data /sysroot/var/lib/android/cache /sysroot/var/lib/android/metadata
-mount --bind /sysroot/var/lib/android/data /sysroot/data || die "could not mount /data"
-mount --bind /sysroot/var/lib/android/cache /sysroot/cache
-mount --bind /sysroot/var/lib/android/metadata /sysroot/metadata
+state=/sysroot/var/lib/android
+mkdir -p "${state}/data" "${state}/cache" "${state}/metadata"
+if [ "${DATA}" = image ]; then
+    # Android's A/B boot control keeps its slot state in a `misc` partition.
+    # bootc keeps its own, on the ESP, and there is no such partition here,
+    # so the HAL gets a file to write to. First, so that it is loop0, which
+    # is what the fstab and the device's file contexts name.
+    [ -f "${state}/misc.img" ] || truncate -s 4M "${state}/misc.img"
+    losetup -f "${state}/misc.img" || die "could not set up misc"
+    # /data as a filesystem of its own, in a file: Android's storage code
+    # wants case folding and project quotas of it, which the root filesystem
+    # bootc made doesn't have. Sparse, so its size is only a ceiling.
+    if [ ! -f "${state}/userdata.img" ]; then
+        truncate -s 16G "${state}/userdata.img.new"
+        mke2fs -q -t ext4 -O casefold,project,quota,encrypt,verity -E quotatype=usrquota:grpquota:prjquota \
+            -L userdata "${state}/userdata.img.new" || die "could not make /data"
+        mv "${state}/userdata.img.new" "${state}/userdata.img"
+        log "made a new /data"
+    fi
+    mount -t ext4 -o loop,noatime,nosuid,nodev "${state}/userdata.img" /sysroot/data || die "could not mount /data"
+else
+    mount --bind "${state}/data" /sysroot/data || die "could not mount /data"
+    mount --bind "${state}/cache" /sysroot/cache
+fi
+mount --bind "${state}/metadata" /sysroot/metadata
+
+# /etc. bootc's composefs backend needs it to be a directory in the image,
+# and the image has one, of links into /system/etc (fix-etc.sh). Android ships
+# a symlink to /system/etc and depends on it both ways: some of its code
+# refuses to read a file there that is itself a link, and some resolves a
+# path under /etc and checks that it lands in /system/etc. So the root
+# Android gets is the composefs image with one more read-only layer on top,
+# which holds nothing but that symlink. The image as bootc made it stays
+# mounted at image-root, where pinniped-bootc runs bootc.
+if [ "${ETC}" = symlink ]; then
+    mkdir -p /run/etc-top /run/image
+    mount -t erofs -o ro,loop /usr/lib/pinniped/etc-top.erofs /run/etc-top || die "could not mount the /etc layer"
+    mount --move /sysroot /run/image || die "could not move the image"
+    # Not under the source name "overlay": Android's init takes mounts of
+    # that name for its own and tries to make them again.
+    mount -t overlay -o ro,lowerdir=/run/etc-top:/run/image pinniped-root /sysroot || die "could not mount the root"
+    while :; do
+        m=""
+        while read -r _ _ _ _ mp _; do
+            case "${mp}" in /run/image/*) m="${mp}"; break ;; esac
+        done < /proc/self/mountinfo
+        [ -n "${m}" ] || break
+        mount --move "${m}" "/sysroot${m#/run/image}" || die "could not move ${m}"
+    done
+    mount --bind /run/image /sysroot/usr/lib/pinniped/image-root
+fi
 
 # A static address on QEMU's user network, so adb can reach the guest.
 if ip link show eth0 > /dev/null 2>&1; then
@@ -89,16 +146,18 @@ fi
 # efivarfs on the other seals; Android's init doesn't.
 [ -d /sys/firmware/efi/efivars ] && mount -t efivarfs efivarfs /sys/firmware/efi/efivars
 
-# SELinux. When the image carries a policy store (fix-etc.sh), load its
-# binary policy here, the way Android's init would between its two stages:
-# from then on the kernel labels every process by the file it runs, and
-# Android's init comes up in its own domain. The whole policy has to go to
-# the kernel in one write.
+# SELinux. Stock Android loads its policy itself, between its init's first
+# and second stage, and nothing is done here. For a payload whose init
+# doesn't (LOAD_POLICY=yes), load the binary policy from the image's policy
+# store here: from then on the kernel labels every process by the file it
+# runs, and Android's init comes up in its own domain. The whole policy has
+# to go to the kernel in one write.
 enforce=""
 policy=""
 for p in /sysroot/etc/selinux/*/policy/policy.*; do
     [ -f "${p}" ] && policy="${p}"
 done
+[ "${LOAD_POLICY}" = yes ] || policy=""
 if [ -n "${policy}" ] && mount -t selinuxfs selinuxfs /sys/fs/selinux 2> /dev/null; then
     dd if="${policy}" of=/sys/fs/selinux/load bs=16M 2> /dev/null || die "could not load ${policy}"
     if grep -q 'androidboot.selinux=permissive' /proc/cmdline; then
@@ -111,11 +170,55 @@ fi
 
 mount --move /run /sysroot/run
 mount -t tmpfs tmpfs /sysroot/tmp
-mount --move /dev /sysroot/dev
 mount --move /sys /sysroot/sys
-mount --move /proc /sysroot/proc
 
-[ -z "${enforce}" ] || echo 1 > /sysroot/sys/fs/selinux/enforce
+if [ "${FIRST_STAGE}" = android ]; then
+    # The payload's /init is a whole Android init, first stage included
+    # (redroid's, which also reads its boot properties from its arguments).
+    mount --move /dev /sysroot/dev
+    mount --move /proc /sysroot/proc
+    [ -z "${enforce}" ] || echo 1 > /sysroot/sys/fs/selinux/enforce
+    [ -z "${shell}" ] || sh
+    # shellcheck disable=SC2086
+    exec switch_root /sysroot /init ${args}
+fi
 
-# shellcheck disable=SC2086
-exec switch_root /sysroot /init ${args}
+# Stock Android. Its first-stage init is a separate program in Android's own
+# ramdisk, whose job is the one this initramfs has just done: find and mount
+# the system. The init on the system image only does what comes after. So
+# leave the system the way the first stage would (a fresh /dev with a handful
+# of nodes, /proc, selinuxfs and three small tmpfs mounts) and start init at
+# its next step, where it loads the SELinux policy and then runs itself again
+# as the second stage.
+mount -t selinuxfs selinuxfs /sysroot/sys/fs/selinux
+mount -t proc -o hidepid=2,gid=3009 proc /sysroot/proc
+chmod 0440 /sysroot/proc/cmdline
+[ -e /sysroot/proc/bootconfig ] && chmod 0440 /sysroot/proc/bootconfig
+mount -t tmpfs -o mode=0755,nosuid tmpfs /sysroot/dev
+mkdir -m 0755 /sysroot/dev/pts /sysroot/dev/socket /sysroot/dev/dm-user
+mount -t devpts devpts /sysroot/dev/pts
+mknod -m 0600 /sysroot/dev/kmsg c 1 11
+mknod -m 0622 /sysroot/dev/kmsg_debug c 1 11
+mknod -m 0666 /sysroot/dev/random c 1 8
+mknod -m 0666 /sysroot/dev/urandom c 1 9
+mknod -m 0666 /sysroot/dev/ptmx c 5 2
+mknod -m 0666 /sysroot/dev/null c 1 3
+mount -t tmpfs -o mode=0755,uid=0,gid=1000,nosuid,nodev,noexec tmpfs /sysroot/mnt
+mkdir -m 0755 /sysroot/mnt/vendor /sysroot/mnt/product
+for d in debug_ramdisk second_stage_resources; do
+    [ -d "/sysroot/${d}" ] && mount -t tmpfs -o mode=0755,nosuid,nodev,noexec tmpfs "/sysroot/${d}"
+done
+
+[ -z "${shell}" ] || sh
+read -r up _ < /proc/uptime
+umount /proc
+umount -l /dev
+# The environment the first stage leaves: bionic's default PATH, and when it
+# started, in nanoseconds, for Android's boot timing.
+for v in $(export -p | sed -n 's/^export \([A-Za-z_0-9]*\)=.*/\1/p'); do
+    unset "${v}"
+done
+PATH=/product/bin:/apex/com.android.runtime/bin:/apex/com.android.art/bin:/system_ext/bin:/system/bin:/system/xbin:/odm/bin:/vendor/bin:/vendor/xbin \
+    FIRST_STAGE_STARTED_AT="${up%.*}${up#*.}0000000" \
+    exec /bin/busybox switch_root /sysroot /system/bin/init selinux_setup \
+    < /sysroot/dev/null > /sysroot/dev/kmsg 2>&1

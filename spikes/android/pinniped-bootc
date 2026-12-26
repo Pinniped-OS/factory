@@ -4,15 +4,37 @@
 # bootc calls findmnt, lsblk, mount and others by name and needs util-linux's,
 # so the glibc /usr/bin goes ahead of Android's toybox on PATH.
 #
-# Android's init bind-mounts /system/etc over /etc. bootc compares the running
-# /etc with the image's to carry local changes into an update, and would see
-# every directory in it as a conflict: the image's /etc is a directory of
-# links (see fix-etc.sh). So bootc runs in a mount namespace of its own with
-# that mount taken off, where /etc is what the image shipped. Private
-# propagation keeps the unmount out of Android's namespace.
+# bootc compares the running /etc with the image's to carry local changes
+# into an update. The image's /etc is a directory of links into /system/etc
+# (see fix-etc.sh), and Android's is /system/etc itself, so bootc would see
+# every directory in it as a conflict. bootc therefore runs in a mount
+# namespace of its own, where /etc is what the image shipped. Private
+# propagation keeps that out of Android's namespace.
 export PATH="/usr/bin:${PATH}"
-if [ "$(id -u)" = 0 ]; then
-    exec /usr/bin/unshare --mount --propagation private /system/bin/sh -c \
-        '/usr/bin/umount -l /etc 2>/dev/null; exec /usr/bin/bootc "$@"' pinniped-bootc "$@"
+if [ "$(id -u)" != 0 ]; then
+    exec /usr/bin/bootc "$@"
 fi
-exec /usr/bin/bootc "$@"
+if [ -L /etc ]; then
+    # /etc is Android's symlink, put there by a layer the initramfs added
+    # over the image. The image without it is mounted at image-root: bootc
+    # runs with that as its root, and everything mounted on Android's root
+    # mounted on it too.
+    exec /usr/bin/unshare --mount --propagation private /system/bin/sh -c '
+        r=/usr/lib/pinniped/image-root
+        mounts="$(while read -r _ _ _ _ mp _; do
+            case "${mp}" in / | /*/* | /usr) ;; *) echo "${mp}" ;; esac
+        done < /proc/self/mountinfo)"
+        for mp in ${mounts}; do
+            # Android keeps block devices under /dev/block. bootc looks for
+            # them where the kernel names them, so it gets a devtmpfs.
+            if [ "${mp}" = /dev ]; then
+                /usr/bin/mount -t devtmpfs devtmpfs "${r}/dev" || exit 1
+                continue
+            fi
+            /usr/bin/mount --rbind "${mp}" "${r}${mp}" || exit 1
+        done
+        exec /system/bin/chroot "${r}" /usr/bin/bootc "$@"' pinniped-bootc "$@"
+fi
+# /etc is a mount of /system/etc that Android's init made. Take it off.
+exec /usr/bin/unshare --mount --propagation private /system/bin/sh -c \
+    '/usr/bin/umount -l /etc 2>/dev/null; exec /usr/bin/bootc "$@"' pinniped-bootc "$@"

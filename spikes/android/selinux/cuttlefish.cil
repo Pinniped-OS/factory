@@ -1,0 +1,10 @@
+; Additions to Android's policy for AOSP's Cuttlefish build on this spike,
+; beyond what composefs and bootc need (pinniped.cil). Compiled into the
+; image's policy by build-linux.sh.
+
+; The file that stands in for the misc partition is a loop device
+; (initramfs/init), and these two look at every loop device there is.
+(allow apexd misc_block_device (blk_file (read write open ioctl getattr)))
+(allow vold misc_block_device (blk_file (read open ioctl getattr)))
+(allowx apexd misc_block_device (ioctl blk_file (range 0x4c00 0x4cff)))
+(allowx vold misc_block_device (ioctl blk_file (range 0x4c00 0x4cff)))

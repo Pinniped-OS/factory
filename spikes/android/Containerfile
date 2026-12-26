@@ -10,8 +10,15 @@
 # hands over to Android's init, bootc itself, and systemd-boot's EFI binary.
 # Nothing in the image runs systemd.
 
-# The Android userspace: redroid's AOSP 14 build for x86_64, used here only as
-# a prebuilt generic AOSP root filesystem. It is never run as a container.
+# The Android userspace, as a root filesystem in an image. Two have been tried:
+#
+#   redroid     redroid's AOSP 14 build (the default below). Boots without
+#               device emulation, but its SELinux userspace is stubbed out.
+#   cuttlefish  AOSP's own Cuttlefish build, SELinux intact, imported from
+#               the partitions AOSP's CI publishes (import-cuttlefish.sh).
+#
+# PAYLOAD says which one ANDROID is. Neither is ever run as a container.
+ARG PAYLOAD=redroid
 ARG ANDROID=docker.io/redroid/redroid:14.0.0_64only-latest@sha256:0a611199ba2e0b5d60af39b3327a517f6407231f4352114ed3bd3cbfe2be69aa
 # Fedora's kernel, bootc and glibc. Not pinned: the factory's pinned base
 # digest is for the mirror the main build uses.
@@ -44,11 +51,15 @@ FROM ${FEDORA_BOOTC} AS linux
 ARG IMAGE_VERSION=spike
 # off, permissive or enforcing. See build-linux.sh.
 ARG SELINUX=off
+ARG PAYLOAD
+# A Fedora release to take the kernel from, when the base image's is newer
+# than the Android build accepts. See build-linux.sh.
+ARG KERNEL_RELEASE=
 COPY --from=bootc-build /out/ /
 COPY spikes/android /ctx
-RUN --mount=type=bind,from=android,source=/system/etc/selinux,target=/android/system/etc/selinux \
-    --mount=type=bind,from=android,source=/vendor/etc/selinux,target=/android/vendor/etc/selinux \
-    IMAGE_VERSION="${IMAGE_VERSION}" SELINUX="${SELINUX}" /ctx/build-linux.sh
+RUN --mount=type=bind,from=android,source=/,target=/android \
+    IMAGE_VERSION="${IMAGE_VERSION}" SELINUX="${SELINUX}" PAYLOAD="${PAYLOAD}" KERNEL_RELEASE="${KERNEL_RELEASE}" \
+    /ctx/build-linux.sh
 
 # --- the image ----------------------------------------------------------------
 FROM android AS bootc

@@ -85,3 +85,35 @@
 (allow init proc_vmallocinfo (file (mounton)))
 (allow init kernel (system (module_request)))
 (allow hal_graphics_composer_default vndbinder_device (chr_file (read write open ioctl map getattr)))
+
+; --- the policy is loaded by the initramfs --------------------------------------
+; redroid's init never loads a policy, so the initramfs does (initramfs/init),
+; earlier than Android would. Stock Android needs none of this section.
+
+; Between loading the policy and starting Android's init, the initramfs is
+; still running, in the kernel domain: BusyBox moves the root into place.
+(allow kernel rootfs (file (execute execute_no_trans unlink)))
+(allow kernel rootfs (dir (mounton write remove_name rmdir)))
+(allow kernel rootfs (lnk_file (unlink)))
+(allow kernel sysfs (dir (mounton)))
+(allow kernel proc (dir (mounton)))
+(allow kernel device (dir (mounton)))
+(allow kernel tmpfs (dir (mounton)))
+(allow kernel tmpfs (filesystem (mount)))
+(allow kernel self (capability (dac_override dac_read_search sys_chroot sys_admin)))
+(allow kernel rootfs (chr_file (read write open getattr)))
+(allow kernel device (chr_file (read write open getattr ioctl)))
+
+; The policy is loaded before Android's first-stage init, not between its two
+; stages, so init is already in its own domain when it runs itself again for
+; the second stage, and its console is the one the initramfs opened.
+(allow init init_exec (file (execute_no_trans)))
+(allow init rootfs (chr_file (read write getattr ioctl)))
+(allow kernel rootfs (chr_file (unlink)))
+
+; /dev is the devtmpfs the initramfs hands over, where Android's own first
+; stage would have mounted a tmpfs; what init creates in it with a label of
+; its own (the property area) has to be allowed onto that filesystem.
+(allow property_type device (filesystem (associate)))
+(allow file_type device (filesystem (associate)))
+(allow dev_type device (filesystem (associate)))

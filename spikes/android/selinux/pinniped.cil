@@ -14,25 +14,40 @@
 (allow kernel oemfs (dir (getattr search)))
 
 ; The files' data is in bootc's object store on the disk, outside the image.
-; bootc labels the disk from the installer's policy, not the image's, so to
-; this policy the store is unlabeled.
+; bootc labels the store system_u:object_r:usr_t:s0 whatever the image's
+; policy is. Android's policy has neither that user nor that type, so the
+; store would be unlabeled, along with anything else that is. Declaring both
+; gives the store a type of its own to write rules about.
+(user system_u)
+(userrole system_u object_r)
+(userlevel system_u (s0))
+(userrange system_u ((s0) (s0)))
+(type usr_t)
+(roletype object_r usr_t)
+(allow kernel usr_t (file (read getattr open map execute)))
+(allow kernel usr_t (dir (read getattr open search)))
 (allow kernel unlabeled (file (read getattr open map execute)))
 (allow kernel unlabeled (dir (read getattr open search)))
 
-; --- the initramfs ------------------------------------------------------------
-; Between loading the policy and starting Android's init, the initramfs is
-; still running, in the kernel domain: BusyBox moves the root into place.
-(allow kernel rootfs (file (execute execute_no_trans unlink)))
-(allow kernel rootfs (dir (mounton write remove_name rmdir)))
-(allow kernel rootfs (lnk_file (unlink)))
-(allow kernel sysfs (dir (mounton)))
-(allow kernel proc (dir (mounton)))
-(allow kernel device (dir (mounton)))
-(allow kernel tmpfs (dir (mounton)))
-(allow kernel tmpfs (filesystem (mount)))
-(allow kernel self (capability (dac_override dac_read_search sys_chroot sys_admin)))
-(allow kernel rootfs (chr_file (read write open getattr)))
-(allow kernel device (chr_file (read write open getattr ioctl)))
+; Before 7.x, mapping a file on overlayfs is also checked against the process
+; doing it: its use of the descriptor the mounter opened, and its reading of
+; the backing file. (Seen on 6.19, not on 7.3.) No domain can reach the store
+; by path, so this lets a process read only what overlayfs opened for it.
+(allow domain kernel (fd (use)))
+(allow domain usr_t (file (read)))
+
+; Overlayfs does its work on the lower files with the mounter's capabilities
+; too, checked against the mounter's domain: sys_admin to read its own
+; trusted.overlay.* attributes, the dac ones for files that root can open
+; only by overriding their modes, fowner to open without touching atime.
+; Android's kernel domain has none of them, and its policy says not to log
+; the sys_admin denial. The effect under composefs is silent: a file whose
+; attributes can't be read is served as its empty stub, all zeros.
+; These are what Android gives overlay_remounter, the domain its own init
+; mounts overlayfs from for the same reason. Android also has a neverallow
+; against the two dac capabilities for the kernel domain: a real build would
+; mount the root from a domain made for it and leave the kernel domain alone.
+(allow kernel self (capability (dac_override dac_read_search fowner sys_admin)))
 
 ; --- bootc --------------------------------------------------------------------
 ; A real build wants a domain for bootc. The spike borrows su, which
@@ -42,16 +57,10 @@
 (allow init su (process (transition siginh rlimitinh noatsecure)))
 (allow init su_exec (file (read getattr open map execute)))
 
-; The policy is loaded before Android's first-stage init, not between its two
-; stages, so init is already in its own domain when it runs itself again for
-; the second stage, and its console is the one the initramfs opened.
-(allow init init_exec (file (execute_no_trans)))
-(allow init rootfs (chr_file (read write getattr ioctl)))
-(allow kernel rootfs (chr_file (unlink)))
-
-; /dev is the devtmpfs the initramfs hands over, where Android's own first
-; stage would have mounted a tmpfs; what init creates in it with a label of
-; its own (the property area) has to be allowed onto that filesystem.
-(allow property_type device (filesystem (associate)))
-(allow file_type device (filesystem (associate)))
-(allow dev_type device (filesystem (associate)))
+; --- devtmpfs -----------------------------------------------------------------
+; Fedora's kernel keeps devtmpfs up to date whether or not anything mounts
+; it, from a kernel thread. Android's /dev is a tmpfs filled by ueventd, and
+; its policy doesn't expect the kernel to make device nodes of its own.
+(allow kernel device (dir (write add_name remove_name rmdir create)))
+(allow kernel device (chr_file (create setattr unlink)))
+(allow kernel device (blk_file (create setattr unlink)))

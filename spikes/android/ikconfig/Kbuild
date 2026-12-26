@@ -1,0 +1,3 @@
+obj-m := pinniped_ikconfig.o
+# The assembler looks for config.gz (.incbin) on the include path.
+ccflags-y := -I$(src)

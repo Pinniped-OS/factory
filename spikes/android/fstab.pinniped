@@ -1,0 +1,12 @@
+# The fstab Android's init reads on the Cuttlefish payload, in place of the
+# device's own (androidboot.fstab_suffix=pinniped).
+#
+# Nothing for init to mount: the initramfs has put the composefs root, /data
+# and /metadata in place before init starts, so there is no first-stage
+# mount, no dynamic partitions and no verified boot here. init does want at
+# least one entry to decide that /data is not encrypted and carry on.
+#
+# misc: where Android's boot control HAL keeps its A/B slot state. A file the
+# initramfs attaches as the first loop device (initramfs/init).
+/dev/block/loop0 /misc emmc defaults defaults
+/dev/block/zram0 none swap defaults zramsize=25%

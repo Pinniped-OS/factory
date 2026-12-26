@@ -10,6 +10,13 @@
 set -eu
 bb=/.bb/busybox
 
+# What build-linux.sh wants gone from the Android tree.
+if [ -f /usr/lib/pinniped/remove.list ]; then
+    while read -r f; do
+        "${bb}" rm "${f}"
+    done < /usr/lib/pinniped/remove.list
+fi
+
 [ "$("${bb}" readlink /etc)" = /system/etc ]
 "${bb}" rm /etc
 "${bb}" mkdir -m 0755 /etc
@@ -27,14 +34,18 @@ done
 # /etc/selinux: `config` names the policy, and the file contexts and the
 # binary policy sit under that name. Android keeps the same things in
 # /system/etc/selinux and /vendor/etc/selinux under other names, so lay them
-# out the Linux way. At run time Android mounts /system/etc over /etc and
-# never sees this directory; bootc, in its own mount namespace, does.
+# out the Linux way. At run time Android's /etc is /system/etc and it never
+# sees this directory; bootc, in its own mount namespace, does.
 if [ "${SELINUX:-off}" != off ]; then
     store=/etc/selinux/android
     "${bb}" mkdir -p "${store}/contexts/files" "${store}/policy"
     "${bb}" printf 'SELINUX=%s\nSELINUXTYPE=android\n' "${SELINUX}" > /etc/selinux/config
-    "${bb}" cat /system/etc/selinux/plat_file_contexts /vendor/etc/selinux/vendor_file_contexts \
-        /usr/lib/pinniped/selinux/file_contexts > "${store}/contexts/files/file_contexts"
+    # In the order Android reads them; later entries win.
+    for f in /system/etc/selinux/plat_file_contexts /system_ext/etc/selinux/system_ext_file_contexts \
+        /product/etc/selinux/product_file_contexts /vendor/etc/selinux/vendor_file_contexts \
+        /odm/etc/selinux/odm_file_contexts /usr/lib/pinniped/selinux/file_contexts; do
+        [ -f "${f}" ] && "${bb}" cat "${f}"
+    done > "${store}/contexts/files/file_contexts"
     "${bb}" cp /usr/lib/pinniped/selinux/policy.30 "${store}/policy/policy.30"
     "${bb}" wc -l "${store}/contexts/files/file_contexts"
 fi
