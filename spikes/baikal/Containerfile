@@ -1,0 +1,30 @@
+# The Baikal spike (factory#396): AsteroidOS's shell built from source on
+# Debian forky, then run as a window of another compositor without systemd.
+# Nothing here is published.
+#
+#   docker build -f spikes/baikal/Containerfile -t localhost/baikal-spike .
+#   docker run --rm -v "$PWD/out:/out" localhost/baikal-spike
+ARG BASE_IMAGE=docker.io/library/debian:forky
+
+FROM ${BASE_IMAGE} AS build
+COPY spikes/baikal/packages.sh /spike/
+RUN /spike/packages.sh
+COPY spikes/baikal/build.sh spikes/baikal/components.tsv /spike/
+# Everything the build adds to the system, as one archive: the Makefiles
+# don't all take DESTDIR, so it is what changed after the marker.
+RUN touch /marker && sleep 1 && /spike/build.sh && \
+    find /usr /etc /var/lib /opt -newer /marker \( -type f -o -type l \) \
+        -not -path '/var/lib/apt/*' -not -path '/var/lib/dpkg/*' -print0 \
+        | tar --null -T - -cf /shell.tar && \
+    du -h /shell.tar && rm -rf /build
+
+FROM ${BASE_IMAGE}
+COPY spikes/baikal/runtime.sh /spike/
+RUN /spike/runtime.sh
+RUN --mount=type=bind,from=build,source=/shell.tar,target=/shell.tar \
+    tar -xf /shell.tar -C / && ldconfig && \
+    tar -tf /shell.tar | wc -l > /spike/shell-files && \
+    stat -c %s /shell.tar > /spike/shell-bytes
+COPY spikes/baikal/run-nested.sh spikes/baikal/test.sh /spike/
+COPY spikes/baikal/files /spike/files
+CMD ["/spike/test.sh"]
