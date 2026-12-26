@@ -11,6 +11,8 @@ done
 [[ -x /usr/libexec/pinniped-os/droidc-browser ]] || fail "droidc-browser is missing"
 grep -q 'create user namespaces' /etc/profile.d/pinniped-droidc.sh \
     || fail "the login script doesn't explain why containers fail"
+grep -q 'read-only under droidc' /etc/profile.d/pinniped-droidc.sh \
+    || fail "the login script doesn't explain why dnf install fails"
 
 # Nothing runs useradd for Selkie's guest user, so its home needs seeding from
 # /etc/skel, or non-login shells (Ptyxis) get no PS1, no /etc/profile.d and

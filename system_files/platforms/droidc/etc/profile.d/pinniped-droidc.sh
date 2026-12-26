@@ -62,3 +62,26 @@ if [ -x /usr/bin/droidc ]; then
     podman() { _pinniped_droidc_containers_notice; command podman "$@"; }
     distrobox() { _pinniped_droidc_containers_notice; command distrobox "$@"; }
 fi
+
+# dnf can't change /usr under droidc, but unlike a booted bootc host it
+# doesn't know that: dnf resolves and downloads the transaction, then fails
+# on its history database with "attempt to write a readonly database" (#343).
+# Say why the first time a package-changing command runs in a shell, point to
+# where packages go instead, then run dnf anyway, in case a later droidc
+# allows it.
+if [ -x /usr/bin/droidc ]; then
+    _pinniped_droidc_packages_notice() {
+        if [ -z "${PINNIPED_DROIDC_PACKAGES_NOTICE:-}" ]; then
+            PINNIPED_DROIDC_PACKAGES_NOTICE=1
+            echo "Note: dnf can't change /usr inside Selkie, because /usr is read-only under droidc. Use brew install for command-line tools and Flatpak for apps instead." >&2
+        fi
+    }
+    dnf() {
+        case " $* " in
+            *" install "*|*" upgrade "*|*" remove "*|*" swap "*|*" reinstall "*)
+                _pinniped_droidc_packages_notice ;;
+        esac
+        command dnf "$@"
+    }
+    dnf5() { dnf "$@"; }
+fi
