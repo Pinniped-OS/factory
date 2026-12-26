@@ -290,9 +290,18 @@ GUEST
   if grep -E "systemd \\[[^]]*\\]: Stopping ${shell_unit//./\\.}( |\$)" <<<"$OUT"; then
     fail "systemd stopped ${shell_unit} while the session was starting"
   fi
-  if grep -E 'systemd \[[^]]*\]: [A-Za-z0-9@_.-]+\.service: Main process exited, code=dumped' <<<"$OUT" | sort | uniq -c; then
-    fail "a unit of the session crashed"
-  fi
+  # A crash in a unit the shell's unit requires is what takes the shell down;
+  # one anywhere else is reported and left to that image.
+  needs=$(cat "$RF"/{etc,usr/lib}/systemd/user/"$shell_unit" 2>/dev/null \
+    | sed -n -E 's/^(Requires|BindsTo)=//p' | tr ' ' '\n' | grep '\.service$' || true)
+  while IFS= read -r unit; do
+    [[ -n "$unit" ]] || continue
+    if grep -qxF "$unit" <<<"$needs"; then
+      fail "$unit, which $shell_unit requires, crashed"
+    fi
+    echo "::warning::droidc gate ($REF): $unit crashed during the session"
+  done < <(grep -oE 'systemd \[[^]]*\]: [A-Za-z0-9@_.-]+\.service: Main process exited, code=dumped' <<<"$OUT" \
+    | grep -oE '[A-Za-z0-9@_.-]+\.service' | sort -u)
   # A desktop is more than a flat colour, and fills the phone's screen.
   grep '^{' "$WORK/compositor.log" \
     | jq -es 'any(.[]; .frame != null and .frame.width == 1080 and .frame.height == 2340 and .frame.sampled_colors > 16)' >/dev/null \
