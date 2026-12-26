@@ -5,9 +5,11 @@
 set -euo pipefail
 image="${IMAGE_NAME:?}"
 
-# adb, xdg-open, dconf for the defaults below, and git for Homebrew's seed.
+# adb, xdg-open, dconf for the defaults below, and curl, which Homebrew
+# fetches its Ruby and every bottle with (/usr is read-only under droidc, so
+# nobody can add it later).
 apt-get install -y --no-install-recommends \
-    adb dconf-cli gsettings-desktop-schemas xdg-utils skopeo
+    adb curl dconf-cli gsettings-desktop-schemas xdg-utils skopeo
 
 # gh, where Debian doesn't carry it (testing dropped it): GitHub's own
 # package, pinned by checksum. apt fetches it and checks the checksum itself.
