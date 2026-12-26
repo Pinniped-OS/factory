@@ -7,7 +7,16 @@
 set -euo pipefail
 
 # Refresh metadata when the shared stage runs, even with a warm DNF mount.
-dnf --refresh -y install \
+# While Fedora pushes an update, the mirrors a metalink names can hold older
+# metadata than its checksums ("Usable URL not found") for a few minutes, so
+# the refresh gets a few tries before the build fails.
+for try in 1 2 3 4; do
+    dnf --refresh makecache && break
+    [[ ${try} -lt 4 ]] || { echo "dnf could not refresh its metadata in 4 tries" >&2; exit 1; }
+    echo "dnf metadata refresh failed (try ${try}); waiting $((try * 60))s" >&2
+    sleep $((try * 60))
+done
+dnf -y install \
     bash-completion \
     distrobox \
     fastfetch \

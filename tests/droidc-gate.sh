@@ -203,7 +203,9 @@ set -u
 rm -f /home/gate/frame.png
 DROIDC_JOURNAL=stderr DROIDC_SYSTEMD_STDIO=inherit \
   timeout 300 droidc supervise --session --systemd auto -- droidc bridge --dump-frame /home/gate/frame.png --timeout 180
-echo "supervise exited $?"
+rc=$?
+# On a line of its own: a journal line cut off without a newline would otherwise run into it.
+printf '\nsupervise exited %s\n' "$rc"
 GUEST
   OUT=$(guest "$WORK/session.sh") || true
   echo "$OUT" | tail -n 60
@@ -235,7 +237,7 @@ esac
 for i in $(seq 120); do
   if pgrep -x "$shell" >/dev/null; then
     sleep 20
-    pgrep -x "$shell" >/dev/null && { echo "shell up: $shell"; exit 0; }
+    pgrep -x "$shell" >/dev/null && { printf '\nshell up: %s\n' "$shell"; exit 0; }
     echo "$shell exited"; exit 1
   fi
   sleep 1
@@ -250,14 +252,60 @@ fi
 # stand-in and the units' own output.
 WAYLAND_DISPLAY=wayland-host WLR_RENDERER=pixman DROIDC_JOURNAL=stderr DROIDC_SYSTEMD_STDIO=inherit \
   timeout 300 droidc supervise --session --systemd auto -- /bin/bash /home/gate/.gate-wait
-echo "supervise exited $?"
+rc=$?
+# On a line of its own: a journal line cut off without a newline would otherwise run into it.
+printf '\nsupervise exited %s\n' "$rc"
 GUEST
   OUT=$(guest "$WORK/session.sh") || true
+  # The whole output, for the uploaded artifact.
+  printf '%s\n' "$OUT" >"$WORK/session.log"
+  # What systemd did with the units, from the whole output: the tail below
+  # can miss the moment a shell went down (factory#179).
+  section "unit lifecycle (whole session output, with line numbers)"
+  grep -nE 'systemd \[[^]]*\]: .*(Start(ed|ing) |Stopp(ed|ing) |Main process exited|Scheduled restart|Failed with result|[Ss]tart request repeated|Failed to start|Dependency failed|core dump)|^(shell up: |[a-z]+ (exited|never started)$|supervise exited )' \
+    <<<"$OUT" | tail -n 200 || true
+  # Why systemd stopped or restarted a unit is in how the units depend on
+  # each other: show that for each unit it stopped or that failed.
+  while IFS= read -r unit; do
+    for dir in etc/systemd/user usr/lib/systemd/user; do
+      [[ -f "$RF/$dir/$unit" ]] || continue
+      echo "-- $dir/$unit"
+      grep -E '^(Requires|Requisite|BindsTo|PartOf|Wants|After|Before|Conflicts|OnFailure|Upholds|Restart|RestartSec|StartLimit[A-Za-z]*|Type|ExecStart|ExecStop[A-Za-z]*)=' "$RF/$dir/$unit" || true
+    done
+  done < <(grep -oE 'systemd \[[^]]*\]: (Stopping |Stopped )?[A-Za-z0-9@_.-]+\.service(: (Failed with result|Scheduled restart))?' <<<"$OUT" \
+    | grep -E 'Stopping |Stopped |Failed with|Scheduled restart' | grep -oE '[A-Za-z0-9@_.-]+\.service' | sort -u | head -n 12)
+  # A message logged hundreds of times, and which renderer the shell and its
+  # clients ended up with, are also lost to the tail.
+  section "messages repeated in the whole session output (five times or more)"
+  sed -E 's/0x[0-9a-f]+/0x…/g' <<<"$OUT" | sort | uniq -c | sort -rn | awk '$1 >= 5' | head -n 30 | cut -c1-320 || true
+  section "rendering (whole session output, counted)"
+  grep -iE 'MESA|ZINK|EGL|llvmpipe|softpipe|lavapipe|swrast|pixman|OpenGL|GL_(RENDERER|VENDOR|VERSION)|renderer|graphics platform|mir::graphics|wl_drm|dmabuf' <<<"$OUT" \
+    | sed -E 's/0x[0-9a-f]+/0x…/g' | sort | uniq -c | sort -rn | head -n 40 | cut -c1-320 || true
+  section "session output (tail)"
   # Lomiri's menus log the same QML TypeError hundreds of times; it would
   # push why a shell left out of the lines shown.
   echo "$OUT" | grep -v 'qml:[0-9]*: TypeError: Cannot read property' | tail -n 150
   grep -q '^shell up: ' <<<"$OUT" || { echo "== compositor.log (tail)"; tail -n 5 "$WORK/compositor.log"; fail "the session did not start"; }
   grep -q '^supervise exited 0$' <<<"$OUT" || fail "supervise did not exit cleanly"
+  # A shell that is up at the end can still have been taken down and started
+  # again on the way: systemd restarts a unit along with one it Requires, and
+  # stops it for good once that one runs out of restarts (factory#179).
+  shell_unit="$(sed -n 's/^shell up: //p' <<<"$OUT" | head -n 1).service"
+  if grep -E "systemd \\[[^]]*\\]: Stopping ${shell_unit//./\\.}( |\$)" <<<"$OUT"; then
+    fail "systemd stopped ${shell_unit} while the session was starting"
+  fi
+  # A crash in a unit the shell's unit requires is what takes the shell down;
+  # one anywhere else is reported and left to that image.
+  needs=$(cat "$RF"/{etc,usr/lib}/systemd/user/"$shell_unit" 2>/dev/null \
+    | sed -n -E 's/^(Requires|BindsTo)=//p' | tr ' ' '\n' | grep '\.service$' || true)
+  while IFS= read -r unit; do
+    [[ -n "$unit" ]] || continue
+    if grep -qxF "$unit" <<<"$needs"; then
+      fail "$unit, which $shell_unit requires, crashed"
+    fi
+    echo "::warning::droidc gate ($REF): $unit crashed during the session"
+  done < <(grep -oE 'systemd \[[^]]*\]: [A-Za-z0-9@_.-]+\.service: Main process exited, code=dumped' <<<"$OUT" \
+    | grep -oE '[A-Za-z0-9@_.-]+\.service' | sort -u)
   # A desktop is more than a flat colour, and fills the phone's screen.
   grep '^{' "$WORK/compositor.log" \
     | jq -es 'any(.[]; .frame != null and .frame.width == 1080 and .frame.height == 2340 and .frame.sampled_colors > 16)' >/dev/null \
