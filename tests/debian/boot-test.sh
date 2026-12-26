@@ -38,6 +38,10 @@
 # unit has started, its screen must show more than a text console does: the
 # login screen drew (screen.py; the frame is kept beside the log as .ppm).
 # That needs KVM: without it the screen is not checked, and the test says so.
+# WANT_SESSION=1 goes past the login screen, on a boot of its own: a user is
+# added to this boot only and LightDM logs them in, and the shell's own unit
+# in that user's session must come up, stay up without a restart, and draw.
+# It checks the session and nothing else, and like the screen it needs KVM.
 # The disk is opened with snapshot=on, so a boot never changes it and each
 # boot sees the install.
 set -euo pipefail
@@ -48,6 +52,10 @@ ARCH="${ARCH:?ARCH must be amd64, arm64 or armhf}"
 BOOT_TIMEOUT="${BOOT_TIMEOUT:-1500}"
 POLL="${POLL:-10}"
 WANT_FRAME="${WANT_FRAME:-0}"
+WANT_SESSION="${WANT_SESSION:-0}"
+[[ "${WANT_SESSION}" != 1 ]] || WANT_FRAME=1
+# How long the session may take to come up after WANT_UNIT started, in seconds.
+SESSION_TIMEOUT="${SESSION_TIMEOUT:-600}"
 FRAME="${LOG%.log}.ppm"
 # A console on the framebuffer has two or three colours.
 FRAME_COLOURS="${FRAME_COLOURS:-16}"
@@ -166,6 +174,10 @@ if [[ "${WANT_FRAME}" == 1 ]] && ! kvm; then
     # says nothing about the image.
     echo "::notice::No KVM: not checking the screen (Lomiri's ten seconds for Mir to start are too few under emulation)"
     WANT_FRAME=0
+    if [[ "${WANT_SESSION}" == 1 ]]; then
+        echo "::notice::No KVM: not checking the session either"
+        exit 0
+    fi
 fi
 if [[ "${WANT_FRAME}" == 1 ]]; then
     # -display none keeps the display device and shows it nowhere: QMP's
@@ -201,7 +213,69 @@ done
 echo "-- journal, warnings and worse"; journalctl -b --no-pager -o short-monotonic -p warning | tail -n 80
 echo "== boot-test: end =="
 DIAG
-    printf '[Unit]\nWants=boot-test-diag.service\n' > "${work}/diag.conf"
+    if [[ "${WANT_SESSION}" == 1 ]]; then
+        # Before the display manager starts: a user, and LightDM told to log
+        # them in. /etc and /var are written on this boot's snapshot only.
+        cat > "${work}/login.service" <<'UNIT'
+[Unit]
+Description=Boot test: a user for LightDM to log in
+Before=display-manager.service
+After=systemd-sysusers.service systemd-tmpfiles-setup.service
+[Service]
+Type=oneshot
+StandardOutput=journal+console
+ExecStart=/bin/sh /run/credentials/@system/boot-test-login.sh
+UNIT
+        cat > "${work}/login.sh" <<'LOGIN'
+set -e
+useradd --create-home --shell /bin/bash boottest
+mkdir -p /etc/lightdm/lightdm.conf.d
+printf '[Seat:*]\nautologin-user=boottest\nautologin-user-timeout=0\n' > /etc/lightdm/lightdm.conf.d/90-boot-test.conf
+echo "== boot-test: user added =="
+LOGIN
+        # Replaces the login screen's report: what the session did.
+        cat > "${work}/diag.sh" <<'DIAG'
+uid="$(id -u boottest)"
+user() { runuser -u boottest -- env XDG_RUNTIME_DIR="/run/user/${uid}" "$@"; }
+shell_unit() {
+  user systemctl --user list-units --plain --no-legend --state=active 'lomiri*.service' 2>/dev/null |
+    awk '$1 ~ /^lomiri(-full-greeter|-full-shell|-shell)?\.service$/ { print $1; exit }'
+}
+unit=
+for _ in $(seq 60); do
+  unit="$(shell_unit)"
+  [ -z "${unit}" ] || break
+  sleep 5
+done
+# Up is not enough: it must stay up.
+[ -z "${unit}" ] || sleep 60
+echo "== boot-test: session =="
+loginctl --no-pager list-sessions
+user systemctl --user --no-pager list-units 'lomiri*' 2>&1
+restarts=
+[ -z "${unit}" ] || restarts="$(user systemctl --user show -P NRestarts "${unit}")"
+echo "shell unit: ${unit:-none}, restarts: ${restarts:-unknown}, active now: $(shell_unit)"
+pgrep -u boottest -a -x lomiri || echo "no lomiri process for boottest"
+echo "-- the session's warnings and worse, counted"
+journalctl -b --no-pager -o cat _UID="${uid}" -p warning | sort | uniq -c | sort -rn | head -n 40
+echo "-- display manager"
+journalctl -b --no-pager -o cat -u display-manager.service | tail -n 30
+for f in /var/log/lightdm/*.log; do echo "-- $f, last lines"; tail -n 40 "$f"; done
+if [ -n "${unit}" ] && [ "${restarts}" = 0 ] && [ "$(shell_unit)" = "${unit}" ] && pgrep -u boottest -x lomiri > /dev/null; then
+  echo "== boot-test: session up: ${unit} =="
+else
+  echo "== boot-test: session failed =="
+fi
+echo "== boot-test: end =="
+DIAG
+        display_args+=(
+            -smbios "type=11,value=io.systemd.credential.binary:systemd.extra-unit.boot-test-login.service=$(base64 -w0 "${work}/login.service")"
+            -smbios "type=11,value=io.systemd.credential.binary:boot-test-login.sh=$(base64 -w0 "${work}/login.sh")"
+        )
+        printf '[Unit]\nWants=boot-test-diag.service boot-test-login.service\n' > "${work}/diag.conf"
+    else
+        printf '[Unit]\nWants=boot-test-diag.service\n' > "${work}/diag.conf"
+    fi
     display_args+=(
         -smbios "type=11,value=io.systemd.credential.binary:systemd.extra-unit.boot-test-diag.service=$(base64 -w0 "${work}/diag.service")"
         -smbios "type=11,value=io.systemd.credential.binary:systemd.unit-dropin.graphical.target=$(base64 -w0 "${work}/diag.conf")"
@@ -229,7 +303,7 @@ fail() {
     sed 's/\r//' "${LOG}" | grep -a -E 'U-Boot 20|UEFI firmware|BdsDxe|Booting /|efi: EFI v|Linux version|Kernel command line|composefs|bootc|Welcome to|login:' | cut -c1-400 || true
     echo "--- last lines ---"
     tail -n 80 "${LOG}"
-    if grep -a -q '== boot-test: login screen ==' "${LOG}"; then
+    if grep -a -q -E '== boot-test: (login screen|session) ==' "${LOG}"; then
         echo "--- what the login screen logged ---"
         sed 's/\r//' "${LOG}" | sed -n '/== boot-test: login screen ==/,/== boot-test: end ==/p' | cut -c1-400
     fi
@@ -284,9 +358,23 @@ if [[ -n "${WANT_UNIT:-}" ]]; then
         sleep "${POLL}"
     done
 fi
+if [[ "${WANT_SESSION}" == 1 ]]; then
+    session_deadline=$((SECONDS + SESSION_TIMEOUT))
+    ((session_deadline < deadline)) || session_deadline=${deadline}
+    until grep -a -q -E '== boot-test: session (up: .*|failed) ==' "${LOG}"; do
+        ((SECONDS < session_deadline)) || fail "The session's report didn't come within ${SESSION_TIMEOUT}s"
+        kill -0 "${qemu}" 2>/dev/null || fail "QEMU exited before the session's report"
+        sleep "${POLL}"
+    done
+    sed 's/\r//' "${LOG}" | sed -n '/== boot-test: session ==/,/== boot-test: end ==/p' | cut -c1-400
+    grep -a -q '== boot-test: session up: ' "${LOG}" ||
+        fail "The shell didn't come up and stay up in the logged-in session"
+fi
 if [[ "${WANT_FRAME}" == 1 ]]; then
     # The login screen draws some time after its service starts, but not
     # long after: don't sit out the boot's whole allowance on an empty one.
+    drew="login screen"
+    [[ "${WANT_SESSION}" != 1 ]] || drew="session"
     frame_deadline=$((SECONDS + FRAME_TIMEOUT))
     ((frame_deadline < deadline)) || frame_deadline=${deadline}
     shot=
@@ -296,8 +384,8 @@ if [[ "${WANT_FRAME}" == 1 ]]; then
             echo "The screen shows ${shot% *} with ${shot#* } colours sampled"
             break
         fi
-        ((SECONDS < frame_deadline)) || fail "The login screen drew nothing: the screen shows '${shot}', want more than ${FRAME_COLOURS} colours"
-        kill -0 "${qemu}" 2>/dev/null || fail "QEMU exited before the login screen drew"
+        ((SECONDS < frame_deadline)) || fail "The ${drew} drew nothing: the screen shows '${shot}', want more than ${FRAME_COLOURS} colours"
+        kill -0 "${qemu}" 2>/dev/null || fail "QEMU exited before the ${drew} drew"
         sleep "${POLL}"
     done
 fi

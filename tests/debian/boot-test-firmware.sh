@@ -45,6 +45,11 @@ Welcome to Pinniped OS ${FAKE_NAME:-Monk} forky!
 pinniped login:
 LOG
         [[ -z "${FAKE_UNIT:-}" ]] || printf '[  OK  ] Started %s - Light Display Manager.\n' "${FAKE_UNIT}" >> "${log}"
+        # What the session's report ends with (WANT_SESSION).
+        case "${FAKE_SESSION:-}" in
+            up) printf '== boot-test: session ==\nshell unit: lomiri.service, restarts: 0\n== boot-test: session up: lomiri.service ==\n== boot-test: end ==\n' >> "${log}" ;;
+            failed) printf '== boot-test: session ==\nshell unit: none\n== boot-test: session failed ==\n== boot-test: end ==\n' >> "${log}" ;;
+        esac
         ;;
     panic) printf '[    3.0] Kernel panic - not syncing: VFS\n' >> "${log}" ;;
     nothing) printf 'No more bootdevs\nUEFI Interactive Shell v2.2\n' >> "${log}" ;;
@@ -149,6 +154,26 @@ run "without WANT_FRAME the machine has no display device" pass pflash "${weddel
 if grep -q 'virtio-gpu' "${work}/args"; then echo "FAIL: a display device without WANT_FRAME"; failures=$((failures + 1)); fi
 if grep -q 'smbios' "${work}/args"; then echo "FAIL: a diagnostic unit without WANT_FRAME"; failures=$((failures + 1)); fi
 run "WANT_FRAME on armhf fails" fail none WANT_FRAME=1
+
+# WANT_SESSION: a user is logged in and the shell must come up, stay up and draw.
+run "a session that came up and drew passes" pass pflash "${weddell[@]}" WANT_SESSION=1 FAKE_SESSION=up FAKE_SCREEN=desktop
+grep -q 'shell unit: lomiri.service, restarts: 0' "${work}/out" || { echo "FAIL: the session's report isn't printed"; failures=$((failures + 1)); }
+unit="$(sed -n 's/^type=11,value=io\.systemd\.credential\.binary:systemd\.extra-unit\.boot-test-login\.service=//p' "${work}/args" | base64 -d)"
+grep -qx 'Before=display-manager.service' <<<"${unit}" || { echo "FAIL: the user isn't added before the display manager starts"; failures=$((failures + 1)); }
+sed -n 's/^type=11,value=io\.systemd\.credential\.binary:boot-test-login\.sh=//p' "${work}/args" | base64 -d > "${work}/login.sh"
+sh -n "${work}/login.sh" && grep -q 'autologin-user=boottest' "${work}/login.sh" || { echo "FAIL: the login script doesn't set up an automatic login"; failures=$((failures + 1)); }
+sed -n 's/^type=11,value=io\.systemd\.credential\.binary:boot-test-diag\.sh=//p' "${work}/args" | base64 -d > "${work}/diag.sh"
+sh -n "${work}/diag.sh" && grep -q '== boot-test: session up: ' "${work}/diag.sh" || { echo "FAIL: the session script isn't a shell script that reports the session"; failures=$((failures + 1)); }
+sed -n 's/^type=11,value=io\.systemd\.credential\.binary:systemd\.unit-dropin\.graphical\.target=//p' "${work}/args" | base64 -d |
+    grep -qx 'Wants=boot-test-diag.service boot-test-login.service' || { echo "FAIL: nothing starts the login unit"; failures=$((failures + 1)); }
+run "a session that didn't stay up fails" fail pflash "${weddell[@]}" WANT_SESSION=1 FAKE_SESSION=failed FAKE_SCREEN=desktop
+grep -q "The shell didn't come up and stay up" "${work}/out" || { echo "FAIL: no failure message for a session that failed"; failures=$((failures + 1)); }
+run "a session with no report fails" fail pflash "${weddell[@]}" WANT_SESSION=1 FAKE_SCREEN=desktop SESSION_TIMEOUT=2
+grep -q "The session's report didn't come" "${work}/out" || { echo "FAIL: no failure message for a missing report"; failures=$((failures + 1)); }
+run "a session that came up on an empty screen fails" fail pflash "${weddell[@]}" WANT_SESSION=1 FAKE_SESSION=up FAKE_SCREEN=console BOOT_TIMEOUT=3
+grep -q 'The session drew nothing' "${work}/out" || { echo "FAIL: no failure message for a session that drew nothing"; failures=$((failures + 1)); }
+run "WANT_SESSION without KVM is skipped" pass none "${weddell[@]}" WANT_SESSION=1 HAVE_KVM=0
+grep -q 'No KVM: not checking the session either' "${work}/out" || { echo "FAIL: no notice that the session wasn't checked"; failures=$((failures + 1)); }
 run "an unknown ARCH fails" fail none ARCH=riscv64
 
 if ((failures)); then

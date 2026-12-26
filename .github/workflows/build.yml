@@ -550,6 +550,19 @@ jobs:
           WANT_FRAME: ${{ matrix.boot_unit != '' && '1' || '0' }}
         run: bash tests/debian/boot-test.sh out/disk.raw out/boot.log
 
+      # Past the login screen, on a boot of its own: a user is logged in and
+      # the shell must come up, stay up and draw. Skipped without KVM.
+      - name: Log a user in to the graphical session
+        id: session
+        if: steps.boot.outcome == 'success' && matrix.boot_unit != ''
+        continue-on-error: true
+        env:
+          FIRMWARE: edk2
+          PRETTY_NAME: ${{ matrix.pretty_name }}
+          WANT_UNIT: ${{ matrix.boot_unit }}
+          WANT_SESSION: "1"
+        run: bash tests/debian/boot-test.sh out/disk.raw out/session.log
+
       - name: Report (not blocking)
         if: always()
         env:
@@ -558,6 +571,7 @@ jobs:
           QEMU: ${{ steps.qemu.outcome }}
           INSTALL: ${{ steps.install.outcome }}
           BOOT: ${{ steps.boot.outcome }}
+          SESSION: ${{ steps.session.outcome }}
           NAME: ${{ matrix.image }}:${{ matrix.tag }} (${{ matrix.arch }})
         run: |
           {
@@ -569,11 +583,12 @@ jobs:
             echo "| QEMU and firmware | ${QEMU} |"
             echo "| bootc install | ${INSTALL} |"
             echo "| boot to login | ${BOOT} |"
+            echo "| graphical session | ${SESSION} |"
           } >> "${GITHUB_STEP_SUMMARY}"
-          if [[ "${BOOT}" == success ]]; then
+          if [[ "${BOOT}" == success && "${SESSION}" != failure ]]; then
             echo "::notice::${NAME} built, installed and booted to a login prompt"
           else
-            for step in build:"${BUILD}" load:"${LOAD}" qemu:"${QEMU}" install:"${INSTALL}" boot:"${BOOT}"; do
+            for step in build:"${BUILD}" load:"${LOAD}" qemu:"${QEMU}" install:"${INSTALL}" boot:"${BOOT}" session:"${SESSION}"; do
               if [[ "${step#*:}" == failure ]]; then
                 echo "::warning::${NAME}: the ${step%%:*} step failed. The Debian lane doesn't block merging yet; see the step's log."
                 break
@@ -588,6 +603,7 @@ jobs:
           path: |
             out/install.log
             out/boot.log
+            out/session.log
             out/boot.ppm
           if-no-files-found: ignore
           retention-days: 14

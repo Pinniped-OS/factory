@@ -92,6 +92,14 @@ arm64 runners don't: Lomiri gives Mir ten seconds to start and aborts
 otherwise, and under emulation that is too few. The boot test says when it
 skipped the check.
 
+A second boot goes past the login screen (`WANT_SESSION=1`). A user is added
+to that boot only, through systemd credentials, and LightDM logs them in.
+The test passes when Lomiri's unit in that user's session is active, is still
+active a minute later with no restart, has a `lomiri` process, and the screen
+has drawn. The job's log has the session's units and its warnings, counted.
+It needs KVM too, so it runs for amd64 only. It shows the shell starts and
+stays up; it doesn't press a key, open an app or unlock anything.
+
 Weddell's qtmir also carries two commits from qtmir's merge request 197, so
 Lomiri draws on a display with no hardware GL. Without them it runs and the
 screen stays empty, which is what the boot test's VM has: a display with no
