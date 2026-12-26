@@ -91,8 +91,9 @@ class FedoraUnchanged(unittest.TestCase):
     def test_snapshot_from_before_the_debian_base(self):
         before = json.loads((DATA / "fedora-outputs.json").read_text())
         after = outputs((DATA / "images-fedora-only.toml").read_text())
-        # The only new output is the Debian lane, empty for a Fedora-only file.
+        # The only new outputs are the Debian lane's, empty for a Fedora-only file.
         self.assertEqual(after["matrix"].pop("debian"), {"include": []})
+        self.assertEqual(after["matrix"].pop("debian_merge"), {"include": []})
         for key in ("matrix", "catalog", "known_refs", "packages"):
             with self.subTest(key=key):
                 self.assertEqual(after[key], before[key])
@@ -162,7 +163,7 @@ class DebianLane(unittest.TestCase):
     def test_not_in_the_catalog_while_unpublished(self):
         cat = catalog.build(self.data, {}, None)
         self.assertEqual([i["ref"] for i in cat["images"] if i["base"] == "debian"],
-                         ["ghcr.io/pinniped-os/weddell:forky-droidc"])
+                         ["ghcr.io/pinniped-os/weddell:forky", "ghcr.io/pinniped-os/weddell:forky-droidc"])
 
     def test_experimental_reaches_the_catalog_when_published(self):
         data = tomllib.loads(self.text)
@@ -171,17 +172,31 @@ class DebianLane(unittest.TestCase):
         self.assertTrue(entry["experimental"])
         self.assertEqual((entry["ref"], entry["aliases"]), ("ghcr.io/pinniped-os/monk:forky", ["debian"]))
         self.assertEqual({i["id"] for i in catalog.build(self.data, {}, None)["images"] if "experimental" in i},
-                         {"weddell-droidc", "caspian"})
+                         {"weddell", "weddell-droidc", "caspian"})
 
     def assertRejected(self, text, message):
         result = run_matrix(text)
         self.assertNotEqual(result.returncode, 0)
         self.assertIn(message, result.stderr)
 
-    def test_debian_doesnt_publish_from_build_yml(self):
+    def test_monk_on_debian_doesnt_publish_from_build_yml(self):
         text = self.text.replace('experimental = true\npublish = false', 'experimental = true\npublish = true', 1)
         self.assertNotEqual(text, self.text)
-        self.assertRejected(text, "doesn't publish from build.yml yet")
+        self.assertRejected(text, "monk-debian: build.yml doesn't publish monk on Debian yet")
+
+    def test_published_bootable_images_get_their_own_merge_line(self):
+        lines = dict(ln.split("=", 1) for ln in run_matrix(self.text).stdout.splitlines())
+        self.assertEqual(list(lines), ["build", "merge", "debian", "debian_merge"])
+        rows = json.loads(lines["debian_merge"])["include"]
+        self.assertEqual([(e["id"], e["image"], e["tag"], e["alias"], e["arches"]) for e in rows],
+                         [("weddell", "weddell", "forky", "debian", "x86_64 aarch64")])
+        # The Fedora publish job never sees it.
+        self.assertNotIn("weddell", {e["id"] for e in json.loads(lines["merge"])["include"]})
+        text = self.text.replace('boot_unit = "lightdm.service"\nexperimental = true\n',
+                                 'boot_unit = "lightdm.service"\nexperimental = true\npublish = false\n')
+        self.assertNotEqual(text, self.text)
+        lines = dict(ln.split("=", 1) for ln in run_matrix(text).stdout.splitlines())
+        self.assertEqual(json.loads(lines["debian_merge"])["include"], [])
 
     def test_arches_per_base(self):
         text = self.text.replace('arches = ["x86_64", "aarch64"]\nexperimental', 'arches = ["armv7"]\nexperimental', 1)
@@ -206,7 +221,7 @@ class DebianLane(unittest.TestCase):
         for e in weddell:
             self.assertEqual((e["image"], e["tag"], e["alias"]), ("weddell", "forky", "debian"))
             self.assertEqual((e["pretty_name"], e["boot_unit"]), ("Weddell", "lightdm.service"))
-            self.assertFalse(e["publish"])
+            self.assertTrue(e["publish"])
 
     def test_weddell_droidc_is_built_with_the_other_droidc_images(self):
         lines = dict(ln.split("=", 1) for ln in run_matrix(self.text).stdout.splitlines())

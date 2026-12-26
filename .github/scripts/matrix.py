@@ -1,18 +1,21 @@
 #!/usr/bin/env python3
 """Turn images.toml into GitHub Actions matrices.
 
-Prints three lines for $GITHUB_OUTPUT:
+Prints four lines for $GITHUB_OUTPUT:
   build=<JSON>   one entry per image and architecture, default base (Fedora)
   merge=<JSON>   one entry per image, for the multi-arch manifest step
   debian=<JSON>  one entry per image and architecture on the Debian base
+  debian_merge=<JSON>  one entry per published bootable Debian image
 
 Entries on the default base resolve as they always have, so the first two
 lines don't change when a Debian entry is added (test_matrix.py checks that
 against a snapshot). Debian entries ([bases.debian], base = "debian") go to
 their own line and their own job in build.yml: the Fedora jobs (rechunk,
-SBOM, publish, the VM gates) never see them. The Debian lane doesn't
-publish from build.yml yet: arm32-spike.yml publishes monk:forky for armhf,
-and a second publisher of the same tag would overwrite it (factory#147).
+SBOM, publish, the VM gates) never see them. A bootable Debian image with
+`publish = true` is pushed by its own job once it has booted, and tagged and
+signed by build.yml's publish-debian job (the debian_merge line). Monk is the
+exception: arm32-spike.yml publishes monk:forky for armhf, and a second
+publisher of the same tag would overwrite it (factory#147).
 
 Each [images.<id>] entry is one tag. `repo` names the registry repository
 and the build_files/ directory (default: the id). `platform` adds a platform
@@ -63,7 +66,7 @@ SESSIONS = {"none", "screencast", "wayland"}
 
 def main(path: str = "images.toml") -> None:
     data = tomllib.loads(Path(path).read_text())
-    build, merge, debian = [], [], []
+    build, merge, debian, debian_merge = [], [], [], []
     seen = set()
 
     try:
@@ -156,8 +159,8 @@ def main(path: str = "images.toml") -> None:
         # The lane's shared parts are Monk; every other image adds its own.
         if repo != "monk" and not Path(f"build_files/{repo}/install.sh").is_file():
             sys.exit(f"{name}: no build_files/{repo}/install.sh for the Debian lane")
-        if common["publish"] and not overlay:
-            sys.exit(f"{name}: the Debian lane doesn't publish from build.yml yet "
+        if common["publish"] and not overlay and repo == "monk":
+            sys.exit(f"{name}: build.yml doesn't publish monk on Debian yet "
                      "(arm32-spike.yml publishes monk:forky); set publish = false")
         if not cfg.get("containerfile"):
             sys.exit(f"{name}: [bases.{cfg['base']}] has no containerfile")
@@ -200,10 +203,13 @@ def main(path: str = "images.toml") -> None:
                 # release and arch.
                 "cache": f"{cfg['base']}-{release}-{arch}",
             })
+        if common["publish"]:
+            debian_merge.append({**common, "arches": " ".join(arches)})
 
     print("build=" + json.dumps({"include": build}))
     print("merge=" + json.dumps({"include": merge}))
     print("debian=" + json.dumps({"include": debian}))
+    print("debian_merge=" + json.dumps({"include": debian_merge}))
 
 
 if __name__ == "__main__":

@@ -377,7 +377,10 @@ def packages(path="images.toml"):
     out = io.StringIO()
     with contextlib.redirect_stdout(out):
         matrix.main(path)
-    merge = json.loads(out.getvalue().splitlines()[1].removeprefix("merge="))["include"]
+    lines = out.getvalue().splitlines()
+    merge = json.loads(lines[1].removeprefix("merge="))["include"]
+    # Bootable Debian images are tagged by their own job (publish-debian).
+    merge += json.loads(lines[3].removeprefix("debian_merge="))["include"]
     result = {}
     for entry in merge:
         registry, streams, required = result.setdefault(entry["image"], (entry["registry"], set(), set()))
