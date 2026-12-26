@@ -104,7 +104,8 @@ build_one() {
         # Only the patches the recipe lists, in its order.
         { grep -o 'file://[^ ]*\.patch' "${meta}/${recipe}" || true; } | sed 's@file://@@' | while read -r p; do
             echo "--- patch ${p}"
-            git -C "${src}" apply "$(find "$(dirname "${meta}/${recipe}")" -name "${p}" | head -1)"
+            # Patches sit in a directory named for the recipe, beside it.
+            git -C "${src}" apply "${meta}/${recipe%_*.bb}/${p}"
         done
     fi
     cd "${src}"
