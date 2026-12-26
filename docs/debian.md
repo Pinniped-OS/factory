@@ -87,6 +87,11 @@ QEMU's `screendump`): Lomiri's greeter drew on a KMS display with software
 rendering. The frame is in the job's artifact as `boot.ppm`. It doesn't show
 that a login works.
 
+Weddell's qtmir also carries two commits from qtmir's merge request 197, so
+Lomiri draws on a display with no hardware GL. Without them it runs and the
+screen stays empty, which is what the boot test's VM has: a display with no
+3D. Drop the patch once Debian's qtmir has the fix.
+
 ### In Selkie
 
 `weddell:forky-droidc` is built by the Containerfile's `droidc` stage, from
@@ -100,9 +105,10 @@ in a window of Selkie's compositor:
 - Lomiri's size follows Android's display scale (`GRID_UNIT_PX`).
 - Android turns the window, so a device profile, `selkie`, stops Lomiri from
   turning itself as well.
-- qtmir is rebuilt with one patch (`build_files/weddell/qtmir/`), so Lomiri
-  redraws at the new size when the window turns, folds or splits. Without it
-  half the screen stays black. Drop it once Debian's qtmir has the fix.
+- Weddell's own qtmir (`build_files/weddell/qtmir/`, in both images) has a
+  patch so Lomiri redraws at the new size when the window turns, folds or
+  splits. Without it half the screen stays black. Drop it once Debian's
+  qtmir has the fix.
 
 Its rows are in `matrix.py`'s `build` list with the other `-droidc` images,
 so the droidc gate blocks merging for it as it does for them.

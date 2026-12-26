@@ -3,10 +3,9 @@
 # debian/droidc.sh runs this on weddell:forky-droidc only.
 set -euo pipefail
 
-# Mir's Wayland platform draws in the host's compositor, and qtmir is
-# rebuilt to follow that window's size (qtmir/build.sh).
-apt-get install -y --no-install-recommends mir-platform-graphics-wayland /qtmir/*.deb
-[[ "$(dpkg-query -W -f='${Version}' qtmir)" == *+pinniped1 ]]
+# Mir's Wayland platform draws in the host's compositor. Weddell's own qtmir
+# (install.sh) follows that window's size.
+apt-get install -y --no-install-recommends mir-platform-graphics-wayland
 
 # What droidc runs: name the host's display to Mir, and size Lomiri's grid
 # unit (8 pixels at scale 1) from Android's scale.

@@ -85,6 +85,11 @@ for package in "${lomiri[@]}"; do
     esac
 done
 
+# Weddell's own qtmir (qtmir/build.sh), over Debian's: it follows a window
+# that changes size, and draws on displays without hardware GL.
+apt-get install -y --no-install-recommends /pkgs/qtmir/*.deb
+[[ "$(dpkg-query -W -f='${Version}' qtmir)" == *+pinniped2 ]]
+
 # NetworkManager, which Lomiri's network indicator talks to, has the wired
 # ports as well as Wi-Fi, so systemd-networkd stays off.
 rm -f /usr/lib/systemd/network/80-pinniped-wired.network
