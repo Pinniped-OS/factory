@@ -26,7 +26,7 @@ if [ -n "${KERNEL_RELEASE:-}" ]; then
     (
         cd /kernel
         dnf -y download --repo=k \
-            --repofrompath="k,https://dl.fedoraproject.org/pub/fedora/linux/releases/${KERNEL_RELEASE}/Everything/x86_64/os/" \
+            --repofrompath="k,https://dl.fedoraproject.org/pub/fedora/linux/releases/${KERNEL_RELEASE}/Everything/$(uname -m)/os/" \
             kernel-core kernel-modules-core kernel-modules kernel-devel
         rpmkeys --import "/usr/share/pki/rpm-gpg/RPM-GPG-KEY-fedora-${KERNEL_RELEASE}-primary"
         rpmkeys --checksig ./*.rpm
@@ -125,6 +125,11 @@ install -D -m 0644 "${ctx}/setup-root-conf.toml" "${out}/usr/lib/composefs/setup
 # Kernel arguments, including the androidboot.* properties Android's init
 # reads. The initramfs also hands them to init as arguments.
 install -D -m 0644 "${ctx}/kargs-${payload}.toml" "${out}/usr/lib/bootc/kargs.d/10-android.toml"
+# The serial console's name is the one thing in there that differs by
+# architecture: QEMU's aarch64 machine has a PL011.
+if [ "$(uname -m)" = aarch64 ]; then
+    sed -i 's/console=ttyS0,115200n8/console=ttyAMA0/' "${out}/usr/lib/bootc/kargs.d/10-android.toml"
+fi
 
 # What the initramfs does differently for each payload (initramfs/init).
 mkdir -p "${out}/usr/lib/pinniped"

@@ -64,10 +64,19 @@ accel=(-accel tcg,thread=multi -cpu max)
 if [ -w /dev/kvm ]; then
     accel=(-accel kvm -cpu host)
 fi
-timeout "${INSTALL_TIMEOUT}" qemu-system-x86_64 \
-    -machine q35 "${accel[@]}" -smp "$(nproc)" -m 4096 \
+# ARCH: the image's architecture, when it isn't the build host's. An aarch64
+# install on another host is emulated in full and takes several times longer.
+qemu=(qemu-system-x86_64 -machine q35)
+console=ttyS0
+if [ "${ARCH:-$(uname -m)}" = aarch64 ]; then
+    qemu=(qemu-system-aarch64 -machine virt)
+    console=ttyAMA0
+    [ "$(uname -m)" = aarch64 ] || accel=(-accel tcg,thread=multi -cpu max)
+fi
+timeout "${INSTALL_TIMEOUT}" "${qemu[@]}" \
+    "${accel[@]}" -smp "$(nproc)" -m 4096 \
     -kernel "${kernel}" \
-    -append "root=/dev/vda rw console=ttyS0 selinux=0 init=/vm-init.sh panic=-1" \
+    -append "root=/dev/vda rw console=${console} selinux=0 init=/vm-init.sh panic=-1" \
     -drive if=virtio,format=raw,file="${work}/installer.img" \
     -drive if=virtio,format=raw,file="${disk}" \
     -netdev user,id=net0 -device virtio-net-pci,netdev=net0 \

@@ -77,8 +77,13 @@ done
 tar --xattrs --xattrs-include='security.capability' --numeric-owner -C "${r}" -cf /w/aosp-root.tar .
 EOF
 chmod +x "${work}/unpack.sh"
-docker run --rm -v "${work}:/w" "${FEDORA}" /w/unpack.sh "${zip}" >&2
+# DOCKER_RUN_ARGS: extra arguments for a build host that needs them, such as
+# a proxy for dnf.
+# shellcheck disable=SC2086
+docker run --rm ${DOCKER_RUN_ARGS:-} -v "${work}:/w" "${FEDORA}" /w/unpack.sh "${zip}" >&2
 
-name="localhost/aosp-cf:${bid}"
-docker import "${work}/aosp-root.tar" "${name}" >&2
+# PLATFORM: the image's platform when it isn't the build host's, for
+# example linux/arm64 for an aosp_cf_arm64 target.
+name="localhost/aosp-cf:${product}-${bid}"
+docker import ${PLATFORM:+--platform "${PLATFORM}"} "${work}/aosp-root.tar" "${name}" >&2
 echo "${name}"

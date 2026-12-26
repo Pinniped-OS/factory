@@ -23,6 +23,8 @@ ARG ANDROID=docker.io/redroid/redroid:14.0.0_64only-latest@sha256:0a611199ba2e0b
 # Fedora's kernel, bootc and glibc. Not pinned: the factory's pinned base
 # digest is for the mirror the main build uses.
 ARG FEDORA_BOOTC=quay.io/fedora/fedora-bootc:45
+# Which stage bootc comes from: bootc-build (from source) or bootc-distro.
+ARG BOOTC_FROM=bootc-build
 
 FROM ${ANDROID} AS android
 
@@ -44,6 +46,16 @@ RUN git clone --depth 1 --branch "${BOOTC_VERSION}" https://github.com/bootc-dev
     rm -rf target /tmp/cargo && \
     /out/usr/bin/bootc --version
 
+# The base image's own bootc, for a build where compiling one is out of reach
+# (an aarch64 image built under emulation): --build-arg BOOTC_FROM=bootc-distro.
+# It is the older release the comment above describes, so that image can
+# install, boot and report its status but shouldn't be asked to switch.
+FROM ${FEDORA_BOOTC} AS bootc-distro
+RUN install -D -m 0755 /usr/bin/bootc /out/usr/bin/bootc && \
+    install -D -m 0755 /usr/lib/bootc/initramfs-setup /out/usr/lib/bootc/initramfs-setup
+
+FROM ${BOOTC_FROM} AS bootc-pick
+
 # --- the Linux side: kernel, initramfs, bootc ---------------------------------
 # Also the image `bootc install` runs from (install.sh), since the Android
 # root has no partitioning or mkfs tools bootc can call.
@@ -55,7 +67,7 @@ ARG PAYLOAD
 # A Fedora release to take the kernel from, when the base image's is newer
 # than the Android build accepts. See build-linux.sh.
 ARG KERNEL_RELEASE=
-COPY --from=bootc-build /out/ /
+COPY --from=bootc-pick /out/ /
 COPY spikes/android /ctx
 RUN --mount=type=bind,from=android,source=/,target=/android \
     IMAGE_VERSION="${IMAGE_VERSION}" SELINUX="${SELINUX}" PAYLOAD="${PAYLOAD}" KERNEL_RELEASE="${KERNEL_RELEASE}" \

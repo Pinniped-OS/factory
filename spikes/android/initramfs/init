@@ -43,7 +43,10 @@ done
 # A generic bootc image has no root= argument: the root partition is found by
 # its GPT type, as the Discoverable Partitions Specification says and as
 # systemd's gpt-auto generator does on the other seals.
-root_type=4f68bce3-e8cd-4db1-96e7-fbcaf984b709 # Linux root (x86-64)
+case "$(uname -m)" in
+    aarch64) root_type=b921b045-1df0-41c3-af44-4c6f280d3fae ;; # Linux root (ARM64)
+    *) root_type=4f68bce3-e8cd-4db1-96e7-fbcaf984b709 ;;       # Linux root (x86-64)
+esac
 find_root() {
     case "${root}" in
         UUID=* | LABEL=*) findfs "${root}" 2> /dev/null ;;
