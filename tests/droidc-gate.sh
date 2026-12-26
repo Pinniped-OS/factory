@@ -672,7 +672,7 @@ unit_checks() {
   # each other: show that for each unit it stopped or that failed.
   units=$(cat "${logs[@]}" 2>/dev/null |
     grep -aoE 'systemd \[[^]]*\]: (Stopping |Stopped )?[A-Za-z0-9@_.-]+\.service(: (Failed with result|Scheduled restart))?' |
-    grep -E 'Stopping |Stopped |Failed with|Scheduled restart' | grep -oE '[A-Za-z0-9@_.-]+\.service' | sort -u | head -n 12)
+    grep -E 'Stopping |Stopped |Failed with|Scheduled restart' | grep -oE '[A-Za-z0-9@_.-]+\.service' | sort -u | head -n 12 || true)
   while IFS= read -r unit; do
     [[ -n "$unit" ]] || continue
     for dir in etc/systemd/user usr/lib/systemd/user; do
@@ -685,8 +685,10 @@ unit_checks() {
   sed -E 's/0x[0-9a-f]+/0x…/g; s/^[0-9:. -]+//' "$WORK/session.log" 2>/dev/null | sort | uniq -c | sort -rn | awk '$1 >= 5' | head -n 30 | cut -c1-320 || true
   # The shell's own units: the user units that run its program.
   shell_units=$(grep -lE "^ExecStart=.*/${SHELL_PROC}( |\$)" "$RF"/{etc,usr/lib}/systemd/user/*.service 2>/dev/null |
-    xargs -r -n1 basename | sort -u)
-  [[ "$SHELL_PROC" == lomiri ]] && shell_units=$(printf '%s\nlomiri.service\n' "$shell_units" | sed '/^$/d' | sort -u)
+    xargs -r -n1 basename | sort -u || true)
+  if [[ "$SHELL_PROC" == lomiri ]]; then
+    shell_units=$(printf '%s\nlomiri.service\n' "$shell_units" | sed '/^$/d' | sort -u)
+  fi
   echo "the shell's units: $(tr '\n' ' ' <<<"${shell_units:-none}")"
   needs=
   while IFS= read -r su; do
