@@ -126,7 +126,7 @@ run "a graphical image without its login screen fails" fail pflash \
 grep -q "lightdm.service didn't start" "${work}/out" || { echo "FAIL: no login screen failure message"; failures=$((failures + 1)); }
 
 # WANT_FRAME: the login screen must draw, on a display the machine is given.
-weddell=(PRETTY_NAME=Weddell FAKE_NAME=Weddell WANT_UNIT=lightdm.service FAKE_UNIT=lightdm.service ARCH=arm64 FAKE_FLAVOUR=arm64)
+weddell=(PRETTY_NAME=Weddell FAKE_NAME=Weddell WANT_UNIT=lightdm.service FAKE_UNIT=lightdm.service ARCH=arm64 FAKE_FLAVOUR=arm64 HAVE_KVM=1)
 run "a login screen that drew passes" pass pflash "${weddell[@]}" WANT_FRAME=1 FAKE_SCREEN=desktop
 grep -qx 'virtio-gpu-pci' "${work}/args" || { echo "FAIL: WANT_FRAME gives the machine no display"; failures=$((failures + 1)); }
 grep -q 'colours sampled' "${work}/out" || { echo "FAIL: no report of what the screen shows"; failures=$((failures + 1)); }
@@ -141,6 +141,10 @@ sed -n 's/^type=11,value=io\.systemd\.credential\.binary:systemd\.unit-dropin\.g
 run "a screen still on the text console fails" fail pflash "${weddell[@]}" WANT_FRAME=1 FAKE_SCREEN=console BOOT_TIMEOUT=3
 grep -q 'The login screen drew nothing' "${work}/out" || { echo "FAIL: no failure message for an empty screen"; failures=$((failures + 1)); }
 run "a display that can't be read fails" fail pflash "${weddell[@]}" WANT_FRAME=1 FAKE_SCREEN=refuse BOOT_TIMEOUT=3
+# Without KVM the screen isn't checked, and the test says so.
+run "WANT_FRAME without KVM passes on the login screen's unit alone" pass pflash "${weddell[@]}" WANT_FRAME=1 FAKE_SCREEN=console HAVE_KVM=0
+grep -q 'No KVM: not checking the screen' "${work}/out" || { echo "FAIL: no notice that the screen wasn't checked"; failures=$((failures + 1)); }
+if grep -q 'virtio-gpu' "${work}/args"; then echo "FAIL: a display device for a screen that isn't checked"; failures=$((failures + 1)); fi
 run "without WANT_FRAME the machine has no display device" pass pflash "${weddell[@]}"
 if grep -q 'virtio-gpu' "${work}/args"; then echo "FAIL: a display device without WANT_FRAME"; failures=$((failures + 1)); fi
 if grep -q 'smbios' "${work}/args"; then echo "FAIL: a diagnostic unit without WANT_FRAME"; failures=$((failures + 1)); fi

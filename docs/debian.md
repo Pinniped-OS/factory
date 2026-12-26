@@ -87,6 +87,11 @@ QEMU's `screendump`): Lomiri's greeter drew on a KMS display with software
 rendering. The frame is in the job's artifact as `boot.ppm`. It doesn't show
 that a login works.
 
+The screen is only checked with KVM, which CI's x86_64 runners have and its
+arm64 runners don't: Lomiri gives Mir ten seconds to start and aborts
+otherwise, and under emulation that is too few. The boot test says when it
+skipped the check.
+
 ### In Selkie
 
 `weddell:forky-droidc` is built by the Containerfile's `droidc` stage, from
