@@ -43,6 +43,7 @@ jobs:
       monk-target: ${{ steps.matrix.outputs.monk-target }}
       merge: ${{ steps.matrix.outputs.merge }}
       debian: ${{ steps.matrix.outputs.debian }}
+      debian_merge: ${{ steps.matrix.outputs.debian_merge }}
       date: ${{ steps.date.outputs.date }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
@@ -433,11 +434,16 @@ jobs:
     timeout-minutes: 180
     permissions:
       contents: read
+      # To push a published image by digest, from main only (PUSH below).
+      packages: write
     strategy:
       fail-fast: false
       matrix: ${{ fromJSON(needs.matrix.outputs.debian) }}
     env:
       REF: localhost/${{ matrix.image }}:${{ matrix.tag }}
+      REPO: ${{ matrix.registry }}/${{ matrix.image }}
+      # As in build-fedora.yml: nothing is pushed for a pull request or the merge queue.
+      PUSH: ${{ github.event_name != 'pull_request' && github.event_name != 'merge_group' && github.ref == 'refs/heads/main' && matrix.publish }}
       ARCH: ${{ matrix.deb_arch }}
       RELEASE: ${{ matrix.release }}
     steps:
@@ -549,6 +555,48 @@ jobs:
           # A graphical image's login screen must also draw.
           WANT_FRAME: ${{ matrix.boot_unit != '' && '1' || '0' }}
         run: bash tests/debian/boot-test.sh out/disk.raw out/boot.log
+
+      # Only an image that booted is published. It leaves root's storage as
+      # the registry will hold it, so its digest is known before any push;
+      # this runs on pull requests too, where nothing is pushed.
+      - name: Export the tested image
+        id: export
+        if: matrix.publish && steps.boot.outcome == 'success'
+        continue-on-error: true
+        run: |
+          set -euo pipefail
+          rm -f out/disk.raw
+          sudo skopeo copy "containers-storage:${REF}" "oci:${RUNNER_TEMP}/tested:image"
+          sudo chown -R "$(id -u):$(id -g)" "${RUNNER_TEMP}/tested"
+          digest="$(skopeo inspect --format '{{.Digest}}' "oci:${RUNNER_TEMP}/tested:image")"
+          [[ "${digest}" == sha256:* ]] || { echo "::error::No digest for the exported image"; exit 1; }
+          skopeo inspect --format '{{.Os}}/{{.Architecture}} {{.Digest}}' "oci:${RUNNER_TEMP}/tested:image"
+          echo "digest=${digest}" >> "$GITHUB_OUTPUT"
+          df -h /
+
+      # By digest, with no tag: publish-debian signs it and only then tags it.
+      - name: Push the tested image by digest
+        id: push
+        if: env.PUSH == 'true' && steps.export.outcome == 'success'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_ACTOR: ${{ github.actor }}
+          DIGEST: ${{ steps.export.outputs.digest }}
+        run: |
+          set -euo pipefail
+          echo "${GH_TOKEN}" | skopeo login ghcr.io -u "${GH_ACTOR}" --password-stdin
+          skopeo copy --preserve-digests --retry-times 3 \
+            "oci:${RUNNER_TEMP}/tested:image" "docker://${REPO}@${DIGEST}"
+          mkdir -p "${RUNNER_TEMP}/digests"
+          touch "${RUNNER_TEMP}/digests/${DIGEST#sha256:}"
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: env.PUSH == 'true' && steps.push.outcome == 'success'
+        with:
+          name: digests-${{ matrix.id }}--${{ matrix.arch }}
+          path: ${{ runner.temp }}/digests/*
+          if-no-files-found: error
+          retention-days: 1
 
       - name: Report (not blocking)
         if: always()
@@ -903,6 +951,127 @@ jobs:
             echo "Verified ${REPO}@${d}"
           done
 
+  # A published bootable Debian image (matrix.py's debian_merge line): the
+  # debian job pushed each architecture by digest once it had booted. Signed
+  # and tagged as publish does it. Its own job, so that the Debian lane, which
+  # doesn't block merging, can't hold back the Fedora images: when an
+  # architecture didn't boot, this fails and the tags stay where they were.
+  publish-debian:
+    name: Publish ${{ matrix.image }}:${{ matrix.tag }}
+    needs: [matrix, script-tests, debian]
+    if: github.event_name != 'pull_request' && github.event_name != 'merge_group' && github.ref == 'refs/heads/main' && contains(needs.matrix.outputs.debian_merge, '"id"')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      packages: write
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.matrix.outputs.debian_merge) }}
+    env:
+      REPO: ${{ matrix.registry }}/${{ matrix.image }}
+      TAG: ${{ matrix.tag }}
+      ALIAS: ${{ matrix.alias }}
+      ARCHES: ${{ matrix.arches }}
+      DATE: ${{ needs.matrix.outputs.date }}
+      SIGNING_SECRET: ${{ secrets.SIGNING_SECRET }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      # The image ships keys/cosign.pub and refuses unsigned updates.
+      - name: Check signing setup
+        run: |
+          if [[ ! -f keys/cosign.pub || -z "${SIGNING_SECRET}" ]]; then
+            echo "::error::Publishing needs keys/cosign.pub and the SIGNING_SECRET secret"
+            exit 1
+          fi
+
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          path: ${{ runner.temp }}/digests
+          pattern: digests-${{ matrix.id }}--*
+          merge-multiple: true
+
+      # One digest per architecture, or nothing is tagged: an index with an
+      # architecture missing would take that architecture's updates away.
+      - name: Check every architecture was pushed
+        run: |
+          set -euo pipefail
+          mkdir -p "${RUNNER_TEMP}/digests"
+          read -r -a arches <<< "${ARCHES}"
+          found="$(find "${RUNNER_TEMP}/digests" -type f | wc -l)"
+          if [[ "${found}" -ne "${#arches[@]}" ]]; then
+            echo "::error::${REPO}:${TAG} needs ${#arches[@]} images (${ARCHES}) and ${found} booted and were pushed; not publishing"
+            exit 1
+          fi
+
+      - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3.12.0
+
+      - uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3.7.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - uses: sigstore/cosign-installer@398d4b0eeef1380460a10c8013a76f728fb906ac # v3.9.1
+        with:
+          # cosign 2 writes the .sig tags that podman and bootc read.
+          cosign-release: v2.6.3
+
+      # factory#317: sign each architecture's image before any tag moves.
+      - name: Sign the per-architecture images
+        working-directory: ${{ runner.temp }}/digests
+        env:
+          COSIGN_PRIVATE_KEY: ${{ secrets.SIGNING_SECRET }}
+          COSIGN_PASSWORD: ${{ secrets.COSIGN_PASSWORD }}
+          KEY: ${{ github.workspace }}/keys/cosign.pub
+          SIGN: ${{ github.workspace }}/.github/scripts/sign-digests.sh
+        run: |
+          refs=()
+          for digest in *; do refs+=("${REPO}@sha256:${digest}"); done
+          "${SIGN}" "${refs[@]}"
+
+      - name: Create the multi-arch tag
+        working-directory: ${{ runner.temp }}/digests
+        env:
+          TITLE: Pinniped OS ${{ matrix.pretty_name }}
+          DESCRIPTION: ${{ matrix.description }}
+          SOURCE: https://github.com/${{ github.repository }}
+        run: |
+          refs=()
+          for digest in *; do refs+=("${REPO}@sha256:${digest}"); done
+          docker buildx imagetools create \
+            --annotation "index:org.opencontainers.image.title=${TITLE}" \
+            --annotation "index:org.opencontainers.image.description=${DESCRIPTION}" \
+            --annotation "index:org.opencontainers.image.source=${SOURCE}" \
+            --annotation "index:org.opencontainers.image.licenses=MIT" \
+            --tag "${REPO}:${TAG}" \
+            --tag "${REPO}:${TAG}-${DATE}" \
+            --tag "${REPO}:${ALIAS}" \
+            "${refs[@]}"
+          docker buildx imagetools inspect "${REPO}:${TAG}"
+
+      - name: Sign the index and check every signature
+        env:
+          COSIGN_PRIVATE_KEY: ${{ secrets.SIGNING_SECRET }}
+          COSIGN_PASSWORD: ${{ secrets.COSIGN_PASSWORD }}
+        run: |
+          set -euo pipefail
+          manifest="$(docker buildx imagetools inspect "${REPO}:${TAG}" --format '{{json .Manifest}}')"
+          digest="$(jq -r .digest <<< "${manifest}")"
+          .github/scripts/sign-digests.sh "${REPO}@${digest}"
+          mapfile -t children < <(jq -r '.manifests[].digest' <<< "${manifest}")
+          if [[ ${#children[@]} -eq 0 ]]; then
+            echo "::error::${REPO}:${TAG} lists no images to verify"
+            exit 1
+          fi
+          for d in "${digest}" "${children[@]}"; do
+            cosign verify --key keys/cosign.pub "${REPO}@${d}" > /dev/null
+            echo "Verified ${REPO}@${d}"
+          done
+
   # factory#33: a package list and a record of how each published image was
   # built. Runs per architecture on the digest the build job pushed, so the
   # attachments follow the digest through any later retag or promotion
@@ -1076,8 +1245,11 @@ jobs:
   # docs/catalog.md.
   catalog:
     name: Publish the image catalog
-    needs: [matrix, droidc, publish]
-    if: github.event_name != 'pull_request' && github.event_name != 'merge_group' && github.ref == 'refs/heads/main'
+    # After publish-debian, so the catalog lists the index it just tagged, but
+    # not held back by it: when it fails its tags haven't moved, and the
+    # catalog lists what they still point at.
+    needs: [matrix, droidc, publish, publish-debian]
+    if: ${{ !cancelled() && needs.matrix.result == 'success' && needs.droidc.result == 'success' && needs.publish.result == 'success' && github.event_name != 'pull_request' && github.event_name != 'merge_group' && github.ref == 'refs/heads/main' }}
     runs-on: ubuntu-24.04
     permissions:
       contents: write
