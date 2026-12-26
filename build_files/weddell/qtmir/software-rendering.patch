@@ -1,0 +1,196 @@
+Description: Draw on displays without hardware GL
+ On a display Mir can only reach through dumb buffers (a VM without 3D, a
+ GPU Mesa has no driver for), Mir's egl-generic renderer gives qtmir a
+ surfaceless output surface. That surface's context was left current on the
+ thread that made it, so Qt's render thread never got it and every GL call
+ failed; and Qt drew to framebuffer 0, which such a context doesn't have.
+ Lomiri ran and the screen stayed empty.
+ .
+ Two commits from qtmir's merge request 197, "Support software rendering on
+ Mir 2", on top of resize.patch:
+ 856cfb50 mirserver: release output surface context after creating it
+ aab52c94 mirserver: render into the output surface's FBO on surfaceless contexts
+Author: Marius Gripsgard
+Origin: https://gitlab.com/ubports/development/core/qtmir/-/merge_requests/197
+--- a/src/platforms/mirserver/miropenglcontext.cpp
++++ b/src/platforms/mirserver/miropenglcontext.cpp
+@@ -215,6 +215,16 @@ void MirOpenGLContext::doneCurrent()
+     }
+ }
+ 
++GLuint MirOpenGLContext::defaultFramebufferObject(QPlatformSurface *surface) const
++{
++    if (surface->surface()->surfaceClass() == QSurface::Offscreen) {
++        return QPlatformOpenGLContext::defaultFramebufferObject(surface);
++    }
++
++    auto screenWindow = static_cast<ScreenPlatformWindow*>(surface);
++    return screenWindow ? screenWindow->defaultFramebufferObject() : 0;
++}
++
+ QFunctionPointer MirOpenGLContext::getProcAddress(const char *procName)
+ {
+     return eglGetProcAddress(procName);
+--- a/src/platforms/mirserver/miropenglcontext.h
++++ b/src/platforms/mirserver/miropenglcontext.h
+@@ -47,6 +47,7 @@ public:
+ 
+     bool makeCurrent(QPlatformSurface *surface) override;
+     void doneCurrent() override;
++    GLuint defaultFramebufferObject(QPlatformSurface *surface) const override;
+ 
+     bool isSharing() const override { return false; }
+ 
+--- a/src/platforms/mirserver/platformscreen.cpp
++++ b/src/platforms/mirserver/platformscreen.cpp
+@@ -34,6 +34,12 @@
+ #include <mir/renderer/gl/gl_surface.h>
+ #include <mir/graphics/display_sink.h>
+ 
++#include <EGL/egl.h>
++#include <GLES2/gl2.h>
++#include <GLES2/gl2ext.h>
++
++#include <cstring>
++
+ #else
+ 
+ #include <mir/graphics/display_buffer.h>
+@@ -60,6 +66,29 @@ namespace mg = mir::geometry;
+ #define WARNING_MSG_SCREENS qCWarning(QTMIR_SCREENS).nospace() << "PlatformScreen[" << (void*)this <<"]::" << __func__
+ #define WARNING_MSG_SENSORS qCWarning(QTMIR_SENSOR_MESSAGES).nospace() << "PlatformScreen[" << (void*)this <<"]::" << __func__
+ 
++#if MIR_SERVER_VERSION >= MIR_VERSION_NUMBER(2, 20, 0)
++namespace {
++// Whether glReadPixels() can reverse the order of the rows in the current context.
++bool canReverseRows()
++{
++    static auto const qtmir_glGetString =
++        reinterpret_cast<GLubyte const *(*)(GLenum)>(eglGetProcAddress("glGetString"));
++
++    auto const extensions = reinterpret_cast<char const *>(qtmir_glGetString(GL_EXTENSIONS));
++    return extensions && std::strstr(extensions, "GL_ANGLE_pack_reverse_row_order");
++}
++
++// Set whether glReadPixels() reverses the order of the rows. Only valid if canReverseRows().
++void setReverseRows(bool reverse)
++{
++    static auto const qtmir_glPixelStorei =
++        reinterpret_cast<void (*)(GLenum, GLint)>(eglGetProcAddress("glPixelStorei"));
++
++    qtmir_glPixelStorei(GL_PACK_REVERSE_ROW_ORDER_ANGLE, reverse ? GL_TRUE : GL_FALSE);
++}
++}
++#endif
++
+ namespace {
+ bool isLittleEndian() {
+     unsigned int i = 1;
+@@ -494,6 +523,11 @@ void PlatformScreen::setMirDisplaySink(mir::graphics::GLRenderingProvider &glPro
+     if (sink != m_lastDisplaySink || sinkSize != m_lastDisplaySinkSize) {
+         m_outputSurface.reset(); // two EGL surfaces can't share one native window
+         m_outputSurface = glProvider.surface_for_sink(*sink, MirGLConfig{});
++        // Some output surfaces (e.g. Mir's CPUCopyOutputSurface, used by the egl-generic
++        // renderer on software/dumb-buffer outputs) leave their EGL context current on the
++        // creating thread. Release it so the Qt render thread can make it current.
++        // Also fixed upstream in https://github.com/canonical/mir/pull/5585, but harmless to keep.
++        m_outputSurface->release_current();
+         m_lastDisplaySink = sink;
+         m_lastDisplaySinkSize = sinkSize;
+         DEBUG_MSG_SCREENS << "(outputSurface=" << m_outputSurface.get() << ", outputSink=" << sink <<  ", displayGroup=" << group << ") [new sink]";
+@@ -518,7 +552,12 @@ void PlatformScreen::setMirDisplayBuffer(mir::graphics::DisplayBuffer *buffer, m
+ void PlatformScreen::swapBuffers()
+ {
+ #if MIR_SERVER_VERSION >= MIR_VERSION_NUMBER(2, 20, 0)
+-    m_displaySink->set_next_image(m_outputSurface->commit());
++    // commit() reads the pixels back with glReadPixels()
++    if (m_reverseRows) setReverseRows(true);
++    auto framebuffer = m_outputSurface->commit();
++    if (m_reverseRows) setReverseRows(false);
++
++    m_displaySink->set_next_image(std::move(framebuffer));
+ #else
+     m_renderTarget->swap_buffers();
+ #endif
+@@ -541,6 +580,37 @@ void PlatformScreen::makeCurrent()
+ {
+ #if MIR_SERVER_VERSION >= MIR_VERSION_NUMBER(2, 20, 0)
+     m_outputSurface->make_current();
++
++    // Output surfaces backed by a surfaceless context (e.g. Mir's CPUCopyOutputSurface,
++    // used for software rendering) have no default framebuffer; they render into
++    // an FBO that bind() makes current. Remember it so Qt renders into it.
++    m_defaultFbo = 0;
++    m_reverseRows = false;
++    if (eglGetCurrentSurface(EGL_DRAW) != EGL_NO_SURFACE) {
++        return;
++    }
++
++    // Qt can't flip its projection when rendering with OpenGL, so top-row-first surfaces
++    // have to be flipped for it, while commit() reads the pixels back.
++    bool const topRowFirst = m_outputSurface->layout() == mir::graphics::gl::OutputSurface::Layout::TopRowFirst;
++    m_reverseRows = topRowFirst && canReverseRows();
++
++    if (topRowFirst && !m_reverseRows) {
++        static bool warned = false;
++        if (!warned) {
++            qCWarning(QTMIR_SCREENS) << "The GL driver lacks GL_ANGLE_pack_reverse_row_order, the screen will be upside down";
++            warned = true;
++        }
++    }
++
++    // Query the glGetIntegerv function pointer manually to avoid linking to libGL or libGLES.
++    static auto const qtmir_glGetIntegerv =
++        reinterpret_cast<void (*)(GLenum, GLint *)>(eglGetProcAddress("glGetIntegerv"));
++
++    m_outputSurface->bind();
++    GLint fbo = 0;
++    qtmir_glGetIntegerv(GL_FRAMEBUFFER_BINDING, &fbo);
++    m_defaultFbo = fbo;
+ #else
+     m_renderTarget->make_current();
+ #endif
+--- a/src/platforms/mirserver/platformscreen.h
++++ b/src/platforms/mirserver/platformscreen.h
+@@ -153,6 +153,7 @@ protected:
+     void swapBuffers();
+     void makeCurrent();
+     void doneCurrent();
++    unsigned int defaultFramebufferObject() const { return m_defaultFbo; }
+ 
+ private:
+     bool internalDisplay() const;
+@@ -180,6 +181,11 @@ private:
+     mir::renderer::gl::RenderTarget *m_renderTarget;
+ #endif
+     mir::graphics::DisplaySyncGroup *m_displayGroup;
++    unsigned int m_defaultFbo = 0;
++#if MIR_SERVER_VERSION >= MIR_VERSION_NUMBER(2, 20, 0)
++    // Whether to reverse the rows while commit() reads them back, as Qt renders bottom-row-first
++    bool m_reverseRows = false;
++#endif
+     miroil::DisplayId m_displayId;
+     qtmir::OutputTypes m_type;
+     MirPowerMode m_powerMode;
+--- a/src/platforms/mirserver/screenplatformwindow.cpp
++++ b/src/platforms/mirserver/screenplatformwindow.cpp
+@@ -214,3 +214,9 @@ void ScreenPlatformWindow::doneCurrent()
+     auto scrn = static_cast<PlatformScreen *>(screen());
+     if (scrn) scrn->doneCurrent();
+ }
++
++unsigned int ScreenPlatformWindow::defaultFramebufferObject() const
++{
++    auto scrn = static_cast<PlatformScreen *>(screen());
++    return scrn ? scrn->defaultFramebufferObject() : 0;
++}
+--- a/src/platforms/mirserver/screenplatformwindow.h
++++ b/src/platforms/mirserver/screenplatformwindow.h
+@@ -46,6 +46,7 @@ public:
+     void swapBuffers();
+     void makeCurrent();
+     void doneCurrent();
++    unsigned int defaultFramebufferObject() const;
+ 
+ public Q_SLOTS:
+     void setActive(bool active);

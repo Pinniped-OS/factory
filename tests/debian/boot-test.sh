@@ -33,8 +33,13 @@
 # an emergency shell, a firmware that finds nothing to boot, or no login
 # within BOOT_TIMEOUT seconds (TCG is slow). PRETTY_NAME is the image's name
 # in os-release (default Monk). WANT_UNIT names a unit systemd must also report
-# started on the console, such as a graphical image's login screen. The disk is opened with
-# snapshot=on, so a boot never changes it and each boot sees the install.
+# started on the console, such as a graphical image's login screen. With
+# WANT_FRAME=1 the machine also gets a display (virtio-gpu) and, once that
+# unit has started, its screen must show more than a text console does: the
+# login screen drew (screen.py; the frame is kept beside the log as .ppm).
+# That needs KVM: without it the screen is not checked, and the test says so.
+# The disk is opened with snapshot=on, so a boot never changes it and each
+# boot sees the install.
 set -euo pipefail
 
 DISK="${1:?disk image}"
@@ -42,10 +47,24 @@ LOG="${2:-boot.log}"
 ARCH="${ARCH:?ARCH must be amd64, arm64 or armhf}"
 BOOT_TIMEOUT="${BOOT_TIMEOUT:-1500}"
 POLL="${POLL:-10}"
+WANT_FRAME="${WANT_FRAME:-0}"
+FRAME="${LOG%.log}.ppm"
+# A console on the framebuffer has two or three colours.
+FRAME_COLOURS="${FRAME_COLOURS:-16}"
+# How long after WANT_UNIT started the screen may take to draw, in seconds.
+FRAME_TIMEOUT="${FRAME_TIMEOUT:-300}"
+here="$(cd "$(dirname "$0")" && pwd)"
 FIRMWARE="${FIRMWARE:-auto}"
 UBOOT="${UBOOT_BIN:-/usr/lib/u-boot/qemu_arm/u-boot.bin}"
 
-kvm() { [[ -r /dev/kvm && -w /dev/kvm ]]; }
+# HAVE_KVM=1 or 0 says so without looking, for boot-test-firmware.sh.
+kvm() {
+    case "${HAVE_KVM:-}" in
+        1) return 0 ;;
+        0) return 1 ;;
+    esac
+    [[ -r /dev/kvm && -w /dev/kvm ]]
+}
 case "${ARCH}" in
     amd64)
         QEMU="${QEMU:-qemu-system-x86_64}"
@@ -137,6 +156,58 @@ case "${FIRMWARE}" in
         firmware_name="U-Boot's EFI (${UBOOT})"
         ;;
 esac
+display_args=(-display none)
+if [[ "${WANT_FRAME}" == 1 ]]; then
+    [[ "${ARCH}" != armhf ]] || { echo "::error::WANT_FRAME is for amd64 and arm64"; exit 1; }
+fi
+if [[ "${WANT_FRAME}" == 1 ]] && ! kvm; then
+    # Lomiri gives Mir ten seconds to start and aborts if it hasn't (qtmir's
+    # waitForMirStartup). Under emulation it hasn't, so an empty screen there
+    # says nothing about the image.
+    echo "::notice::No KVM: not checking the screen (Lomiri's ten seconds for Mir to start are too few under emulation)"
+    WANT_FRAME=0
+fi
+if [[ "${WANT_FRAME}" == 1 ]]; then
+    # -display none keeps the display device and shows it nowhere: QMP's
+    # screendump reads it.
+    display_args+=(-vga none -device virtio-gpu-pci -qmp "unix:${work}/qmp.sock,server=on,wait=off")
+    # The serial console says a display manager started, not why its screen
+    # stayed empty. systemd takes units as credentials from the firmware's
+    # SMBIOS strings: add one, to this boot only, that prints what the login
+    # screen logged. The disk is not changed.
+    cat > "${work}/diag.service" <<'UNIT'
+[Unit]
+Description=Boot test: what the login screen logged
+After=display-manager.service
+[Service]
+Type=oneshot
+StandardOutput=journal+console
+ExecStart=/bin/sh /run/credentials/@system/boot-test-diag.sh
+UNIT
+    cat > "${work}/diag.sh" <<'DIAG'
+counted() { sed -E 's/^\[[^]]*\] //' "$1" | sort | uniq -c | sort -rn | head -n "$2"; }
+sleep 60
+echo "== boot-test: login screen =="
+systemctl --no-pager --lines=0 status display-manager.service
+loginctl --no-pager list-sessions
+ls -l /dev/dri /sys/class/drm 2>&1
+journalctl -b --no-pager -o cat -k | grep -iE 'drm|virtio.gpu|simple-framebuffer|fbcon' | tail -n 30
+ls /usr/lib/*/mir/server-platform 2>&1
+journalctl -b --no-pager -o cat -u display-manager.service | tail -n 60
+for f in /var/log/lightdm/*.log; do
+  echo "-- $f, first lines"; head -n 150 "$f"
+  echo "-- $f, every line counted"; counted "$f" 60
+done
+echo "-- journal, warnings and worse"; journalctl -b --no-pager -o short-monotonic -p warning | tail -n 80
+echo "== boot-test: end =="
+DIAG
+    printf '[Unit]\nWants=boot-test-diag.service\n' > "${work}/diag.conf"
+    display_args+=(
+        -smbios "type=11,value=io.systemd.credential.binary:systemd.extra-unit.boot-test-diag.service=$(base64 -w0 "${work}/diag.service")"
+        -smbios "type=11,value=io.systemd.credential.binary:systemd.unit-dropin.graphical.target=$(base64 -w0 "${work}/diag.conf")"
+        -smbios "type=11,value=io.systemd.credential.binary:boot-test-diag.sh=$(base64 -w0 "${work}/diag.sh")"
+    )
+fi
 echo "::notice::Booting ${DISK} (${ARCH}) with ${firmware_name}"
 : > "${LOG}"
 
@@ -147,7 +218,7 @@ echo "::notice::Booting ${DISK} (${ARCH}) with ${firmware_name}"
     -device "${disk_device},drive=hd0" \
     -netdev user,id=net0 -device "${net_device},netdev=net0" \
     -device "${rng_device}" \
-    -display none -serial "file:${LOG}" -monitor none \
+    "${display_args[@]}" -serial "file:${LOG}" -monitor none \
     -no-reboot &
 qemu=$!
 trap 'kill "${qemu}" 2>/dev/null || true; rm -rf "${work}"' EXIT
@@ -158,6 +229,10 @@ fail() {
     sed 's/\r//' "${LOG}" | grep -a -E 'U-Boot 20|UEFI firmware|BdsDxe|Booting /|efi: EFI v|Linux version|Kernel command line|composefs|bootc|Welcome to|login:' | cut -c1-400 || true
     echo "--- last lines ---"
     tail -n 80 "${LOG}"
+    if grep -a -q '== boot-test: login screen ==' "${LOG}"; then
+        echo "--- what the login screen logged ---"
+        sed 's/\r//' "${LOG}" | sed -n '/== boot-test: login screen ==/,/== boot-test: end ==/p' | cut -c1-400
+    fi
     exit 1
 }
 
@@ -206,6 +281,23 @@ if [[ -n "${WANT_UNIT:-}" ]]; then
     while ! grep -a -q -E "Started .*${WANT_UNIT//./\\.}" "${LOG}"; do
         ((SECONDS < deadline)) || fail "${WANT_UNIT} didn't start"
         kill -0 "${qemu}" 2>/dev/null || fail "QEMU exited before ${WANT_UNIT} started"
+        sleep "${POLL}"
+    done
+fi
+if [[ "${WANT_FRAME}" == 1 ]]; then
+    # The login screen draws some time after its service starts, but not
+    # long after: don't sit out the boot's whole allowance on an empty one.
+    frame_deadline=$((SECONDS + FRAME_TIMEOUT))
+    ((frame_deadline < deadline)) || frame_deadline=${deadline}
+    shot=
+    while :; do
+        if shot="$(python3 "${here}/screen.py" "${work}/qmp.sock" "${FRAME}" 2>&1)" &&
+            [[ "${shot}" =~ ^[0-9]+x[0-9]+\ ([0-9]+)$ ]] && ((BASH_REMATCH[1] > FRAME_COLOURS)); then
+            echo "The screen shows ${shot% *} with ${shot#* } colours sampled"
+            break
+        fi
+        ((SECONDS < frame_deadline)) || fail "The login screen drew nothing: the screen shows '${shot}', want more than ${FRAME_COLOURS} colours"
+        kill -0 "${qemu}" 2>/dev/null || fail "QEMU exited before the login screen drew"
         sleep "${POLL}"
     done
 fi

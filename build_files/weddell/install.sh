@@ -88,6 +88,11 @@ for package in "${lomiri[@]}"; do
     esac
 done
 
+# Weddell's own qtmir (qtmir/build.sh), over Debian's: it follows a window
+# that changes size, and draws on displays without hardware GL.
+apt-get install -y --no-install-recommends /pkgs/qtmir/*.deb
+[[ "$(dpkg-query -W -f='${Version}' qtmir)" == *+pinniped2 ]]
+
 # The keyboard's server is a Qt 6 Wayland client of Lomiri: without this
 # plugin it aborts at start, over and over (factory#179).
 if ! find /usr/lib -path '*/qt6/plugins/wayland-shell-integration/*xdg-shell*.so' | grep -q .; then
