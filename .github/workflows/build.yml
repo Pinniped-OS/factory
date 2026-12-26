@@ -76,6 +76,7 @@ jobs:
       - run: python3 -m unittest discover -s .github/scripts -p test_debian_packages.py -v
       - name: Test the Debian boot test's firmware and arch choice
         run: bash tests/debian/boot-test-firmware.sh
+      - run: python3 -m unittest discover -s tests/debian -p test_screen.py -v
       - run: python3 -m unittest discover -s .github/scripts -p test_release_notes.py -v
       - run: python3 -m unittest discover -s .github/scripts -p test_scan_images.py -v
       - run: python3 -m unittest discover -s .github/scripts -p test_workflow_pins.py -v
@@ -545,6 +546,8 @@ jobs:
           FIRMWARE: edk2
           PRETTY_NAME: ${{ matrix.pretty_name }}
           WANT_UNIT: ${{ matrix.boot_unit }}
+          # A graphical image's login screen must also draw.
+          WANT_FRAME: ${{ matrix.boot_unit != '' && '1' || '0' }}
         run: bash tests/debian/boot-test.sh out/disk.raw out/boot.log
 
       - name: Report (not blocking)
@@ -585,6 +588,7 @@ jobs:
           path: |
             out/install.log
             out/boot.log
+            out/boot.ppm
           if-no-files-found: ignore
           retention-days: 14
 

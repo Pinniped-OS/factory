@@ -80,8 +80,17 @@ updates until the date moves. Move it, or drop it, once Lomiri is off
 Debian's autoremoval list.
 
 `boot_unit` names the unit the boot test waits for besides the console login,
-`lightdm.service` here. That shows the login screen's service started, not
-that Lomiri drew anything.
+`lightdm.service` here. A graphical image's boot also gets a display
+(virtio-gpu, no acceleration), and once that unit has started the screen must
+show more colours than a text console has (`tests/debian/screen.py`, through
+QEMU's `screendump`): Lomiri's greeter drew on a KMS display with software
+rendering. The frame is in the job's artifact as `boot.ppm`. It doesn't show
+that a login works.
+
+The screen is only checked with KVM, which CI's x86_64 runners have and its
+arm64 runners don't: Lomiri gives Mir ten seconds to start and aborts
+otherwise, and under emulation that is too few. The boot test says when it
+skipped the check.
 
 ### In Selkie
 
