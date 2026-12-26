@@ -1,10 +1,16 @@
 #!/usr/bin/env bash
-# Rebuild Debian's qtmir with resize.patch, in a build stage of
+# Rebuild Debian's qtmir with Weddell's patches, in a build stage of
 # debian/Containerfile, and leave the packages Weddell installs in /out.
 #
-# Under Selkie, Lomiri's screen is a window that changes size when the device
-# turns or folds. Mir follows, but qtmir went on drawing at the old size.
-# Drop this once Debian's qtmir has the fix.
+# resize.patch: under Selkie, Lomiri's screen is a window that changes size
+# when the device turns or folds. Mir follows, but qtmir went on drawing at
+# the old size.
+#
+# software-rendering.patch: on a display with no hardware GL (a VM without
+# 3D, a GPU Mesa has no driver for) Lomiri ran and drew nothing. From
+# qtmir's merge request 197.
+#
+# Drop each once Debian's qtmir has the fix.
 set -euo pipefail
 export DEBIAN_FRONTEND=noninteractive DEB_BUILD_OPTIONS="nocheck nodoc parallel=$(nproc)"
 here="$(cd "$(dirname "$0")" && pwd)"
@@ -16,13 +22,16 @@ mkdir -p /build /out
 cd /build
 apt-get source qtmir
 cd qtmir-*/
-patch -p1 --fuzz=0 < "${here}/resize.patch"
+for p in resize software-rendering; do
+    patch -p1 --fuzz=0 < "${here}/${p}.patch"
+done
 
 # A version just above Debian's, so apt keeps this build over the archive's.
-version="$(dpkg-parsechangelog -S Version)+pinniped1"
+version="$(dpkg-parsechangelog -S Version)+pinniped2"
 {
     printf 'qtmir (%s) UNRELEASED; urgency=medium\n\n' "${version}"
-    printf '  * Ask Mir for a new surface when the output changes size.\n\n'
+    printf '  * Ask Mir for a new surface when the output changes size.\n'
+    printf '  * Draw on displays without hardware GL.\n\n'
     printf ' -- Pinniped OS <factory@pinniped-os.invalid>  %s\n\n' "$(date -R -u -d "@$(dpkg-parsechangelog -S Timestamp)")"
     cat debian/changelog
 } > debian/changelog.new
