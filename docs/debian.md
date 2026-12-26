@@ -10,8 +10,9 @@ Status: `monk:forky` is published for armhf only, signed with the factory
 key. amd64 and arm64 are built, installed and booted on every pull request
 but not published yet (see "Publishing" below). It is not in the image
 catalog yet. `weddell:forky` (Lomiri, amd64 and arm64) is built, installed
-and booted the same way, and not published yet either. Its tag for Selkie on
-Android, `weddell:forky-droidc`, is published.
+and booted the same way, and published from main once both have booted (see
+"Publishing" below). Its tag for Selkie on Android, `weddell:forky-droidc`,
+is published.
 
 ## Why Debian
 
@@ -153,13 +154,24 @@ it pushes the armhf image by digest, tags it `forky`, `forky-YYYYMMDD` and
 `cosign verify --key keys/cosign.pub`, and pulls it back through the
 image's own signature policy the way bootc will.
 
-`build.yml` doesn't publish the lane's bootable images yet, and `matrix.py`
-refuses one with `publish = true`. (`weddell:forky-droidc` is published with
-the other `-droidc` tags.) Two workflows tagging the same
-`monk:forky` would overwrite each other's index, so publishing moves in
-one step: a job that puts the armhf, amd64 and arm64 digests into one
-index, signs it, and adds the entry to the catalog marked `experimental`
-(`catalog.py` already writes that field).
+`build.yml` publishes a bootable image of the lane that has `publish = true`
+in `images.toml`, which today is `weddell:forky` (amd64 and arm64), marked
+`experimental` in the catalog. On main, the `debian` job exports each
+architecture's image once it has installed and booted, and pushes it by
+digest with no tag. `publish-debian` then signs each digest, tags the index
+`forky`, `forky-YYYYMMDD` and `debian`, signs the index and checks every
+signature. If either architecture didn't boot, nothing is tagged and the tags
+stay on the last image that did. On pull requests and in the merge queue the
+export runs and nothing is pushed.
+
+Not yet done for these images: an SBOM and build provenance (the `sbom` and
+`index-provenance` jobs read the Fedora lists), the vulnerability scan and
+the release notes. What "booted" proves is what the boot test checks, no
+more. No Weddell image has run on a physical device.
+
+`matrix.py` still refuses `publish = true` for Monk: two workflows tagging
+the same `monk:forky` would overwrite each other's index, so that moves in
+one step, a job that puts the armhf, amd64 and arm64 digests into one index.
 
 ## Building locally
 

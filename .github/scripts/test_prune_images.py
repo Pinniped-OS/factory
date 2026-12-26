@@ -296,7 +296,10 @@ class Packages(unittest.TestCase):
             ["python3", str(ROOT / ".github/scripts/matrix.py"), str(ROOT / "images.toml")],
             cwd=ROOT, capture_output=True, text=True, check=True,
         )
-        merge = json.loads(output.stdout.splitlines()[1].removeprefix("merge="))["include"]
+        lines = output.stdout.splitlines()
+        merge = json.loads(lines[1].removeprefix("merge="))["include"]
+        merge += json.loads(lines[3].removeprefix("debian_merge="))["include"]
+        self.assertIn(("weddell", "forky"), {(e["image"], e["tag"]) for e in merge})
         self.assertEqual(set(found), {e["image"] for e in merge})
         for e in merge:
             registry, streams, required = found[e["image"]]
