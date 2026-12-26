@@ -175,6 +175,10 @@ case "${payload}" in
         cp -a "${android}/vendor/build.prop" "${out}/vendor/build.prop"
         grep -q '^ro.frp.pst=' "${out}/vendor/build.prop"
         sed -i '/^ro.frp.pst=/d' "${out}/vendor/build.prop"
+        # Cuttlefish hides its network card under another name, as the
+        # lower half of a simulated Wi-Fi its host process sets up. Left
+        # alone, the card is an Ethernet port Android brings up itself.
+        echo 'ro.vendor.disable_rename_eth0=1' >> "${out}/vendor/build.prop"
         # Cuttlefish's buffer allocator makes dumb buffers on the first DRM
         # node it can open, and tries render nodes first. Mainline refuses
         # dumb buffers on a render node, so it is kept from opening that one

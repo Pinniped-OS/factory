@@ -6,6 +6,16 @@ This is Android as the operating system the image boots, not Android running
 as a guest on a Linux seal (Waydroid, redroid) and not a Linux seal running
 on Android ([droidc](../../docs/droidc.md)).
 
+Two AOSP userspaces have been tried, chosen with the `PAYLOAD` build
+argument:
+
+- **redroid** (the default): redroid's AOSP 14 build. Needs no device
+  emulation, but its SELinux userspace is stubbed out. Most of this page was
+  written against it.
+- **cuttlefish**: an unmodified Android 17 build of AOSP's own Cuttlefish
+  virtual device, from AOSP's CI, SELinux intact. See
+  [Stock AOSP](#stock-aosp-cuttlefish).
+
 Nothing here is published. `images.toml`, `build.yml` and the catalog are
 untouched, and there is no workflow yet: the results below are from a local
 run.
@@ -37,14 +47,22 @@ On QEMU's x86_64 q35 machine under OVMF, without KVM:
 - `bootc rollback` and a reboot bring the first image back, with `/data`
   intact.
 
-`boot-test.sh` checks all of that over the serial console; the update steps
+With the Cuttlefish payload, by hand:
+
+- Android 17 (userdebug) boots to the launcher with **SELinux enforcing**,
+  the policy loaded by Android's own init, on the composefs root.
+- `bootc switch` pulls and stages a new image while enforcing, Android's
+  shutdown finishes it, and the next boot runs the new image, still
+  enforcing, with `/data` intact.
+
+`boot-test.sh` checks the redroid list over the serial console; the update steps
 run when `SWITCH_TO` names a second image.
 
 ## How the pieces fit
 
 | Piece | Where it comes from |
 |---|---|
-| Android userspace | redroid's AOSP 14 build for x86_64, pinned by digest, used only as a prebuilt generic AOSP root filesystem. It is never run as a container. |
+| Android userspace (default payload) | redroid's AOSP 14 build for x86_64, pinned by digest, used only as a prebuilt generic AOSP root filesystem. It is never run as a container. |
 | Kernel | Fedora 45's `kernel`, unchanged. Binder is built in (`CONFIG_ANDROID_BINDER_IPC_RUST=y`; the C driver is off). |
 | Initramfs | Built here: BusyBox, kmod, blkid, udev for one pass, and bootc's `initramfs-setup`. No dracut, and systemd is never PID 1. |
 | Init | Android's `/init`, both stages. |
@@ -82,8 +100,9 @@ Each of these stopped the install or the boot until it was dealt with.
 
 ## What it doesn't cover
 
-- **SELinux is only half tested.** See [SELinux](#selinux): the kernel side
-  enforces on composefs, but this AOSP build can't do Android's side.
+- **SELinux on a user build.** Enforcing works end to end on the Cuttlefish
+  payload, but that is a userdebug build, and bootc borrows its `su` domain.
+  A user build has no `su`; bootc would need a domain of its own.
 - **No Android verified boot.** There is no AVB, vbmeta or dm-verity.
   Integrity is bootc's: fs-verity on each object, the image digest on the
   kernel command line. Nothing signs that command line here (no UKI, no
@@ -91,11 +110,12 @@ Each of these stopped the install or the boot until it was dealt with.
 - **No Android update machinery.** No `update_engine`, no A/B slots, no
   dynamic partitions. `/system`, `/vendor` and `/product` are directories in
   one composefs image, not partitions.
-- **Flattened APEXes only.** redroid's build activates APEXes by bind mount.
-  A stock build mounts `.apex` files through loop devices and dm-verity,
-  which wasn't tried.
-- **No graphics, input, audio or radio.** The build renders in software to a
-  virtual display. Nothing was looked at on a screen. Real hardware needs the
+- **APEX updates.** The Cuttlefish payload mounts its 80 preinstalled
+  `.apex` files through loop devices, off the composefs root, and that works.
+  Installing a newer APEX into `/data` wasn't tried.
+- **No graphics, input, audio or radio.** Both payloads render in software,
+  and the Cuttlefish one composes to nothing at all. Nothing was looked at
+  on a screen. Real hardware needs the
   mainline graphics stack (Mesa, a DRM hardware composer) built into AOSP.
 - **Not a build from source.** A seal would need its own AOSP build, which is
   a different kind of work from anything else in the factory.
@@ -148,7 +168,7 @@ policy by `build-linux.sh`):
   own domain, and `/dev` is devtmpfs where the policy expects a tmpfs.
 - **bootc has no domain.** It borrows `su`, which only userdebug builds have.
 
-What is not tested, because redroid's AOSP build has SELinux stubbed out of
+What redroid can't show, because its AOSP build has SELinux stubbed out of
 userspace (its init never loads a policy and its libselinux reads every label
 as `HACKED`). `selinux/redroid.cil` papers over each of these, so none of it
 is enforced:
@@ -163,9 +183,69 @@ is enforced:
 - `surfaceflinger` is denied `execmem` (redroid's software renderer); what
   that costs on screen wasn't looked at.
 
-The real answer needs an AOSP build with SELinux intact. What this shows is
-that nothing in composefs or bootc stops Android's policy being enforced, and
-that the price is the overlay mounter rule above.
+The Cuttlefish payload has SELinux intact and settles each of those; see
+[Stock AOSP](#stock-aosp-cuttlefish).
+
+## Stock AOSP (Cuttlefish)
+
+`PAYLOAD=cuttlefish` takes an unmodified AOSP build: the
+`aosp_cf_x86_64_only_phone-userdebug` target of `aosp-android-latest-release`
+from AOSP's CI (build 17174557, Android 17). `import-cuttlefish.sh` unpacks
+its partitions into one root filesystem image. Everything here was tried by
+hand in QEMU without KVM; `boot-test.sh` doesn't cover it.
+
+What works, with `SELINUX=enforcing`:
+
+- **Android's init loads its own policy.** The initramfs loads none. Init
+  reads the build's precompiled policy, switches to enforcing, and re-runs
+  itself in its domain, as on a device.
+- **Android boots to the launcher.** `sys.boot_completed=1`, `getenforce`
+  says `Enforcing`, 153 packages, the launcher is the resumed activity.
+- **Every process is in its own domain**, apps included: `system_server`,
+  `zygote`, `surfaceflinger`, `netd`, `vold`; SystemUI in `platform_app`, the
+  launcher in `priv_app`, the dialer in `radio`, each with its categories.
+- **Run-time labels are right.** `/data` and what Android creates in it,
+  the nodes in `/dev`, `/metadata`, and the files bootc labeled in the image.
+- **APEXes mount.** apexd activates all 80 from loop devices backed by files
+  on the composefs root.
+- **Few denials.** Three kinds in a whole enforcing boot: init's
+  `sys_ptrace`, `vendor_init` reading the attributes of the GPU node, and one
+  `logd` lookup. None stops anything.
+- **bootc works under enforcement.** `bootc status`; `bootc switch` to a
+  new image (pull, store, stage); the finalize step from Android's shutdown;
+  the boot into the new image with the old one kept as the rollback and
+  `/data` intact. `bootc rollback` wasn't tried on this payload.
+
+What it took. Each is done in `build-linux.sh`, `initramfs/init` or
+`selinux/`, with the reason beside it.
+
+| What | Why | In the spike |
+|---|---|---|
+| First-stage init | A stock build's `/system/bin/init` is the second stage only. The first stage lives in the boot image's ramdisk, which mounts the partitions. | The initramfs stands in for it: it mounts what the first stage would and runs `init selinux_setup`. |
+| The overlay mounter's capabilities | Overlayfs reads its own `trusted.overlay.*` attributes on the lower files with the mounter's credentials. The mounter is the `kernel` domain, which has no `sys_admin`, and Android's policy says not to log that denial. Under enforcement every file's content then reads as zeros, with no error and no log line. | `kernel` gets `sys_admin`, `dac_override`, `dac_read_search` and `fowner`, the set Android gives its own `overlay_remounter` domain. This breaks one of Android's `neverallow` rules (the policy is compiled with them off), so a real build would mount from a domain made for it. |
+| Kernel version | Android's network eBPF loader refuses kernels that aren't an Android LTS line: on Fedora 45's 7.3 it skips programs `netd` then aborts over. It warns about 6.19 and carries on. | `KERNEL_RELEASE=44` takes Fedora 44's 6.19 kernel. A seal would track whatever AOSP accepts, or patch the loader. |
+| `/proc/config.gz` | The framework reads the kernel's configuration at boot and aborts without it. Fedora doesn't build `IKCONFIG`. | A small module (`ikconfig/`) serves the kernel's own config file there. |
+| Kernel modules | Android expects its netfilter matches, `AF_KEY`, the dummy interface and more built in, and has turned module loading off. | About 80 modules loaded up front. `xt_quota2` doesn't exist in mainline; what `netd` loses without it (data quotas) wasn't checked. |
+| cgroup v1 cpuset | Fedora's kernel has none. | `cgroups.json` marks it optional. |
+| `/etc` | Android 17 checks that `/etc/…` resolves into `/system/etc` and kills `system_server` if it doesn't, so `/etc` has to be Android's symlink. bootc needs a directory. | The image keeps the directory. The initramfs puts one read-only overlay layer over the composefs root that turns `/etc` back into the symlink, and `pinniped-bootc` runs bootc on the root underneath. |
+| Android's overlay remounter | Init re-mounts every mount whose source is named `overlay`, and panics when that fails, as it does on a root with `metacopy` and `verity`. | The extra layer has another source name. composefs's own mount already does. |
+| `/data` | The policy and vold expect a filesystem of its own. | A sparse ext4 image in bootc's `/var`, loop-mounted. No encryption. |
+| The misc partition | The boot control HAL keeps slot state there. | A 4 MB file on a loop device. The slot is always `_a`; bootc owns updates. |
+| Host-backed HALs | Cuttlefish's lights, Bluetooth, radio, UWB, sensors and others talk to a host process that isn't there, and crash in a loop. | Removed from the image (`remove.list`). |
+| Display | Cuttlefish's allocator asks a DRM render node for dumb buffers, which mainline refuses. | The render node is hidden and the composer runs headless. |
+| Factory reset protection | `ro.frp.pst` names a partition that doesn't exist. | The property is removed. |
+| Networking | Cuttlefish renames the network card to sit under a simulated Wi-Fi. | Left as `eth0`; Android brings it up as Ethernet. |
+| bootc's store | bootc labels its object store `usr_t` whatever policy the image has, and creates files there. | The type is declared, readable through the overlay, and allowed on the filesystem. |
+| bootc's view of `/dev` | Android keeps block devices in `/dev/block`. | `pinniped-bootc` gives bootc a devtmpfs. |
+
+None of it changes a file of AOSP's except by removal: the build is used as
+CI published it. A seal built from source would fold most of the table into
+its own device tree instead (a first stage, a HAL set, a kernel config
+fragment, a policy with a mounter domain).
+
+Not tried on this payload: a user build, a display, KVM or real hardware,
+`bootc rollback`, `bootc container lint`, and the redroid payload again
+after the changes made for this one.
 
 ## Updates
 
@@ -219,6 +299,21 @@ fs-verity, FAT or partition scanning on loop devices. Both scripts use KVM
 when `/dev/kvm` is writable. Without it the install takes about two minutes,
 Android two to three and a half to boot, and the whole switch and rollback
 test about twelve.
+
+For the Cuttlefish payload, import a build and name it. The installer image
+is the same one:
+
+```sh
+android="$(spikes/android/import-cuttlefish.sh)"
+docker build -f spikes/android/Containerfile --target bootc \
+    --build-arg PAYLOAD=cuttlefish --build-arg ANDROID="${android}" \
+    --build-arg KERNEL_RELEASE=44 --build-arg SELINUX=enforcing \
+    -t localhost:5000/pinniped-os/android:cuttlefish .
+```
+
+Boot the installed disk with a virtio GPU as the only display device
+(`-vga none -device virtio-gpu-pci`). Without KVM it takes about four and a
+half minutes to boot the first time and a little over two after that.
 
 For the switch test, build a second image and name it:
 

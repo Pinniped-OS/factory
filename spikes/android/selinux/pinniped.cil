@@ -36,6 +36,11 @@
 (allow domain kernel (fd (use)))
 (allow domain usr_t (file (read)))
 
+; bootc adds to the store when it pulls an image. What it creates there takes
+; the store's type, and a type has to be allowed onto a filesystem, whatever
+; the domain creating the file may do.
+(allow usr_t labeledfs (filesystem (associate)))
+
 ; Overlayfs does its work on the lower files with the mounter's capabilities
 ; too, checked against the mounter's domain: sys_admin to read its own
 ; trusted.overlay.* attributes, the dac ones for files that root can open
