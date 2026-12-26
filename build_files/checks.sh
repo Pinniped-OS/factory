@@ -231,6 +231,8 @@ if [[ "${IMAGE_NAME}" == caspian ]]; then
     # the same one (packages#77). rpm's dependencies say so; this names it.
     grep -q 'Qt_6.*PRIVATE_API' <<< "$(rpm -q --requires luna-surfacemanager)" \
         || fail "luna-surfacemanager no longer pins Qt's private API"
+    [[ "$(matchpathcon -n /run/connman/resolv.conf)" == *:net_conf_t:* ]] \
+        || fail "/run/connman/resolv.conf is not labelled net_conf_t: confined services lose DNS under SELinux"
     sessions=$(find /usr/share/wayland-sessions /usr/share/xsessions -name '*.desktop' 2>/dev/null || true)
     [[ -z "${sessions}" ]] || fail "Caspian has no login screen, but sessions are installed: ${sessions}"
 fi

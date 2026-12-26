@@ -106,3 +106,10 @@ systemctl mask NetworkManager.service NetworkManager-wait-online.service \
 if rpm -q ModemManager >/dev/null 2>&1; then
     systemctl mask ModemManager.service
 fi
+
+# ConnMan runs unconfined, so the resolv.conf it writes in /run/connman would
+# be var_run_t, which confined services (chronyd is one) may not read: with
+# SELinux enforcing they would have no DNS. Labelled net_conf_t, like
+# NetworkManager's and systemd-resolved's own, they can. systemd-tmpfiles
+# makes the directory with this label and ConnMan's files inherit it.
+semanage fcontext -a -t net_conf_t '/run/connman(/.*)?'
