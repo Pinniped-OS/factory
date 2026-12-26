@@ -37,6 +37,7 @@
 # WANT_FRAME=1 the machine also gets a display (virtio-gpu) and, once that
 # unit has started, its screen must show more than a text console does: the
 # login screen drew (screen.py; the frame is kept beside the log as .ppm).
+# That needs KVM: without it the screen is not checked, and the test says so.
 # The disk is opened with snapshot=on, so a boot never changes it and each
 # boot sees the install.
 set -euo pipefail
@@ -56,7 +57,14 @@ here="$(cd "$(dirname "$0")" && pwd)"
 FIRMWARE="${FIRMWARE:-auto}"
 UBOOT="${UBOOT_BIN:-/usr/lib/u-boot/qemu_arm/u-boot.bin}"
 
-kvm() { [[ -r /dev/kvm && -w /dev/kvm ]]; }
+# HAVE_KVM=1 or 0 says so without looking, for boot-test-firmware.sh.
+kvm() {
+    case "${HAVE_KVM:-}" in
+        1) return 0 ;;
+        0) return 1 ;;
+    esac
+    [[ -r /dev/kvm && -w /dev/kvm ]]
+}
 case "${ARCH}" in
     amd64)
         QEMU="${QEMU:-qemu-system-x86_64}"
@@ -151,6 +159,15 @@ esac
 display_args=(-display none)
 if [[ "${WANT_FRAME}" == 1 ]]; then
     [[ "${ARCH}" != armhf ]] || { echo "::error::WANT_FRAME is for amd64 and arm64"; exit 1; }
+fi
+if [[ "${WANT_FRAME}" == 1 ]] && ! kvm; then
+    # Lomiri gives Mir ten seconds to start and aborts if it hasn't (qtmir's
+    # waitForMirStartup). Under emulation it hasn't, so an empty screen there
+    # says nothing about the image.
+    echo "::notice::No KVM: not checking the screen (Lomiri's ten seconds for Mir to start are too few under emulation)"
+    WANT_FRAME=0
+fi
+if [[ "${WANT_FRAME}" == 1 ]]; then
     # -display none keeps the display device and shows it nowhere: QMP's
     # screendump reads it.
     display_args+=(-vga none -device virtio-gpu-pci -qmp "unix:${work}/qmp.sock,server=on,wait=off")

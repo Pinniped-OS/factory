@@ -87,6 +87,11 @@ QEMU's `screendump`): Lomiri's greeter drew on a KMS display with software
 rendering. The frame is in the job's artifact as `boot.ppm`. It doesn't show
 that a login works.
 
+The screen is only checked with KVM, which CI's x86_64 runners have and its
+arm64 runners don't: Lomiri gives Mir ten seconds to start and aborts
+otherwise, and under emulation that is too few. The boot test says when it
+skipped the check.
+
 Weddell's qtmir also carries two commits from qtmir's merge request 197, so
 Lomiri draws on a display with no hardware GL. Without them it runs and the
 screen stays empty, which is what the boot test's VM has: a display with no
