@@ -1,0 +1,14 @@
+[Unit]
+Description=Dump the PinePhone's hardware state and run experiments, to the card (factory#251)
+# touch /var/lib/pinephone-shotgun/disable on the card to switch it off.
+ConditionPathExists=!/var/lib/pinephone-shotgun/disable
+After=multi-user.target pinephone-usb-gadget.service phrog.service
+
+[Service]
+# exec: it waits for the system to settle, then takes minutes; boot must not.
+Type=exec
+ExecStart=/usr/libexec/pinephone-shotgun-run
+TimeoutStopSec=20
+
+[Install]
+WantedBy=graphical.target

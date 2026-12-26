@@ -1,0 +1,166 @@
+#!/usr/bin/bash
+# Copies the PinePhone's eMMC (and its boot0/boot1 areas) onto the card this
+# system runs from, compressed, and checks the copy against the eMMC. Reads
+# the eMMC only. factory#251.
+#
+# Results go to /var/pinephone-backup (on the card's root partition at
+# ostree/deploy/default/var/pinephone-backup, readable by root only):
+# STATUS, *.img.zst, SHA256SUMS, sizes, partition table, device tree model and
+# logs. The status light is blue while it runs, green when the copy is good and
+# red when it failed.
+#
+# Once a copy is good it is never redone: a later boot must not replace the
+# original eMMC's backup with whatever is on the eMMC by then.
+#
+# For CI, a virtio disk with the serial "pinephone-fake-emmc" stands in for the
+# eMMC, and the machine powers off when done. A phone has no virtio disks.
+set -euo pipefail
+
+out=/var/pinephone-backup
+install -d -m 0700 "${out}"
+umask 077
+testing=0
+
+say() {
+    echo "$*" >> "${out}/log.txt"
+    echo "<2>pinephone-backup: $*" > /dev/kmsg || true
+}
+
+# light red|green|blue: set the phone's indicator, whether the kernel exposes
+# three LEDs or one multicolour one. Best effort.
+light() {
+    local led index i values max
+    for led in /sys/class/leds/*indicator* /sys/class/leds/*status*; do
+        [[ -e "${led}/brightness" ]] || continue
+        max="$(cat "${led}/max_brightness" 2>/dev/null || echo 1)"
+        if [[ -e "${led}/multi_index" ]]; then
+            read -r -a index < "${led}/multi_index"
+            values=()
+            for i in "${index[@]}"; do
+                if [[ "${i}" == "$1" ]]; then values+=("${max}"); else values+=(0); fi
+            done
+            echo "${values[*]}" > "${led}/multi_intensity" 2>/dev/null || true
+            echo "${max}" > "${led}/brightness" 2>/dev/null || true
+        elif [[ "${led##*/}" == "$1":* ]]; then
+            echo "${max}" > "${led}/brightness" 2>/dev/null || true
+        else
+            echo 0 > "${led}/brightness" 2>/dev/null || true
+        fi
+    done
+}
+
+# The light and STATUS follow what is on the card, not the exit status: a
+# power-off mid-copy ends this script with $? still 0, which once showed green.
+finish() {
+    local rc=$?
+    if grep -q '^OK' "${out}/STATUS" 2>/dev/null; then
+        light green
+    else
+        grep -q '^FAILED' "${out}/STATUS" 2>/dev/null \
+            || echo "FAILED: stopped before the copy was checked (exit ${rc}); see log.txt" > "${out}/STATUS"
+        light red
+    fi
+    dmesg > "${out}/dmesg.txt" 2>/dev/null || true
+    journalctl -b --no-pager > "${out}/journal.txt" 2>/dev/null || true
+    sync
+    say "$(cat "${out}/STATUS")"
+    sync
+    ((testing == 0)) || systemctl --no-block poweroff
+}
+
+fail() {
+    echo "FAILED: $*" > "${out}/STATUS"
+    exit 1
+}
+
+# The test stand-in is looked for first so that finish() knows to power off.
+udevadm settle --timeout=60 || true
+fake=""
+for d in /sys/block/vd*; do
+    [[ -r "${d}/serial" && "$(cat "${d}/serial")" == pinephone-fake-emmc ]] && fake="${d##*/}"
+done
+[[ -z "${fake}" ]] || testing=1
+trap finish EXIT
+
+if grep -q '^OK' "${out}/STATUS" 2>/dev/null; then
+    say "a good backup is already on this card; leaving it alone"
+    exit 0
+fi
+rm -f "${out}/STATUS" "${out}/SHA256SUMS" "${out}/sizes.txt"
+light blue
+say "leave the phone on until the light is green or red: this can take an hour"
+
+{
+    echo "model: $(tr -d '\0' < /proc/device-tree/model 2>/dev/null || true)"
+    echo "compatible: $(tr '\0' ' ' < /proc/device-tree/compatible 2>/dev/null || true)"
+    echo "kernel: $(uname -r)"
+    echo "cmdline: $(cat /proc/cmdline)"
+    echo
+    lsblk -o NAME,SIZE,TYPE,FSTYPE,LABEL,PARTLABEL,RO,MOUNTPOINTS
+} > "${out}/system.txt"
+say "$(head -n 1 "${out}/system.txt")"
+
+root_part="$(findmnt -vno SOURCE /sysroot)"
+root_disk="$(lsblk -no PKNAME "${root_part}" | head -n 1)"
+
+if [[ -n "${fake}" ]]; then
+    emmc="${fake}"
+else
+    grep -q 'pine64,pinephone' <(tr '\0' '\n' < /proc/device-tree/compatible) || fail "this is not a PinePhone"
+    found=()
+    for d in /sys/block/mmcblk*; do
+        [[ "${d##*/}" =~ ^mmcblk[0-9]+$ && "$(cat "${d}/device/type")" == MMC ]] && found+=("${d##*/}")
+    done
+    ((${#found[@]} == 1)) || fail "expected one eMMC, found ${#found[@]}"
+    emmc="${found[0]}"
+fi
+[[ "${emmc}" != "${root_disk}" ]] || fail "running from the eMMC, not from the card"
+
+devices=("/dev/${emmc}:emmc")
+for area in boot0 boot1; do
+    [[ ! -b "/dev/${emmc}${area}" ]] || devices+=("/dev/${emmc}${area}:emmc-${area}")
+done
+
+need=$((1024 * 1024 * 1024))
+for entry in "${devices[@]}"; do
+    dev="${entry%%:*}"
+    blockdev --setro "${dev}"
+    [[ "$(blockdev --getro "${dev}")" == 1 ]] || fail "could not make ${dev} read-only"
+    need=$((need + $(blockdev --getsize64 "${dev}")))
+done
+[[ -z "$(lsblk -no MOUNTPOINTS "/dev/${emmc}" | tr -d '[:space:]')" ]] || fail "something on the eMMC is mounted"
+
+# The image's root partition is small; take the rest of the card.
+free_bytes() { df --output=avail -B1 "${out}" | tail -n 1 | tr -d ' '; }
+if (($(free_bytes) < need)); then
+    say "growing the card's root partition"
+    part_number="$(cat "/sys/class/block/${root_part##*/}/partition")"
+    growpart "/dev/${root_disk}" "${part_number}" >> "${out}/log.txt" 2>&1 || true
+    mount -o remount,rw /sysroot
+    /usr/lib/systemd/systemd-growfs /sysroot >> "${out}/log.txt" 2>&1 || true
+fi
+(($(free_bytes) >= need)) || fail "the card has $(free_bytes) bytes free and ${need} are needed"
+
+sfdisk --dump "/dev/${emmc}" > "${out}/emmc-partition-table.txt" 2>&1 || true
+for sector in 16 256; do
+    echo "sector ${sector}:"
+    dd if="/dev/${emmc}" bs=512 skip="${sector}" count=1 status=none | head -c 32 | od -A d -t x1z
+done > "${out}/emmc-bootloader-offsets.txt"
+
+for entry in "${devices[@]}"; do
+    dev="${entry%%:*}"
+    name="${entry##*:}"
+    size="$(blockdev --getsize64 "${dev}")"
+    say "reading ${name} (${size} bytes)"
+    before="$(dd if="${dev}" bs=4M iflag=direct status=none | sha256sum | cut -d' ' -f1)"
+    say "copying ${name}"
+    dd if="${dev}" bs=4M iflag=direct status=none | zstd -q -1 -T0 -f -o "${out}/${name}.img.zst"
+    sync
+    say "checking ${name}"
+    copy="$(zstd -q -dc "${out}/${name}.img.zst" | sha256sum | cut -d' ' -f1)"
+    [[ "${copy}" == "${before}" ]] || fail "${name}: the copy does not match the eMMC"
+    echo "${before}  ${name}.img" >> "${out}/SHA256SUMS"
+    echo "${name} ${size}" >> "${out}/sizes.txt"
+done
+
+echo "OK $(date -u +%Y-%m-%dT%H:%M:%SZ)" > "${out}/STATUS"

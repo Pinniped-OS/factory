@@ -1,0 +1,17 @@
+[Unit]
+Description=USB gadget on the PinePhone's USB-C port: Ethernet and a serial console (factory#251)
+# QEMU has no USB device controller.
+ConditionVirtualization=no
+After=systemd-modules-load.service local-fs.target
+Before=sshd.service serial-getty@ttyGS0.service
+
+[Service]
+# exec, not oneshot: the script may wait for the controller's driver, and boot
+# must not wait with it.
+Type=exec
+ExecStart=/usr/libexec/pinephone-usb-gadget
+Restart=on-failure
+RestartSec=10
+
+[Install]
+WantedBy=multi-user.target
