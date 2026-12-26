@@ -51,7 +51,7 @@ FRAME="${LOG%.log}.ppm"
 # A console on the framebuffer has two or three colours.
 FRAME_COLOURS="${FRAME_COLOURS:-16}"
 # How long after WANT_UNIT started the screen may take to draw, in seconds.
-FRAME_TIMEOUT="${FRAME_TIMEOUT:-420}"
+FRAME_TIMEOUT="${FRAME_TIMEOUT:-300}"
 here="$(cd "$(dirname "$0")" && pwd)"
 FIRMWARE="${FIRMWARE:-auto}"
 UBOOT="${UBOOT_BIN:-/usr/lib/u-boot/qemu_arm/u-boot.bin}"
@@ -168,7 +168,6 @@ StandardOutput=journal+console
 ExecStart=/bin/sh /run/credentials/@system/boot-test-diag.sh
 UNIT
     cat > "${work}/diag.sh" <<'DIAG'
-greeter=/var/log/lightdm/seat0-greeter.log
 counted() { sed -E 's/^\[[^]]*\] //' "$1" | sort | uniq -c | sort -rn | head -n "$2"; }
 sleep 60
 echo "== boot-test: login screen =="
@@ -176,7 +175,7 @@ systemctl --no-pager --lines=0 status display-manager.service
 loginctl --no-pager list-sessions
 ls -l /dev/dri /sys/class/drm 2>&1
 journalctl -b --no-pager -o cat -k | grep -iE 'drm|virtio.gpu|simple-framebuffer|fbcon' | tail -n 30
-ls /usr/lib/*/dri /usr/lib/*/gbm /usr/lib/*/mir/server-platform 2>&1
+ls /usr/lib/*/mir/server-platform 2>&1
 journalctl -b --no-pager -o cat -u display-manager.service | tail -n 60
 for f in /var/log/lightdm/*.log; do
   echo "-- $f, first lines"; head -n 150 "$f"
@@ -184,27 +183,6 @@ for f in /var/log/lightdm/*.log; do
 done
 echo "-- journal, warnings and worse"; journalctl -b --no-pager -o short-monotonic -p warning | tail -n 80
 echo "== boot-test: end =="
-# EXPERIMENT (factory#179), to be removed: start the greeter again with
-# rendering settings in its environment, and see which one makes it draw.
-mkdir -p /run/boot-test
-cp /usr/bin/lomiri-greeter-wrapper /run/boot-test/wrapper.orig
-try() {
-  name="$1"; shift
-  { echo '#!/bin/sh'; for v in "$@"; do echo "export $v"; done
-    echo 'exec /bin/sh /run/boot-test/wrapper.orig "$@"'; } > /run/boot-test/wrapper
-  chmod +x /run/boot-test/wrapper
-  mountpoint -q /usr/bin/lomiri-greeter-wrapper || mount --bind /run/boot-test/wrapper /usr/bin/lomiri-greeter-wrapper
-  systemctl stop lightdm; : > "$greeter"; systemctl start lightdm
-  echo "== boot-test: phase $name: $* =="
-  sleep 50
-  echo "-- phase $name: shader failures: $(grep -c 'could not create shader' "$greeter")"
-  grep -vE 'uniformLocation|could not create shader|shader compilation failed|^""$|qtmir.screens|qml:|lomiri-app-launch|SessionsModel' "$greeter" | head -n 70
-  echo "== boot-test: phase $name end =="
-}
-try debug EGL_LOG_LEVEL=debug LIBGL_DEBUG=verbose MESA_DEBUG=1
-try software LIBGL_ALWAYS_SOFTWARE=1 GBM_ALWAYS_SOFTWARE=1
-try kms_swrast MESA_LOADER_DRIVER_OVERRIDE=kms_swrast
-echo "== boot-test: experiment end =="
 DIAG
     printf '[Unit]\nWants=boot-test-diag.service\n' > "${work}/diag.conf"
     display_args+=(
@@ -236,7 +214,7 @@ fail() {
     tail -n 80 "${LOG}"
     if grep -a -q '== boot-test: login screen ==' "${LOG}"; then
         echo "--- what the login screen logged ---"
-        sed 's/\r//' "${LOG}" | sed -n '/== boot-test: login screen ==/,/== boot-test: experiment end ==/p' | cut -c1-400
+        sed 's/\r//' "${LOG}" | sed -n '/== boot-test: login screen ==/,/== boot-test: end ==/p' | cut -c1-400
     fi
     exit 1
 }
@@ -301,7 +279,6 @@ if [[ "${WANT_FRAME}" == 1 ]]; then
             echo "The screen shows ${shot% *} with ${shot#* } colours sampled"
             break
         fi
-        echo "screen at ${SECONDS}s: '${shot}' ($(grep -a -o '== boot-test: phase [^=]*' "${LOG}" | tail -n 1))"
         ((SECONDS < frame_deadline)) || fail "The login screen drew nothing: the screen shows '${shot}', want more than ${FRAME_COLOURS} colours"
         kill -0 "${qemu}" 2>/dev/null || fail "QEMU exited before the login screen drew"
         sleep "${POLL}"
