@@ -90,6 +90,15 @@ description = "Pinniped OS with a Steam game mode session on gamescope, for hand
 form_factors = ["tv", "desktop"]
 # Steam Deck first. On aarch64 the x86 Steam client runs under FEX.
 
+[images.caspian]
+pretty_name = "Caspian"
+description = "Pinniped OS with the LuneOS card shell, the open webOS interface, for phones and tablets"
+form_factors = ["phone", "tablet"]
+# The shell and the webOS services under it are Pinniped-OS/packages' RPMs
+# (docs/packages.md). No web apps: the web app manager isn't packaged.
+packages = true
+experimental = true
+
 # Debian, the second base (factory#147). An entry with base = "debian" takes
 # its base settings from here and never from [defaults]: release word, pinned
 # digest, arches and Containerfile (debian/Containerfile). Tags carry the
