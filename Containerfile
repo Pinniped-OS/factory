@@ -20,6 +20,14 @@ ARG RELEASE=45
 # digest from images.toml, with BASE_IMAGE set to its ghcr.io mirror.
 ARG BASE_DIGEST=
 ARG DROIDC_SESSION_COMPAT=none
+# Pinniped OS's own RPMs: what Pinniped-OS/packages builds because Fedora
+# doesn't ship it, published as an image that holds only a dnf repository in
+# /repo (docs/packages.md). Pinned by digest; Renovate moves it.
+ARG PINNIPED_PACKAGES=ghcr.io/pinniped-os/packages:f45@sha256:9f161335a7cf870eceb997735c85236eb3302e3bdd023792ee6fc7049a400c90
+# "repo" for an image with packages = true in images.toml, which installs
+# from that repository; "none" for every other image, whose build then never
+# pulls it.
+ARG PINNIPED_PACKAGES_USE=none
 
 # Keep the shared inputs independent of variant, overlay, and release
 # metadata. Both the native CI builds and local builds can reuse this stage.
@@ -27,6 +35,15 @@ FROM scratch AS shared-context
 COPY build_files/build.sh /build_files/build.sh
 COPY build_files/shared/ /build_files/shared/
 COPY system_files/shared/ /system_files/shared/
+
+# The repository the variant and overlay steps mount at
+# /var/cache/pinniped-packages, for build_files/pinniped-packages.sh. Only the
+# packages a variant installs from it end up in an image. BuildKit builds the
+# one stage PINNIPED_PACKAGES_USE names and skips the other.
+FROM scratch AS pinniped-packages-none
+WORKDIR /repo
+FROM ${PINNIPED_PACKAGES} AS pinniped-packages-repo
+FROM pinniped-packages-${PINNIPED_PACKAGES_USE} AS pinniped-packages
 
 FROM ${BASE_IMAGE}:${RELEASE}${BASE_DIGEST} AS fedora-shared
 # Set to a new value when live repositories should be resolved again.
@@ -47,6 +64,7 @@ FROM fedora-shared AS fedora-variant
 ARG IMAGE_NAME
 ARG RELEASE
 RUN --mount=type=bind,from=ctx,source=/,target=/ctx \
+    --mount=type=bind,from=pinniped-packages,source=/repo,target=/var/cache/pinniped-packages \
     --mount=type=cache,dst=/var/cache/libdnf5 \
     --mount=type=tmpfs,dst=/tmp \
     /ctx/build_files/build.sh variant
@@ -61,6 +79,7 @@ ARG DROIDC_SESSION_COMPAT
 ARG SDM845_KERNEL=copr
 ARG SDM845_DEVICETREE=""
 RUN --mount=type=bind,from=ctx,source=/,target=/ctx \
+    --mount=type=bind,from=pinniped-packages,source=/repo,target=/var/cache/pinniped-packages \
     --mount=type=cache,dst=/var/cache/libdnf5 \
     --mount=type=tmpfs,dst=/tmp \
     /ctx/build_files/build.sh overlay

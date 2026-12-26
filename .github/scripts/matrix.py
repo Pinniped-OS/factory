@@ -115,6 +115,17 @@ def main(path: str = "images.toml") -> None:
         }
         if not isinstance(common["publish"], bool):
             sys.exit(f"{name}: publish must be true or false")
+        # Additive, like experimental: only images that install from
+        # Pinniped-OS/packages' repository (docs/packages.md) carry it, as
+        # the Containerfile's PINNIPED_PACKAGES_USE. The workflow passes
+        # "none" for the rest.
+        packages = cfg.get("packages", False)
+        if not isinstance(packages, bool):
+            sys.exit(f"{name}: packages must be true or false")
+        if packages:
+            if not images.is_default_base(data, cfg):
+                sys.exit(f"{name}: packages is for the Fedora base only")
+            common["packages"] = "repo"
         for t in (tag, alias):
             if (repo, t) in seen:
                 sys.exit(f"{name}: {repo}:{t} is already built by another entry")
