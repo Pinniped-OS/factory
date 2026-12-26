@@ -15,7 +15,7 @@
 # and flattens it into one layer so Selkie doesn't download them.
 
 ARG BASE_IMAGE=quay.io/fedora/fedora-bootc
-ARG RELEASE=45
+ARG RELEASE=45@sha256:b25dac4894531cdf0df799ad88ae56d595318db2667e9ee6cdeed55361159a0f
 # "@sha256:..." to pin the base, or empty to follow the tag. CI passes the
 # digest from images.toml, with BASE_IMAGE set to its ghcr.io mirror.
 ARG BASE_DIGEST=
