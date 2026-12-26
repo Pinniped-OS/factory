@@ -12,8 +12,7 @@
 # Needs docker, curl and python3, about 12 GB of disk while it runs, and
 # ci.android.com and storage.googleapis.com reachable.
 #
-# Put together from the commands the spike ran by hand. It hasn't been run
-# from start to finish as one script.
+# Run once from start to finish, for an aarch64 build.
 set -euo pipefail
 
 BRANCH="${BRANCH:-aosp-android-latest-release}"

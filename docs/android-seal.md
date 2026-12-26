@@ -171,7 +171,7 @@ against mainline):
 | Dumb buffers on DRM render nodes | Cuttlefish's allocator. Not needed with a GBM allocator: see [Graphics](#graphics). |
 | Binder priority inheritance | Real-time priority doesn't follow a call. Not checked how it feels. |
 | incremental-fs, vendor hooks | Incremental app installs; nothing a mainline HAL uses. |
-| `PM_WAKELOCKS` (in mainline, off in Fedora) | Android's suspend model. Suspend is an open question, below. |
+| `PM_WAKELOCKS` (in mainline, off in Fedora) | Kernel-side wakelock names, for debugging. Android's suspend service counts wakelocks itself and needs only `/sys/power/state` and `wakeup_count` (Read, in Android 16's source: [`main.cpp`](https://github.com/TWRP-Test/android_system_hardware_interfaces/blob/twrp-16.0/suspend/1.0/default/main.cpp)). Suspend itself is Not checked. |
 
 **The version window.** Android's network eBPF loader warns on any kernel
 that isn't an Android LTS, and carries on. What stops a boot is narrower: each
@@ -223,7 +223,7 @@ The hardware layer, and where each part comes from:
 |---|---|---|
 | Composer | `drm_hwcomposer` | Healthy; commits through December 2026. |
 | Allocator | minigbm's `gbm_mesa` backend | Used by Raspberry Vanilla and BlissOS. |
-| GL and Vulkan | Mesa, per driver: `iris`, `radeonsi`, `freedreno`/`turnip`, `v3d`, `panfrost`/`panthor`, `lima`, `virgl`, `llvmpipe` | Each project carries a fork. Whether AOSP's own `external/mesa3d` builds these is Not checked. |
+| GL and Vulkan | Mesa, per driver: `iris`, `radeonsi`, `freedreno`/`turnip`, `v3d`, `panfrost`/`panthor`, `lima`, `virgl`, `llvmpipe` | AOSP's own Mesa builds only the software and virtual drivers. A Mesa build of ours, as every such project has. |
 | Audio | An ALSA HAL using UCM | No shared winner. Raspberry Vanilla's and BlissOS's are the candidates. |
 | Wi-Fi, Bluetooth | AOSP's stock Wi-Fi HAL with `wpa_supplicant` on nl80211; the Linux Bluetooth HAL | In AOSP. |
 | Sensors | An IIO HAL | GloDroid's. |
@@ -248,13 +248,40 @@ render node for dumb buffers. Android's kernel allows that; mainline doesn't
 The spike hid the render node and ran the composer headless: Android runs,
 SurfaceFlinger composes, and nothing can be shown or captured (Checked).
 
-The design doesn't meet this problem, by not using that allocator: a GBM
-allocator on a real Mesa driver allocates through the driver, and in software
-through the primary node, where dumb buffers are allowed. Raspberry Vanilla
-and BlissOS run exactly this pairing, on their own kernels. That it also
-works on a mainline kernel, in QEMU with `virtio-gpu`, is **Not checked** and
-is the first thing step 1 has to show. It can't be shown with a build we
-didn't make.
+What the hardware layer in this design does instead (Read: Raspberry
+Vanilla's
+[minigbm](https://github.com/raspberry-vanilla/android_external_minigbm/blob/android-17.0/gbm_mesa_driver/gbm_mesa_internals.cpp)
+and
+[`drm_hwcomposer`](https://github.com/raspberry-vanilla/android_external_drm_hwcomposer/blob/android-17.0/drm/DrmDevice.cpp)):
+
+- **Real GPUs avoid the problem.** The GBM allocator asks Mesa for buffers.
+  Mesa allocates through the GPU driver, or, for display-only controllers,
+  with dumb buffers on the *primary* node, which mainline allows. For `v3d`,
+  `panfrost`, `lima` and `freedreno` the allocator opens the primary node
+  itself and gives up DRM master so the composer can take it.
+- **Software rendering does not.** For any other driver the allocator hands
+  Mesa the render node. `virtio-gpu` always has one, so in QEMU without a
+  host GPU, software rendering would ask it for dumb buffers and fail the
+  way Cuttlefish did. This is inferred from the source, not run. The fix is
+  ours to make and small: treat the software case like the display-only one
+  and use the primary node. The reference seal in QEMU needs it, or QEMU's
+  `virgl` with a host GL.
+- **`drm_hwcomposer` states no kernel requirement** and needs only atomic
+  modesetting and DRM master. Its own CI runs it on the kernel's virtual
+  display driver.
+- **Nobody has run this on a kernel without Android's patches.** Raspberry
+  Vanilla's and GloDroid's kernels are both Android's tree merged with the
+  board's, and both carry the render-node patch. No dependency on it was
+  found for real GPUs, and none has been ruled out by a boot.
+- **Mesa is ours to build.** AOSP's own `external/mesa3d` builds only the
+  software and virtual drivers (Read:
+  [GrapheneOS's mirror](https://github.com/GrapheneOS/platform_external_mesa3d/tree/17)).
+  Every project with hardware drivers carries a Mesa of its own, and so
+  would this one.
+
+So a picture on a mainline kernel is **Not checked**, in QEMU or on
+hardware, and is the first thing step 1 has to show. It can't be shown with
+a build we didn't make.
 
 ### Platforms
 
@@ -416,10 +443,11 @@ ours exists.
 
 ## Open questions
 
-- Does GBM allocation with `drm_hwcomposer` work on a mainline kernel with
-  no Android patches? Everything rests on it. Not checked.
-- Suspend. Android expects wakelocks and its own suspend service; Fedora's
-  kernel has `PM_WAKELOCKS` off. Not looked at.
+- Does GBM allocation with `drm_hwcomposer` work on a kernel with none of
+  Android's patches? Everything rests on it. The source says yes for real
+  GPUs and no, until patched, for software rendering. Not checked.
+- Suspend. The source says the service needs nothing Fedora's kernel lacks.
+  Whether a machine sleeps and wakes is Not checked.
 - What `netd` loses without `xt_quota2`, beyond data limits.
 - Whether binder without priority inheritance is felt in the UI.
 - How much of the Connectivity module's version gating has to be patched at
@@ -451,6 +479,9 @@ November 2025.
 - Binder in mainline:
   [6.18](https://raw.githubusercontent.com/torvalds/linux/v6.18/drivers/android/Kconfig),
   [7.4-rc1](https://raw.githubusercontent.com/torvalds/linux/v7.4-rc1/drivers/android/Kconfig)
+- Graphics: the links in [Graphics](#graphics). Suspend: Android 16's suspend
+  service, as linked in [Kernel](#kernel); Android 17's wasn't found on a
+  reachable mirror.
 - GloDroid: [GloDroidCommunity](https://github.com/GloDroidCommunity),
   [`mm-radio`](https://github.com/GloDroid/mm-radio)
 - Raspberry Vanilla:
