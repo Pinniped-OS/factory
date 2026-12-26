@@ -658,6 +658,61 @@ echo "opened $OPENED of $TRIED apps"
 # clients' Wayland calls since the session started. droidc's guest user has no
 # password, so a lock screen can't be unlocked; and Android owns the screen,
 # so phosh turning its output off takes the window away from Selkie.
+# What systemd did with the session's units, from the whole of the keeper's
+# journal and the session's log: the tails can miss the moment a shell went
+# down (factory#179). Fail when the shell's own unit was stopped on the way,
+# or a unit it requires crashed; warn about crashes elsewhere.
+unit_checks() {
+  local logs=("$WORK/keeper.log" "$WORK/session.log") units unit dir shell_units needs su
+  section "unit lifecycle (whole keeper and session output)"
+  cat "${logs[@]}" 2>/dev/null |
+    grep -aE 'systemd \[[^]]*\]: .*(Start(ed|ing) |Stopp(ed|ing) |Main process exited|Scheduled restart|Failed with result|[Ss]tart request repeated|Failed to start|Dependency failed|core dump)' |
+    cut -c1-240 | tail -n 200 || true
+  # Why systemd stopped or restarted a unit is in how the units depend on
+  # each other: show that for each unit it stopped or that failed.
+  units=$(cat "${logs[@]}" 2>/dev/null |
+    grep -aoE 'systemd \[[^]]*\]: (Stopping |Stopped )?[A-Za-z0-9@_.-]+\.service(: (Failed with result|Scheduled restart))?' |
+    grep -E 'Stopping |Stopped |Failed with|Scheduled restart' | grep -oE '[A-Za-z0-9@_.-]+\.service' | sort -u | head -n 12)
+  while IFS= read -r unit; do
+    [[ -n "$unit" ]] || continue
+    for dir in etc/systemd/user usr/lib/systemd/user; do
+      [[ -f "$RF/$dir/$unit" ]] || continue
+      echo "-- $dir/$unit"
+      grep -E '^(Requires|Requisite|BindsTo|PartOf|Wants|After|Before|Conflicts|OnFailure|Upholds|Restart|RestartSec|StartLimit[A-Za-z]*|Type|ExecStart|ExecStop[A-Za-z]*)=' "$RF/$dir/$unit" || true
+    done
+  done <<<"$units"
+  section "messages repeated in the whole session output (five times or more)"
+  sed -E 's/0x[0-9a-f]+/0x…/g; s/^[0-9:. -]+//' "$WORK/session.log" 2>/dev/null | sort | uniq -c | sort -rn | awk '$1 >= 5' | head -n 30 | cut -c1-320 || true
+  # The shell's own units: the user units that run its program.
+  shell_units=$(grep -lE "^ExecStart=.*/${SHELL_PROC}( |\$)" "$RF"/{etc,usr/lib}/systemd/user/*.service 2>/dev/null |
+    xargs -r -n1 basename | sort -u)
+  [[ "$SHELL_PROC" == lomiri ]] && shell_units=$(printf '%s\nlomiri.service\n' "$shell_units" | sed '/^$/d' | sort -u)
+  echo "the shell's units: $(tr '\n' ' ' <<<"${shell_units:-none}")"
+  needs=
+  while IFS= read -r su; do
+    [[ -n "$su" ]] || continue
+    # A shell can be up at the end and still have been taken down and started
+    # again on the way: systemd restarts a unit along with one it Requires,
+    # and stops it for good once that one runs out of restarts.
+    if cat "${logs[@]}" 2>/dev/null | grep -aqE "systemd \\[[^]]*\\]: Stopping ${su//./\\.}( |\$)"; then
+      problem "systemd stopped $su while the session ran"
+    fi
+    needs+=$(cat "$RF"/{etc,usr/lib}/systemd/user/"$su" 2>/dev/null |
+      sed -n -E 's/^(Requires|BindsTo)=//p' | tr ' ' '\n' | grep '\.service$' || true)$'\n'
+  done <<<"$shell_units"
+  # A crash in a unit the shell requires is what takes the shell down; one
+  # anywhere else is reported and left to that image.
+  while IFS= read -r unit; do
+    [[ -n "$unit" ]] || continue
+    if grep -qxF "$unit" <<<"$needs"; then
+      problem "$unit, which the $SHELL_PROC session requires, crashed"
+    else
+      echo "::warning::droidc gate ($REF): $unit crashed during the session"
+    fi
+  done < <(cat "${logs[@]}" 2>/dev/null |
+    grep -aoE 'systemd \[[^]]*\]: [A-Za-z0-9@_.-]+\.service: Main process exited, code=dumped' |
+    grep -oE '[A-Za-z0-9@_.-]+\.service' | sort -u)
+}
 phosh_checks() {
   shell_identity
   [[ "$SHELL_PROC" == phosh ]] || return 0
@@ -748,13 +803,14 @@ if [[ -z "$up" ]]; then
   alive session || what+=" (it exited)"
   problem "in 300s the $SID session $what"
   phosh_checks
+  unit_checks
   finish
 fi
 echo "the session showed its first frame after ${up}s: $(comp_stats)"
 sleep 20 # the shell settles: animations, the overview, first-run dialogs
 shot session || problem "the session showed no frame"
 if blank session; then problem "the session's screen went blank ($(cat "$WORK/session.json"))"; fi
-alive session || { tail_log session 150; fatal "the $SID session exited after its first frame"; }
+alive session || { tail_log session 150; unit_checks; fatal "the $SID session exited after its first frame"; }
 phosh_checks
 
 # The session's own compositor socket, for its apps: a Wayland server's socket
@@ -862,5 +918,6 @@ if ! pgrep -u "$U" -x "$SHELL_PROC" >/dev/null; then
     grep -avE 'qml:[0-9]*: TypeError|Failed to get properties' | cut -c1-240 | tail -n 60 || true
   problem "$SHELL_PROC exited while the apps opened"
 fi
+unit_checks
 [[ ${#PROBLEMS[@]} -eq 0 ]] || tail_log session 80
 finish
