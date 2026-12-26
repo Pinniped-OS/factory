@@ -52,12 +52,14 @@ pinniped_dnf -y install \
 # Network and phone. The shell's Wi-Fi and signal indicators talk to ConnMan
 # and oFono (libconnman-qt, libqofono), so Caspian runs those and not
 # NetworkManager and ModemManager. ConnMan is packages' RPM: Fedora retired
-# it. oFono is Fedora's.
+# it. oFono is Fedora's. webos-telephonyd answers the shell's SIM, signal
+# and mobile data questions (com.palm.telephony, com.palm.wan) from the two.
 pinniped_dnf -y install \
     connman \
     libconnman-qt6-declarative \
     libqofono-qt6-declarative \
-    ofono
+    ofono \
+    webos-telephonyd
 
 # The wallpaper. The shell's default preference (luna-init) names
 # /usr/share/wallpapers/LuneOS.jpg, LuneOS's own picture, which is not
@@ -100,9 +102,16 @@ install -D -m 0644 /usr/share/doc/sleepd/10-sleepd.conf \
 # One connection manager. Both would configure the same interfaces, and
 # ConnMan's DNS proxy takes 127.0.0.1:53; /etc/resolv.conf points at it
 # (tmpfiles.d/00-pinniped-caspian.conf), so systemd-resolved is off too.
-systemctl enable connman.service ofono.service
+systemctl enable connman.service ofono.service webos-telephonyd.service
 systemctl mask NetworkManager.service NetworkManager-wait-online.service \
     NetworkManager-dispatcher.service systemd-resolved.service
 if rpm -q ModemManager >/dev/null 2>&1; then
     systemctl mask ModemManager.service
 fi
+
+# ConnMan runs unconfined, so the resolv.conf it writes in /run/connman would
+# be var_run_t, which confined services (chronyd is one) may not read: with
+# SELinux enforcing they would have no DNS. Labelled net_conf_t, like
+# NetworkManager's and systemd-resolved's own, they can. systemd-tmpfiles
+# makes the directory with this label and ConnMan's files inherit it.
+semanage fcontext -a -t net_conf_t '/run/connman(/.*)?'
