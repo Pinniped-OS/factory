@@ -1,0 +1,31 @@
+# A plain Fedora bootc image on the composefs backend with systemd-boot. It
+# stands in for a Fedora seal in the switch test between a Fedora image and
+# the Android one (README.md, "Switching to and from a Fedora image"). The
+# published seals are on the ostree backend and can't take its place.
+#
+#   docker build -f spikes/android/Containerfile.fedora-composefs \
+#       --build-arg BOOTC_BUILD=<the Containerfile's bootc-build stage> \
+#       -t localhost:5000/pinniped-os/fedora-cfs:1 spikes/android
+#
+# It logs root in on the serial console and accepts unsigned images from a
+# registry at 10.0.2.2:5000. Never publish it.
+ARG BOOTC_BUILD=localhost/android-bootc-build:spike
+ARG FEDORA_BOOTC=quay.io/fedora/fedora-bootc:45
+FROM ${BOOTC_BUILD} AS bootc-build
+FROM ${FEDORA_BOOTC}
+ARG IMAGE_VERSION=fedora1
+COPY --from=bootc-build /out/usr/bin/bootc /usr/bin/bootc
+RUN dnf -y install systemd-boot-unsigned && dnf clean all && \
+    kver="$(ls /usr/lib/modules | head -1)" && \
+    dracut --force --no-hostonly --add bootc --add-drivers "virtio_blk virtio_net erofs overlay loop vfat" \
+        "/usr/lib/modules/${kver}/initramfs.img" "${kver}" && \
+    mkdir -p /usr/lib/bootc/kargs.d /etc/systemd/system/serial-getty@ttyS0.service.d && \
+    printf 'kargs = ["console=ttyS0,115200n8", "systemd.show_status=0", "quiet"]\n' > /usr/lib/bootc/kargs.d/10-console.toml && \
+    printf '[Service]\nExecStart=\nExecStart=-/sbin/agetty --autologin root --noclear --keep-baud 115200 %%I dumb\n' > /etc/systemd/system/serial-getty@ttyS0.service.d/autologin.conf && \
+    passwd -d root && \
+    printf '[[registry]]\nlocation = "10.0.2.2:5000"\ninsecure = true\n' > /etc/containers/registries.conf.d/spike.conf && \
+    echo '{"default":[{"type":"insecureAcceptAnything"}]}' > /etc/containers/policy.json && \
+    echo "${IMAGE_VERSION}" > /usr/lib/pinniped-version && \
+    systemctl mask bootc-fetch-apply-updates.timer systemd-firstboot.service 2>/dev/null; \
+    bootc --version
+LABEL containers.bootc=1

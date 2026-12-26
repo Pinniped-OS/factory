@@ -22,6 +22,14 @@
 (userrole system_u object_r)
 (userlevel system_u (s0))
 (userrange system_u ((s0) (s0)))
+; On a disk shared with a Fedora seal, the objects that seal's bootc pulled
+; carry the SELinux user of whoever ran it: unconfined_u for an administrator
+; at a shell. One unknown user is enough to make Android unable to read its
+; own image.
+(user unconfined_u)
+(userrole unconfined_u object_r)
+(userlevel unconfined_u (s0))
+(userrange unconfined_u ((s0) (s0)))
 (type usr_t)
 (roletype object_r usr_t)
 (allow kernel usr_t (file (read getattr open map execute)))

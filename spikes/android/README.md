@@ -243,9 +243,51 @@ CI published it. A seal built from source would fold most of the table into
 its own device tree instead (a first stage, a HAL set, a kernel config
 fragment, a policy with a mounter domain).
 
+A screenshot was tried and failed: SurfaceFlinger composes the frame, but
+`screencap` can't map the buffer, the same dumb-buffer limit as the display.
+
 Not tried on this payload: a user build, a display, KVM or real hardware,
-`bootc rollback`, `bootc container lint`, and the redroid payload again
+`bootc container lint`, and the redroid payload again
 after the changes made for this one.
+
+## Switching to and from a Fedora image
+
+Tried by hand in QEMU, on one disk, with a plain Fedora 45 bootc image on the
+composefs backend (`Containerfile.fedora-composefs`) standing in for a Fedora
+seal, both systems with SELinux enforcing:
+
+| Step | Result |
+|---|---|
+| Install Fedora; change `/etc`, add a user, write to their home | Boots, enforcing. |
+| Fedora: `bootc switch` to the Android image, reboot | Android boots to the launcher, enforcing, with Fedora as its rollback. Needed one policy fix, below. |
+| Android: `bootc rollback`, reboot | Fedora boots, enforcing, no denials, no failed units. The `/etc` change, the user and the home directory are all there. |
+| Fedora: `bootc switch` to Android again, reboot | Android boots with the `/data` it had before. |
+| Android: `bootc switch` to a second Fedora image, reboot | Fedora boots, enforcing, no denials. The home directory's files are there. **The `/etc` change and the user are gone.** |
+
+What that shows:
+
+- **One store serves both.** Each system's bootc pulls into the same
+  composefs repository and writes boot entries the other understands.
+- **Labels cross over with one fix.** Objects pulled by Fedora's bootc carry
+  the SELinux user of whoever ran it (`unconfined_u` from a root shell).
+  Android's policy has no such user, read them as unlabeled, and apexd failed
+  at boot. `pinniped.cil` now declares it. In the other direction nothing was
+  needed: Fedora 45 booted from objects Android's bootc pulled.
+- **`/var` is shared and neither side disturbs the other's part.** Android's
+  data is in its own image files under `/var/lib/android`, which Fedora sees
+  with an invalid label and never touches.
+- **Rollback is a full way back; a forward switch is not.** bootc carries
+  `/etc` changes from the running system into the next deployment. Android's
+  `/etc` is sealed, so a deployment made from Android starts from the new
+  image's `/etc` alone: accounts, network profiles and host keys made on
+  Fedora don't come along. The old Fedora deployment keeps them for as long
+  as it is the rollback.
+- **Kernel arguments follow the boot entry.** An argument added by hand to
+  the Fedora entry was carried into the Android entry by the switch.
+
+Not tried: the same between a published seal and the Android image (those
+are on the ostree backend, which this spike doesn't support), an interrupted
+switch, and anything with real user sessions on the Fedora side.
 
 ## Updates
 
