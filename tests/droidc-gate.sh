@@ -168,6 +168,12 @@ ro=$(find "$prefix" ! -type l ! -perm -u+w -print -quit 2>/dev/null)
 # directory the user can write. (A real brew install needs the guest's DNS,
 # which the gate doesn't set up yet: #66 adds both.)
 [ -d "$HOME" ] && [ -w "$HOME" ] || fail "HOME ($HOME) isn't a directory the user can write"
+# Selkie passes Android's language in as LANG, and Lomiri's first-run wizard
+# lists only the languages locale -a has: with C alone the list is empty and
+# the wizard can't be finished.
+for loc in en_US.utf8 de_DE.utf8 ja_JP.utf8; do
+  locale -a 2>/dev/null | grep -qx "$loc" || fail "locale $loc is missing"
+done
 [ "${BROWSER:-}" = /usr/libexec/pinniped-os/droidc-browser ] || fail "BROWSER is '${BROWSER:-}'"
 # No Android here: the link must appear before droidc open fails or times out.
 browser_log=$(mktemp)
