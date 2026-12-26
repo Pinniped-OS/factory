@@ -194,7 +194,7 @@ if [[ "${IMAGE_NAME}" == caspian ]]; then
     # (luna-appmanager), the compositor's name or the web app manager's the
     # screen stays blank, and nothing in the build says so.
     for unit in ls-hubd configd luna-appmanager webappmanager-stub sam surface-manager \
-        luna-sysservice settings-service sleepd connman ofono; do
+        luna-sysservice settings-service sleepd connman ofono webos-telephonyd; do
         systemctl is-enabled --quiet "${unit}.service" || fail "${unit}.service is not enabled"
     done
     [[ "$(systemctl get-default)" == graphical.target ]] || fail "the default target is not graphical.target"
