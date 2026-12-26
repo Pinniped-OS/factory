@@ -57,6 +57,7 @@ jobs:
         IMAGE_PRETTY_NAME=${{ matrix.pretty_name }}
         IMAGE_REF=${{ matrix.registry }}/${{ matrix.image }}
         IMAGE_VERSION=${{ matrix.tag }}.${{ inputs.date }}
+        PINNIPED_PACKAGES_USE=${{ matrix.packages || 'none' }}
         ${{ matrix.containerfile && format('APT_SNAPSHOT={0}', matrix.apt_snapshot) || format('DROIDC_SESSION_COMPAT={0}', matrix.session_compat) }}
       BUILD_LABELS: |
         org.opencontainers.image.title=Pinniped OS ${{ matrix.pretty_name }}

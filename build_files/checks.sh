@@ -189,4 +189,50 @@ PY
     done <<< "${backends}"
 fi
 
+if [[ "${IMAGE_NAME}" == caspian ]]; then
+    # The shell and what it waits for on the bus. Without the boot manager
+    # (luna-appmanager), the compositor's name or the web app manager's the
+    # screen stays blank, and nothing in the build says so.
+    for unit in ls-hubd configd luna-appmanager webappmanager-stub sam surface-manager \
+        luna-sysservice settings-service sleepd connman ofono; do
+        systemctl is-enabled --quiet "${unit}.service" || fail "${unit}.service is not enabled"
+    done
+    [[ "$(systemctl get-default)" == graphical.target ]] || fail "the default target is not graphical.target"
+    for unit in NetworkManager systemd-resolved; do
+        [[ "$(systemctl is-enabled "${unit}.service" 2>/dev/null || true)" == masked ]] \
+            || fail "${unit}.service must be masked: ConnMan runs the network and DNS"
+    done
+    # Every name the boot manager waits for must have a service file on the
+    # bus, or it never leaves its startup state.
+    for name in com.webos.surfacemanager.cardshell com.palm.webappmanager \
+        com.webos.service.applicationManager org.webosports.bootmgr; do
+        grep -rqsF "\"${name}\"" /usr/share/luna-service2/roles.d \
+            || fail "no luna-service2 role for ${name}"
+    done
+    # The compositor takes the display on tty1 from the console.
+    daemon="$(systemctl cat surface-manager-daemon.service)" \
+        || fail "systemctl cat surface-manager-daemon.service failed"
+    consoles="$(find /etc/systemd/system /usr/lib/systemd/system \
+        -path '*.wants/*@tty1.service' -printf '%f\n')"
+    for unit in kmsconvt@tty1.service ${consoles}; do
+        for key in Conflicts After; do
+            grep -qE "^${key}=(.*[[:space:]])?${unit}([[:space:]]|$)" <<< "${daemon}" \
+                || fail "surface-manager-daemon.service lacks ${key}=${unit}, which would share tty1 with it"
+        done
+    done
+    [[ -e /usr/lib64/nyx/modules/nyxSystemMain.module ]] \
+        || fail "no nyx system module: sleepd aborts at start without it"
+    grep -qx 'Environment=WEBOS_COMPOSITOR_ALPHA_BUFFER=0' <<< "${daemon}" \
+        || fail "the compositor's output is not opaque, so an XRGB-only display stays blank"
+    grep -qx 'Environment=QSG_NO_DEPTH_BUFFER=1' <<< "${daemon}" \
+        || fail "the shell paints with the depth buffer, which left it black in a VM"
+    [[ -f "$(readlink -f /usr/share/wallpapers/LuneOS.jpg)" ]] || fail "the shell's wallpaper is missing"
+    # Qt private API: the compositor is built against one Qt and must run on
+    # the same one (packages#77). rpm's dependencies say so; this names it.
+    grep -q 'Qt_6.*PRIVATE_API' <<< "$(rpm -q --requires luna-surfacemanager)" \
+        || fail "luna-surfacemanager no longer pins Qt's private API"
+    sessions=$(find /usr/share/wayland-sessions /usr/share/xsessions -name '*.desktop' 2>/dev/null || true)
+    [[ -z "${sessions}" ]] || fail "Caspian has no login screen, but sessions are installed: ${sessions}"
+fi
+
 echo "Image checks passed"
