@@ -16,6 +16,9 @@ argument:
   virtual device, from AOSP's CI, SELinux intact. See
   [Stock AOSP](#stock-aosp-cuttlefish).
 
+What a seal built on this would look like is proposed in
+[docs/android-seal.md](../../docs/android-seal.md).
+
 Nothing here is published. `images.toml`, `build.yml` and the catalog are
 untouched, and there is no workflow yet: the results below are from a local
 run.
@@ -119,7 +122,8 @@ Each of these stopped the install or the boot until it was dealt with.
   mainline graphics stack (Mesa, a DRM hardware composer) built into AOSP.
 - **Not a build from source.** A seal would need its own AOSP build, which is
   a different kind of work from anything else in the factory.
-- **x86_64 only**, and only in QEMU.
+- **Only in QEMU**, without KVM. x86_64 for nearly all of it; the Cuttlefish
+  payload was also booted on aarch64 ([below](#aarch64)).
 - **Unsigned.** The image accepts any update (`insecureAcceptAnything`); a
   seal would carry the factory's signature policy.
 
@@ -246,9 +250,39 @@ fragment, a policy with a mounter domain).
 A screenshot was tried and failed: SurfaceFlinger composes the frame, but
 `screencap` can't map the buffer, the same dumb-buffer limit as the display.
 
+`bootc container lint` on this image: 14 checks pass. `runtime-deps` and
+`sysusers` stop with "a path led outside of the filesystem", on Android's
+absolute links (`/bin`, `/etc/passwd`).
+
 Not tried on this payload: a user build, a display, KVM or real hardware,
-`bootc container lint`, and the redroid payload again
-after the changes made for this one.
+and the redroid payload again after the changes made for this one.
+
+### aarch64
+
+The same payload for aarch64 (`aosp_cf_arm64_only_phone`, same build), on
+Fedora 44's aarch64 kernel, in `qemu-system-aarch64 -machine virt` with
+UEFI, fully emulated. bootc here is the base image's 1.17.1, not the 1.17.6
+the x86_64 runs compiled (`BOOTC_FROM=bootc-distro`), because compiling it
+under emulation takes too long. So this covers install, boot and
+`bootc status`, not switching.
+
+| Check | Result |
+|---|---|
+| `bootc install to-disk`, composefs backend, systemd-boot | Pass. |
+| Boot to `sys.boot_completed=1`, SELinux enforcing | Pass: launcher resumed, 153 packages, 80 APEXes mounted, about 290 processes. Roughly fifteen minutes emulated. |
+| `bootc status` from Android | Pass. |
+
+What aarch64 needed that x86_64 didn't:
+
+| Problem | Fix |
+|---|---|
+| Nothing dynamically linked ran in the initramfs. aarch64 names its loader in `/lib`, not `/lib64`. | `build-linux.sh` links it there. |
+| QEMU couldn't load Fedora's aarch64 kernel for the install VM: it is zstd-compressed inside an EFI stub. | `install.sh` unpacks it. Booting the installed disk goes through systemd-boot and needs nothing. |
+| The serial console is `ttyAMA0`, and the root partition has a different GPT type. | Taken from the architecture at build and boot. |
+| **Init died right after loading the policy.** On aarch64, bionic's loader changes the protection of code it has mapped (always on a CPU with BTI; BoringSSL does it everywhere, to make its code execute-only). SELinux checks that against the *backing* file in bootc's store, not the overlay's file, and no domain may execute `usr_t`. | One more rule: every domain may `execute` the store's files, next to the existing `read`. On a CPU model without BTI the boot completes even without the rule, with `mprotect: Permission denied` from BoringSSL. |
+
+The install and both boots were by hand. `boot-test.sh` hasn't been run on
+aarch64.
 
 ## Switching to and from a Fedora image
 
@@ -356,6 +390,13 @@ docker build -f spikes/android/Containerfile --target bootc \
 Boot the installed disk with a virtio GPU as the only display device
 (`-vga none -device virtio-gpu-pci`). Without KVM it takes about four and a
 half minutes to boot the first time and a little over two after that.
+
+For aarch64 on an x86_64 host, import with
+`PLATFORM=linux/arm64 spikes/android/import-cuttlefish.sh aosp_cf_arm64_only_phone-userdebug`,
+build both images with `--platform linux/arm64` (and
+`--build-arg BOOTC_FROM=bootc-distro` to skip compiling bootc under
+emulation), and install with `ARCH=aarch64`. `TOOLS_IMAGE` names an image for
+the host's own architecture to prepare the installer's disk with.
 
 For the switch test, build a second image and name it:
 

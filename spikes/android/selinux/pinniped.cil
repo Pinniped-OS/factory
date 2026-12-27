@@ -43,6 +43,11 @@
 ; by path, so this lets a process read only what overlayfs opened for it.
 (allow domain kernel (fd (use)))
 (allow domain usr_t (file (read)))
+; On aarch64 the same holds for making a mapping executable: bionic's loader
+; changes the protection of code it has mapped (always on CPUs with BTI, for
+; some programs without), and that check is against the backing file too.
+; Without this, init dies right after loading the policy on a BTI CPU.
+(allow domain usr_t (file (execute)))
 
 ; bootc adds to the store when it pulls an image. What it creates there takes
 ; the store's type, and a type has to be allowed onto a filesystem, whatever

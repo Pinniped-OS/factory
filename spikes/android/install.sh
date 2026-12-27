@@ -28,7 +28,11 @@ DISK_SIZE="${DISK_SIZE:-12G}"
 
 here="$(cd "$(dirname "$0")" && pwd)"
 work="$(mktemp -d)"
-trap 'docker run --rm -v "${work}:/work" "${installer}" rm -rf /work/installer.img /work/vmlinuz; rm -rf "${work}"' EXIT
+# TOOLS_IMAGE: an image for the build host's architecture with bash, e2fsprogs
+# and zstd, to prepare the installer's disk with when the installer image is
+# for another architecture and would run those under emulation.
+tools="${TOOLS_IMAGE:-${installer}}"
+trap 'docker run --rm -v "${work}:/work" "${tools}" rm -rf /work/installer.img /work/vmlinuz; rm -rf "${work}"' EXIT
 
 # The installer's root filesystem as an ext4 disk, built inside a container
 # from the image's own files, so nothing is unpacked or mounted on the host.
@@ -42,7 +46,7 @@ location = "${registry}"
 insecure = true
 CONF
 docker run --rm --mount "type=image,source=${installer},target=/src" \
-    -v "${work}:/work" "${installer}" bash -ec '
+    -v "${work}:/work" "${tools}" bash -ec '
         cp -a /src /stage
         install -m 0755 /work/vm-init.sh /stage/vm-init.sh
         cp /work/install-args /stage/install-args
@@ -50,6 +54,16 @@ docker run --rm --mount "type=image,source=${installer},target=/src" \
         [ -f /stage/etc/containers/policy.json ] ||
             echo "{\"default\":[{\"type\":\"insecureAcceptAnything\"}]}" > /stage/etc/containers/policy.json
         cp /stage/usr/lib/modules/*/vmlinuz /work/vmlinuz
+        # Fedora compresses its aarch64 kernel inside an EFI stub ("zboot").
+        # QEMU loads the kernel itself here and may not know the compression,
+        # so hand it what is inside: the header gives its offset and size.
+        if [ "$(dd if=/work/vmlinuz bs=1 skip=4 count=4 2>/dev/null)" = zimg ]; then
+            off="$(od -An -tu4 -j8 -N4 /work/vmlinuz | tr -d " ")"
+            size="$(od -An -tu4 -j12 -N4 /work/vmlinuz | tr -d " ")"
+            dd if=/work/vmlinuz iflag=skip_bytes,count_bytes skip="${off}" count="${size}" status=none |
+                zstd -d -q -o /work/vmlinuz.raw
+            mv /work/vmlinuz.raw /work/vmlinuz
+        fi
         mke2fs -q -t ext4 -d /stage /work/installer.img 8G
     '
 kernel="${work}/vmlinuz"

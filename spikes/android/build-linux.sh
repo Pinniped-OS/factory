@@ -79,6 +79,11 @@ copy_bin() {
             install -D -m 0755 "$(readlink -f "${lib}")" "${root}/usr/lib64/${lib##*/}"
         done
     done
+    # aarch64 binaries name their loader in /lib, not /lib64.
+    if [ -e "${root}/usr/lib64/ld-linux-aarch64.so.1" ]; then
+        mkdir -p "${root}/usr/lib"
+        ln -sf ../lib64/ld-linux-aarch64.so.1 "${root}/usr/lib/ld-linux-aarch64.so.1"
+    fi
 }
 
 # What the booted system gets: bootc, the tools it calls for status, upgrade
@@ -265,7 +270,7 @@ mkdir -p "${ird}"/{bin,dev,proc,sys,run,tmp,sysroot,etc,usr/bin,usr/lib64,usr/li
 ln -s usr/lib64 "${ird}/lib64"
 ln -s usr/lib "${ird}/lib"
 install -m 0755 "$(command -v busybox)" "${ird}/bin/busybox"
-for applet in sh seq mount umount mkdir cat echo sleep findfs switch_root ip ls ln grep sed dmesg basename dirname dd truncate mv mknod chmod chroot tail losetup; do
+for applet in sh seq mount umount mkdir cat echo sleep findfs switch_root ip ls ln grep sed dmesg basename dirname dd truncate mv mknod chmod chroot tail losetup uname; do
     ln -s busybox "${ird}/bin/${applet}"
 done
 copy_bin "${ird}" kmod blkid udevadm mke2fs

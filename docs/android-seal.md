@@ -59,7 +59,7 @@ enough to copy.
 
 Android 17 userdebug, AOSP's `aosp_cf_x86_64_only_phone` build 17174557 from
 AOSP's CI, on Fedora 44's 6.19 kernel, bootc 1.17.6, composefs backend,
-systemd-boot. Details and the reasons for each workaround are in the spike's
+systemd-boot. The aarch64 build of the same was booted too. Details and the reasons for each workaround are in the spike's
 README.
 
 | Question | Answer | |
@@ -74,7 +74,7 @@ README.
 | Can a Fedora image and the Android image trade places on one disk? | Yes, both enforcing, both directions. `/var` is shared untouched. `/etc` changes survive a rollback but not a forward switch through Android. | Checked |
 | Does `bootc container lint` pass? | 14 checks pass. `runtime-deps` and `sysusers` stop on Android's absolute links (`/bin`, `/etc/passwd`). | Checked |
 | Is there a picture? | No. Cuttlefish's allocator needs a kernel patch mainline doesn't have. | Checked |
-| Does any of it hold on aarch64? | Fedora's aarch64 kernel has what the x86_64 one has (binder included). A boot wasn't completed: see [aarch64](#aarch64). | Read |
+| Does it hold on aarch64? | Yes for install, boot (enforcing) and `bootc status`, emulated, with one more policy rule. See [aarch64](#aarch64). | Checked |
 | Does any of it hold on real hardware, or as a `user` build? | Unknown. | Not checked |
 
 ## Why nobody has done this
@@ -323,17 +323,20 @@ tablet until someone writes that layer. Hooded, on the same phone, is not.
 
 ### aarch64
 
-Every phone target is aarch64 and the spike is x86_64. What is known:
+Every phone target is aarch64. The spike's Cuttlefish payload was repeated
+there: AOSP's `aosp_cf_arm64_only_phone` build on Fedora 44's aarch64
+kernel, in an emulated `virt` machine with UEFI. It installs, boots to the
+launcher with SELinux enforcing, and `bootc status` answers (Checked).
+Switching wasn't repeated there.
 
-- Fedora 44's aarch64 kernel has the same answers as its x86_64 kernel for
-  every option in the table above, binder included, with 4K pages. Checked
-  (the config files).
-- AOSP's CI publishes the matching Cuttlefish build,
-  `aosp_cf_arm64_only_phone`, and the spike's import script unpacks it.
-  Checked.
-- The spike's build, initramfs and installer take the architecture from the
-  build. Not checked past that: see the spike's README for how far an
-  emulated aarch64 boot got.
+It found one thing x86_64 can't show. On aarch64, Android's loader changes
+the protection of code it has already mapped, always on CPUs with branch
+protection (BTI) and in places without. SELinux checks that against the file
+in bootc's store, not the file the process opened, so with only the x86_64
+rules init dies as soon as the policy loads. The policy needs every domain to
+be allowed `execute` on the store's type. The store can't be reached by
+path, so this opens nothing but what overlayfs already opened for the
+process. It is one more reason for the store to have a type of its own.
 
 ### SELinux
 
@@ -344,6 +347,7 @@ each has a reason (Checked, all of it, on `userdebug`):
 |---|---|---|
 | The root's mounter may use `sys_admin`, `dac_override`, `dac_read_search`, `fowner` | Overlayfs reads its own attributes on the lower files as the mounter. Without `sys_admin` every file reads as zeros, silently. | The mounter is Android's `kernel` domain, and Android forbids it two of these. Not a boot problem (the check is at build time), and no certification is sought. Decide in step 1 between keeping the exception and re-mounting from a domain of our own after the policy loads, as Android's own `overlay_remounter` does for its overlays. |
 | bootc's store has a type, readable through the overlay and writable by bootc | bootc labels it `usr_t` whatever the image's policy. | Keep. Ask bootc upstream to label the store from the target image, or a fixed context. |
+| Every domain may `read` and `execute` that type | Before 7.x, mapping a file on overlayfs is also checked against the file underneath; on aarch64 so is making a mapping executable. | Keep. The store isn't reachable by path. |
 | Fedora's SELinux users are declared | Objects pulled on a Fedora seal carry `unconfined_u` or `system_u`. One unknown user and Android can't read its image. | Keep, for any disk shared with a Fedora seal. |
 | bootc runs as `su` | It needs a domain. | `su` doesn't exist on `user` builds. Write a `pinniped_bootc` domain, entered only from init's service. This is the main policy work left. |
 
