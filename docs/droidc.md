@@ -210,7 +210,9 @@ out of user units instead:
 It runs under the image's own `systemd --user` (`--systemd=auto`, what
 Selkie uses) and, from droidc-dev/droidc#386, under droidc's stand-in
 (`--systemd=off`): the bus hub is a `Type=notify` service, which the
-stand-in couldn't see become ready before that.
+stand-in couldn't see become ready before that. The gate starts the session
+both ways, and fails the second if the stand-in could not start one of the
+session's units.
 
 Not there yet: the launcher is empty, as on the bootable image (no web app
 manager, so no LuneOS apps); there is no sound; and nothing has been tried
