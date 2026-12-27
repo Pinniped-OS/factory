@@ -422,7 +422,7 @@ Two conditions:
 | Lane | Like Debian's: reports, doesn't block, and bootable images stay unpublished until step 3. |
 | Tests | The spike's `boot-test.sh`, grown to cover the Cuttlefish payload and SELinux, in QEMU on each build. |
 | Variants | One, to begin: AOSP's phone and tablet UI. Android TV and Automotive are variants later, as Elephant is to Ringed. |
-| Name | A pinniped that hints at the purpose. Suggested: **Baikal**, the one seal that lives in fresh water: the same animal in a different sea. Kepler's call. |
+| Name | A pinniped that hints at the purpose. Not Baikal, which is held for an AsteroidOS watch variant. Suggested: **Caspian**, a seal of a landlocked sea: the same animal in different water. Others free in this repository: Ross, Crabeater, Bearded, Spotted. Kepler's call. |
 | Not included | Homebrew, Flatpak and the shared developer tooling, which have no meaning here. Debian Monk is the precedent for leaving them out. |
 
 ## Plan
