@@ -29,7 +29,19 @@ ARG FEDORA_BOOTC=quay.io/fedora/fedora-bootc:45
 # Which stage bootc comes from: bootc-build (from source) or bootc-distro.
 ARG BOOTC_FROM=bootc-build
 
+# Android's hardware half (vendor, odm), when it comes from another build
+# than ANDROID: an image holding only those partitions, such as
+# import-cuttlefish.sh's aosp-cf-hardware. ANDROID is then the other half
+# alone (aosp-cf-base), or the two would be mixed file by file. The default
+# is an empty stage: ANDROID is the whole of Android.
+ARG ANDROID_HARDWARE=android-whole
+
+FROM scratch AS android-whole
+FROM ${ANDROID_HARDWARE} AS android-hardware
 FROM ${ANDROID} AS android
+# --link: these layers don't depend on the ones under them, so a new
+# hardware half reuses the base's layers and the other way round.
+COPY --link --from=android-hardware / /
 
 # --- bootc -------------------------------------------------------------------
 # Built from the release the Debian lane pins. Fedora 45 ships bootc 1.17.1,

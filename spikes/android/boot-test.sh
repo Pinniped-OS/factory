@@ -151,6 +151,13 @@ guest 'echo "Android $(getprop ro.build.version.release), kernel $(uname -r)"; g
 guest 'ps -A -o NAME | grep -x -E "system_server|surfaceflinger|zygote64|com.android.systemui"' ||
     fail "Android's core processes aren't all running"
 
+# EXPECT_PROP=name=value: a property a layer of the image should have set.
+if [ -n "${EXPECT_PROP:-}" ]; then
+    guest "test \"\$(getprop ${EXPECT_PROP%%=*})\" = \"${EXPECT_PROP#*=}\"" ||
+        fail "${EXPECT_PROP%%=*} isn't ${EXPECT_PROP#*=}"
+    echo "${EXPECT_PROP%%=*} is ${EXPECT_PROP#*=}"
+fi
+
 status="$(guest 'su 0 /usr/bin/pinniped-bootc status --format humanreadable' 180)" || {
     echo "${status}"
     fail "bootc status failed inside Android"

@@ -45,13 +45,28 @@ On the builder, in a checkout of `Pinniped-OS/aosp`
 ```sh
 scripts/sync.sh /srv/aosp
 scripts/build.sh /srv/aosp x86_64 userdebug
-scripts/export-root.sh /srv/aosp x86_64 localhost/steller-android:x86_64
+scripts/export-root.sh /srv/aosp x86_64 localhost/steller a17
 ```
 
 `userdebug`, not `user`: the image's policy for bootc uses `su`'s domain,
 and a first boot wants a root shell and a permissive switch.
 
-The result is an image in the builder's Docker. To assemble on another
+The result is three images in the builder's Docker, each partition a layer
+of its own: `localhost/steller:a17` and its two halves,
+`localhost/steller-base:a17` (system, system_ext, product) and
+`localhost/steller-hardware:a17` (vendor).
+
+**A smaller build.** The base half is generic AOSP, and AOSP's CI publishes
+one. `STELLER_ONLY=hardware scripts/build.sh …` builds only the vendor
+partition, and step 2 then takes the base from CI
+(`android="$(spikes/android/import-cuttlefish.sh)"`, then
+`ANDROID=localhost/aosp-cf-base:<tag>` and
+`ANDROID_HARDWARE=localhost/steller-hardware:a17`). Neither that build nor
+that pairing has run; [README.md](README.md#layers) has what has. The
+price is the base's own choices: Cuttlefish's is a phone's, not the
+tablet's that `device.mk` asks for.
+
+The images are in the builder's Docker. To assemble on another
 machine, `docker save` it there and `docker load` it here.
 
 ## 2. Assemble the image
@@ -61,7 +76,7 @@ pull from (`docker run -d --name registry --network host registry:2`):
 
 ```sh
 args=(--build-arg PAYLOAD=steller
-      --build-arg ANDROID=localhost/steller-android:x86_64
+      --build-arg ANDROID=localhost/steller:a17
       --build-arg KERNEL_RELEASE=44
       --build-arg SELINUX=permissive
       --build-arg EXTRA_KARGS="androidboot.steller.adb_tcp_port=5555")

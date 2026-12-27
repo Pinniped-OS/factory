@@ -448,6 +448,14 @@ that needs a builder nobody has set up. What has and hasn't run, and how
 to take it from a build to QEMU and to a machine, is in
 [spikes/android/steller.md](../spikes/android/steller.md).
 
+The Android half is also cut along Treble's seam now: a base and a
+hardware half as separate images, each partition a layer, so that a
+variant is a layer on a base and the base can be one AOSP's CI built. The
+spike put the halves together and booted a variant made that way
+([spikes/android/README.md](../spikes/android/README.md#layers)). If
+Steller's hardware half works under CI's base, the builder only has to
+build the vendor partition.
+
 Before 2a, one cheap probe is worth its day: wrap Raspberry Vanilla's or
 BlissOS's build on the factory's kernel for the same machine. It shows what a
 mainline kernel is missing for a hardware layer that is known to work, before

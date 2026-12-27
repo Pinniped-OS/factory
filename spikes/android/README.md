@@ -293,6 +293,47 @@ reading wakeup sources in sysfs, which this virtual machine labels as plain
 The installs and boots were by hand. `boot-test.sh` hasn't been run on
 aarch64.
 
+## Layers
+
+Android comes in two halves that may be from different builds: a base
+(`system`, `system_ext`, `product`: generic AOSP) and a hardware half
+(`vendor`, `odm`). The image build takes them as two images, `ANDROID` and
+`ANDROID_HARDWARE`, and `import-cuttlefish.sh` makes both from a CI build,
+with each partition a layer whose digest is that of its files
+(`pack-layers.py`). The design, and what it means for Steller's own build,
+is in [Pinniped-OS/aosp's docs/layers.md](https://github.com/Pinniped-OS/aosp/blob/main/docs/layers.md).
+
+Run on x86_64, enforcing, with the one Cuttlefish build AOSP's CI has
+(17174557):
+
+- **The layered import is the old one, cut up.** Every file, owner, mode
+  and size is the same as in the single-layer image `docker import` made.
+- **Two halves, put together.** An image built from `aosp-cf-base` and
+  `aosp-cf-hardware` installs and passes `boot-test.sh`. The base's three
+  layers are in it untouched, so a second image on the same base uploads
+  none of them again.
+- **A variant as a layer.** [variant-example/](variant-example/Containerfile)
+  adds one file under `/product` to the base, with no AOSP build, and the
+  image built on it boots with the property that file sets
+  (`EXPECT_PROP=ro.pinniped.variant=example boot-test.sh`). It shares the
+  base's layers and the hardware half's with the image above; only the
+  variant's layer and the Linux side's are new.
+
+Not run: halves from two different builds, since CI has only one build
+of the release branch at a time. The pairing that matters, CI's base under
+Steller's hardware half, waits for Steller's first build.
+
+Three things the runs showed:
+
+- AOSP's CI has no plain generic system image for the release branch: the
+  prebuilt bases there are Cuttlefish's, for a phone and for a car, each
+  for x86_64 and arm64.
+- The hardware half arrives in the final image as one layer, not its
+  partitions' own: `COPY --link` makes a layer of what it copies. It was
+  the same layer in both images built here.
+- The Linux side's layer is new in every build, because the policy and the
+  initramfs in it are made again each time.
+
 ## Switching to and from a Fedora image
 
 Tried by hand in QEMU, on one disk, with a plain Fedora 45 bootc image on the

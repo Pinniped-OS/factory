@@ -9,6 +9,14 @@
 #   docker build -f spikes/android/Containerfile --target bootc \
 #       --build-arg PAYLOAD=cuttlefish --build-arg ANDROID=<name> ...
 #
+# Each partition is a layer of its own (pack-layers.py), and the two halves
+# Android is made of come as images too, to put together with another
+# build's:
+#
+#   localhost/aosp-cf:<product>-<build>           all of it
+#   localhost/aosp-cf-base:<product>-<build>      system, system_ext, product
+#   localhost/aosp-cf-hardware:<product>-<build>  vendor, odm and the rest
+#
 # Needs docker, curl and python3, about 12 GB of disk while it runs, and
 # ci.android.com and storage.googleapis.com reachable.
 #
@@ -71,9 +79,40 @@ for p in system_ext product vendor odm vendor_dlkm system_dlkm odm_dlkm; do
     find "${r}/${p}" -mindepth 1 -delete
     fsck.erofs --extract="${r}/${p}" --overwrite --xattrs "parts/${p}_a.img" >/dev/null
 done
-# Labels are left behind on purpose: bootc writes them again from the
-# image's own file contexts.
-tar --xattrs --xattrs-include='security.capability' --numeric-owner -C "${r}" -cf /w/aosp-root.tar .
+# One tar file per partition, each of which becomes a layer. Labels are left
+# behind on purpose: bootc writes them again from the image's own file
+# contexts. Sorted, and with no time later than the build's own, so that the
+# same partition gives the same file whenever it is unpacked.
+stamp="$(stat -c %Y "${r}/system/build.prop")"
+layer() {
+    local out="$1"
+    shift
+    tar --sort=name --numeric-owner --xattrs --xattrs-include='security.capability' \
+        --mtime="@${stamp}" --clamp-mtime \
+        --pax-option='exthdr.name=%d/PaxHeaders/%f,delete=atime,delete=ctime' \
+        -C "${r}" -cf "${out}" "$@"
+}
+mkdir -p /w/base /w/hardware
+find /w/base /w/hardware -mindepth 1 -delete
+hardware=()
+n=10
+for p in vendor odm vendor_dlkm system_dlkm odm_dlkm; do
+    [ -d "${r}/${p}" ] && [ ! -L "${r}/${p}" ] || continue
+    [ -n "$(ls -A "${r}/${p}")" ] || continue
+    layer "/w/hardware/${n}-${p}.tar" "${p}"
+    hardware+=("${p}")
+    n=$((n + 10))
+done
+layer /w/base/20-system_ext.tar system_ext
+layer /w/base/30-product.tar product
+# The system layer is the root and everything not in a layer above. The
+# other partitions' directories stay in it, empty, as the mount points
+# they are.
+excludes=(--exclude=./system_ext/* --exclude=./product/*)
+for p in "${hardware[@]}"; do
+    excludes+=("--exclude=./${p}/*")
+done
+layer /w/base/10-system.tar "${excludes[@]}" .
 EOF
 chmod +x "${work}/unpack.sh"
 # DOCKER_RUN_ARGS: extra arguments for a build host that needs them, such as
@@ -81,8 +120,12 @@ chmod +x "${work}/unpack.sh"
 # shellcheck disable=SC2086
 docker run --rm ${DOCKER_RUN_ARGS:-} -v "${work}:/w" "${FEDORA}" /w/unpack.sh "${zip}" >&2
 
-# PLATFORM: the image's platform when it isn't the build host's, for
+# PLATFORM: the images' platform when it isn't the build host's, for
 # example linux/arm64 for an aosp_cf_arm64 target.
-name="localhost/aosp-cf:${product}-${bid}"
-docker import ${PLATFORM:+--platform "${PLATFORM}"} "${work}/aosp-root.tar" "${name}" >&2
-echo "${name}"
+here="$(cd "$(dirname "$0")" && pwd)"
+platform="${PLATFORM:-linux/$(docker version --format '{{.Server.Arch}}')}"
+tag="${product}-${bid}"
+"${here}/pack-layers.py" "localhost/aosp-cf-base:${tag}" "${platform}" "${work}"/base/*.tar | docker load >&2
+"${here}/pack-layers.py" "localhost/aosp-cf-hardware:${tag}" "${platform}" "${work}"/hardware/*.tar | docker load >&2
+"${here}/pack-layers.py" "localhost/aosp-cf:${tag}" "${platform}" "${work}"/base/*.tar "${work}"/hardware/*.tar | docker load >&2
+echo "localhost/aosp-cf:${tag}"
