@@ -24,7 +24,9 @@ and the driver loading a Steller image has, installed and booted.
 enforcing, and `bootc status` named the image. The same disk attached as a
 USB drive and as NVMe got as far as Android's init each time: the initramfs
 found the drive's driver by itself, mounted the root and loaded about 150
-modules. Not covered: aarch64 with `HARDWARE=yes`, any firmware actually
+modules. `PAYLOAD=steller` itself was built once, with Cuttlefish's Android
+and an empty `fstab.steller` posing as Steller's, to see the build's own
+steps through; that image was not booted. Not covered: aarch64 with `HARDWARE=yes`, any firmware actually
 being loaded (QEMU's devices need none), `GPU=virgl` and `run-qemu.sh`
 (this sandbox has no GPU for QEMU to render on), and everything that is
 Steller's own.
