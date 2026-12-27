@@ -15,6 +15,7 @@ The droidc overlay tunes Pinniped OS images to run under
 | `ghcr.io/pinniped-os/harp:45-droidc` | Harp (Plasma Mobile) | Plasma Mobile, its KWin nested in Selkie's compositor | phone, tablet |
 | `ghcr.io/pinniped-os/ringed:45-droidc` | Ringed (KDE Plasma) | Plasma, its KWin nested in Selkie's compositor | tablet, desktop |
 | `ghcr.io/pinniped-os/elephant:45-droidc` | Elephant (Plasma Bigscreen) | Plasma Bigscreen, its KWin nested in Selkie's compositor | TV |
+| `ghcr.io/pinniped-os/leopard:45-droidc` | Leopard (Steam game mode; experimental) | gamescope, nested in Selkie's compositor, running Steam | TV, desktop |
 | `ghcr.io/pinniped-os/weddell:forky-droidc` | Weddell (Lomiri, on Debian; experimental) | Lomiri, its Mir nested in Selkie's compositor | phone, tablet, desktop |
 
 Adding another base is one entry in `images.toml` with `platform = "droidc"`.
@@ -52,6 +53,16 @@ the same droidc gate, signing and publishing as the others.
   no renderer without dma-bufs, so with no GPU it draws with llvmpipe
   through `/dev/udmabuf`, which droidc's bufshim stands in for. That needs
   droidc 0.22.1 and Selkie with dma-buf feedback (droidc-dev/Selkie#376).
+  Leopard's session is `gamescope-session --backend wayland -W {width} -H {height}`:
+  gamescope nests the same way, on lavapipe through the same stand-in, and
+  runs Steam (under FEX on aarch64). It is an experiment. What the build's
+  gate checks is that gamescope starts in Selkie's compositor and shows what
+  it runs, with `vkcube` in Steam's place (`PINNIPED_GAMESCOPE_CLIENT`), so
+  the gate doesn't depend on Valve's servers. Steam itself is not gated: on
+  an Android tablet its updater has run but its interface has not stayed up
+  (droidc-dev/Selkie `docs/architecture.md`, "GPU"), and everything is drawn
+  on the CPU unless a program is pointed at Selkie's Venus socket. Leopard's
+  GNOME session, which is there for GDM, gets no keys and isn't offered.
   Hooded also carries session OCI labels for older Selkie releases whose
   bundled droidc does not yet read these desktop-entry keys. Labels take
   precedence; remove the shim when Selkie ships droidc with
