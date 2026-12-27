@@ -152,10 +152,24 @@ compositor:
 - The shell's first-run setup is marked done: Android has the language, the
   time and pairing.
 
-It is built for amd64 and arm64 so far. Most Wear OS watches are 32-bit ARM;
-armv7 joins with the Debian line's armv7 overlays
-([factory#397](https://github.com/Pinniped-OS/factory/issues/397)). Selkie's
-watch app shows only a terminal until it has a graphical session.
+It is built for armhf (32-bit ARM, which most Wear OS watches are), arm64
+and amd64. Selkie's watch app shows only a terminal until it has a graphical
+session.
+
+### 32-bit ARM under droidc
+
+A Debian `platform = "droidc"` entry may list `armv7`
+([factory#397](https://github.com/Pinniped-OS/factory/issues/397)). What
+differs on armhf:
+
+- Homebrew has no 32-bit ARM build, so the image has no seed and `brew`
+  only says so. Nothing can be added to the image on the device.
+- GitHub's `gh` has no armhf package and Debian testing dropped its own, so
+  there is no `gh`.
+- CI builds the image and runs the droidc gate on GitHub's arm64 runners,
+  whose CPUs still run 32-bit ARM programs, so neither is emulated. droidc
+  and its shims are built for armv7; Selkie's compositor, the gate's host,
+  stays arm64.
 
 ## The CI gates
 

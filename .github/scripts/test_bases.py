@@ -229,7 +229,8 @@ class DebianLane(unittest.TestCase):
         rows = [e for e in json.loads(lines["build"])["include"] if e["base"] == "debian"]
         self.assertEqual({(e["id"], e["arch"]) for e in rows},
                          {("weddell-droidc", "x86_64"), ("weddell-droidc", "aarch64"),
-                          ("baikal-droidc", "x86_64"), ("baikal-droidc", "aarch64")})
+                          ("baikal-droidc", "x86_64"), ("baikal-droidc", "aarch64"),
+                          ("baikal-droidc", "armv7")})
         for e in rows:
             self.assertEqual((e["tag"], e["alias"]), ("forky-droidc", "debian-droidc"))
             self.assertEqual((e["containerfile"], e["session"]), ("debian/Containerfile", "wayland"))
@@ -237,6 +238,9 @@ class DebianLane(unittest.TestCase):
             self.assertEqual(e["apt_snapshot"], "20261203T000000Z" if e["image"] == "weddell" else "")
             self.assertTrue(e["publish"])
         self.assertIn("baikal-droidc", {e["id"] for e in json.loads(lines["merge"])["include"]})
+        # 32-bit ARM builds and runs on the arm64 runner, not under emulation.
+        armv7 = [e for e in rows if e["arch"] == "armv7"]
+        self.assertEqual([(e["platform"], e["runner"]) for e in armv7], [("linux/arm/v7", "ubuntu-24.04-arm")])
         self.assertIn("weddell-droidc", {e["id"] for e in json.loads(lines["merge"])["include"]})
         self.assertNotIn("weddell-droidc", {e["id"] for e in self.debian()})
         text = self.text.replace('repo = "weddell"\nbase = "debian"\nplatform = "droidc"',

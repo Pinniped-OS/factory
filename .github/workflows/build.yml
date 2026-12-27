@@ -260,8 +260,12 @@ jobs:
     strategy:
       matrix:
         include:
-          - { arch: x86_64, runner: ubuntu-24.04 }
-          - { arch: aarch64, runner: ubuntu-24.04-arm }
+          - { arch: x86_64, runner: ubuntu-24.04, musl: x86_64-unknown-linux-musl, gnu: x86_64-unknown-linux-gnu }
+          - { arch: aarch64, runner: ubuntu-24.04-arm, musl: aarch64-unknown-linux-musl, gnu: aarch64-unknown-linux-gnu }
+          # 32-bit ARM, for Wear OS watches (factory#397): built and run on
+          # the arm64 runner, whose CPU still runs AArch32 programs. The
+          # compositor stays arm64: it is the gate's host, not the guest.
+          - { arch: armv7, runner: ubuntu-24.04-arm, musl: armv7-unknown-linux-musleabihf, gnu: armv7-unknown-linux-gnueabihf }
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
@@ -295,7 +299,7 @@ jobs:
         if: steps.cache.outputs.cache-hit != 'true'
         with:
           toolchain: stable
-          targets: ${{ matrix.arch }}-unknown-linux-musl,${{ matrix.arch }}-unknown-linux-gnu
+          targets: ${{ matrix.musl }},${{ matrix.gnu }}
 
       # The same static build droidc's own CI makes (zig cc for ring and zstd-sys).
       - name: Build the static binary
@@ -303,9 +307,9 @@ jobs:
         working-directory: droidc-src
         run: |
           pip install --break-system-packages ziglang==0.13.0 cargo-zigbuild
-          cargo zigbuild --release --target ${{ matrix.arch }}-unknown-linux-musl -p droidc
+          cargo zigbuild --release --target ${{ matrix.musl }} -p droidc
           mkdir -p ../bin
-          cp target/${{ matrix.arch }}-unknown-linux-musl/release/droidc ../bin/droidc
+          cp target/${{ matrix.musl }}/release/droidc ../bin/droidc
 
       # The guest's LD_PRELOAD shims, as Selkie ships them at /usr/lib/droidc: the
       # cgroup shim lets the guest's systemd --user run the session's units, the
@@ -316,8 +320,8 @@ jobs:
         working-directory: droidc-src
         run: |
           for shim in cgshim ifshim bufshim; do
-            cargo zigbuild --release --target ${{ matrix.arch }}-unknown-linux-gnu.2.28 -p $shim
-            cp target/${{ matrix.arch }}-unknown-linux-gnu/release/lib$shim.so ../bin/$shim.so
+            cargo zigbuild --release --target ${{ matrix.gnu }}.2.28 -p $shim
+            cp target/${{ matrix.gnu }}/release/lib$shim.so ../bin/$shim.so
           done
 
       # Selkie's own compositor, without Android: what a wayland session nests in.

@@ -155,7 +155,15 @@ cat >"$WORK/basics.sh" <<'GUEST'
 set -u
 fail() { echo "FAIL: $*"; exit 1; }
 [ "$(id -u)" != 0 ] || fail "running as root"
+# 32-bit ARM (Debian armhf): Homebrew and GitHub's gh have no build, so the
+# image has a brew that says so and no gh (debian/droidc.sh).
+armhf=0
+[ "$(dpkg --print-architecture 2>/dev/null)" = armhf ] && armhf=1
 command -v brew >/dev/null || fail "brew is not on PATH after the first login"
+if [ "$armhf" = 1 ]; then
+  brew --version 2>&1 | grep -q 'no build for 32-bit ARM' || fail "brew doesn't say it has no 32-bit ARM build"
+  echo "armhf: no Homebrew, and brew says so"
+else
 brew --version | head -n1
 # droidc clears the write bits under /usr (its stand-in for bootc's read-only
 # /usr), so the prefix copied from the seed must get them back: brew takes
@@ -164,6 +172,7 @@ prefix=$(brew --prefix)
 mkdir -p "$prefix/var/homebrew/locks" || fail "brew can't write $prefix/var/homebrew"
 ro=$(find "$prefix" ! -type l ! -perm -u+w -print -quit 2>/dev/null)
 [ -z "$ro" ] || fail "the Homebrew prefix isn't writable: $ro"
+fi
 # brew keeps its cache and portable Ruby under ~, so HOME has to be a
 # directory the user can write. (A real brew install needs the guest's DNS,
 # which the gate doesn't set up yet: #66 adds both.)
@@ -184,6 +193,7 @@ grep -Fxq 'Could not reach Android; open the link above.' "$browser_log" || fail
 cat "$browser_log"
 rm -f "$browser_log"
 for t in git gh rg jq make gcc node python3 ssh adb xdg-open; do
+  [ "$armhf" = 1 ] && [ "$t" = gh ] && continue
   command -v "$t" >/dev/null || fail "$t is missing"
 done
 echo "basics OK"
