@@ -116,6 +116,8 @@ says which overlay, if any, a device needs.
     network and signal indicators talk to those two. NetworkManager and
     systemd-resolved are masked, and `/etc/resolv.conf` points at ConnMan's
     DNS proxy. Wired networks come up by DHCP; `connmanctl` sets up Wi-Fi.
+    `webos-telephonyd` gives the shell SIM, signal and mobile data state
+    from the two; without a modem it reports no SIM.
   - **The display size is detected** at each start
     (`com.webos.surfacemanager.autoGeometry` in configd): the compositor
     takes the first connected display's preferred mode. Rotation and

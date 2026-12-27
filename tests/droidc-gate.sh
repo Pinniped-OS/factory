@@ -334,7 +334,7 @@ diagnose() {
   # the journal too, so the compositor's own lines are in the keeper's log
   # (DROIDC_JOURNAL=stderr), far above its tail.
   echo "== the session compositor's own log (from the keeper's journal)"
-  grep -aE '^journal: (phoc|gnome-shell|mutter|phosh|kwin_wayland|plasmashell|lomiri): ' "$WORK/keeper.log" 2>/dev/null |
+  grep -aE '^journal: (phoc|gnome-shell|mutter|phosh|kwin_wayland|plasmashell|lomiri|asteroid-launcher): ' "$WORK/keeper.log" 2>/dev/null |
     grep -avE 'keybinding|dconf-DEBUG|Remote wayland global' | cut -c1-240 | tail -n 80 || true
   tail_log keeper 120
 }
@@ -451,8 +451,14 @@ harp-droidc | ringed-droidc | elephant-droidc)
 weddell-droidc)
   SHELL_PROC=lomiri DESKTOP=Lomiri
   APPS=(lomiri-calculator-app.desktop lomiri-clock-app.desktop lomiri-calendar-app.desktop lomiri-terminal-app.desktop) ;;
+baikal-droidc)
+  # pgrep sees 15 characters of a process's name: asteroid-launch(er).
+  SHELL_PROC=asteroid-launch SHELL_BIN=asteroid-launcher DESKTOP=Asteroid
+  # The watch app has no Apps tab, and Baikal packages no apps of its own yet.
+  APPS=() ;;
 *) fatal "the gate doesn't know $IMAGE's desktop" ;;
 esac
+SHELL_BIN=${SHELL_BIN:-$SHELL_PROC}
 # The screen of the image's first device, as Selkie sizes a session there
 # (sides rounded down to 12, except a phone's nested shell), and Android's
 # density on it (DisplayScale.of) for apps on their own.
@@ -460,8 +466,14 @@ case "$FIRST_DEVICE" in
 phone) W=1080 H=2340 SCALE=2.625 ;;
 tv) W=1920 H=1080 SCALE=2 ;;
 desktop) W=1596 H=996 SCALE=1.5 ;;
+# Selkie's watch app starts the session at the screen's own size, not rounded,
+# and says its shape in SELKIE_SCREEN (Wayland has no word for it): a round
+# 454 px Wear OS watch.
+watch) W=454 H=454 SCALE=2 ;;
 *) W=1596 H=996 SCALE=2 ;;
 esac
+SCREEN_ENV=()
+[[ "$FIRST_DEVICE" == watch ]] && SCREEN_ENV=(SELKIE_SCREEN=round)
 
 COMP_PID='' COMP_FD='' COMP_NAME=''
 # A command on the compositor's stdin. In a subshell that ignores SIGPIPE, so a
@@ -584,7 +596,9 @@ CANDIDATES=("${CANDIDATES[@]:0:3}")
 # is tried there alone. At least two must open on their own (checked below):
 # where the desktop's own apps need it (Lomiri's), the first others that don't.
 ALONE=$(printf '%s\n' "${CANDIDATES[@]}" | jq -s '[.[] | select(.alone)] | length')
-if [[ "$ALONE" -lt 2 ]]; then
+if [[ ${#APPS[@]} -eq 0 ]]; then
+  echo "Selkie opens no apps on their own on a $FIRST_DEVICE"
+elif [[ "$ALONE" -lt 2 ]]; then
   mapfile -t ALL < <(jq -r '.apps[].id' "$WORK/apps.json")
   while IFS= read -r c; do
     [[ "$ALONE" -ge 2 ]] && break
@@ -653,7 +667,7 @@ for c in "${CANDIDATES[@]}"; do
   comp_stop
 done
 echo "opened $OPENED of $TRIED apps"
-[[ $TRIED -ge 2 ]] || problem "only $TRIED of ${APPS[*]} are in the image and open on their own in Selkie's Apps tab"
+[[ ${#APPS[@]} -eq 0 || $TRIED -ge 2 ]] || problem "only $TRIED of ${APPS[*]} are in the image and open on their own in Selkie's Apps tab"
 
 # --- The graphical session, as Selkie starts it
 # phosh_checks: what a phone user would hit in Phosh under Selkie, from the
@@ -686,7 +700,7 @@ unit_checks() {
   section "messages repeated in the whole session output (five times or more)"
   sed -E 's/0x[0-9a-f]+/0x…/g; s/^[0-9:. -]+//' "$WORK/session.log" 2>/dev/null | sort | uniq -c | sort -rn | awk '$1 >= 5' | head -n 30 | cut -c1-320 || true
   # The shell's own units: the user units that run its program.
-  shell_units=$(grep -lE "^ExecStart=.*/${SHELL_PROC}( |\$)" "$RF"/{etc,usr/lib}/systemd/user/*.service 2>/dev/null |
+  shell_units=$(grep -lE "^ExecStart=.*/${SHELL_BIN}( |\$)" "$RF"/{etc,usr/lib}/systemd/user/*.service 2>/dev/null |
     xargs -r -n1 basename | sort -u || true)
   if [[ "$SHELL_PROC" == lomiri ]]; then
     shell_units=$(printf '%s\nlomiri.service\n' "$shell_units" | sed '/^$/d' | sort -u)
@@ -755,7 +769,7 @@ SESSION_FROM=$(wc -l <"$WORK/keeper.log")
 # Session mode. (Selkie gives a phone shell its phone mode, with the screen's
 # dpi, which the Linux build doesn't take.)
 comp_start session
-gbg session "${DIAG[@]}" "${SESSION_DEFAULTS[@]}" "${JOIN[@]}" WAYLAND_DISPLAY=wayland-0 "${SESSION_DEBUG[@]}" \
+gbg session "${DIAG[@]}" "${SESSION_DEFAULTS[@]}" "${JOIN[@]}" WAYLAND_DISPLAY=wayland-0 "${SESSION_DEBUG[@]}" "${SCREEN_ENV[@]}" \
   /usr/bin/droidc supervise --session --systemd auto --session-id "$SID" --width "$W" --height "$H" --scale 1
 # Wait for a window that shows something. Note when the window came and went
 # and keep the last frame, so a failure says which of the three it was: no

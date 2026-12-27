@@ -211,6 +211,20 @@ description = "Pinniped OS Elephant (Plasma Bigscreen) tuned for droidc and Selk
 session = "wayland"
 arches = ["aarch64", "x86_64"]
 
+# Monk on Debian for Selkie: the terminal image for a device Fedora has no
+# build for. 32-bit ARM (most Wear OS watches) is why it exists, and joins
+# these arches once the droidc gate can run an armhf guest (factory#300).
+# After the Fedora rows, so Selkie still takes monk:fedora-droidc by itself.
+[images.monk-debian-droidc]
+repo = "monk"
+base = "debian"
+platform = "droidc"
+pretty_name = "Monk"
+description = "Pinniped OS Monk on Debian, tuned for droidc and Selkie on Android"
+session = "none"
+arches = ["aarch64", "x86_64"]
+experimental = true
+
 # Last, so Selkie never picks an experimental image over another by itself.
 [images.weddell-droidc]
 repo = "weddell"
@@ -221,6 +235,21 @@ description = "Pinniped OS Weddell (Lomiri) tuned for droidc and Selkie on Andro
 session = "wayland"
 arches = ["aarch64", "x86_64"]
 apt_snapshot = "20261203T000000Z"
+experimental = true
+
+# Baikal, the watch image: AsteroidOS's shell on Debian, for Selkie on Wear
+# OS (factory#398). There is no bootable Baikal yet, so it has no entry of
+# its own to take form factors from. 32-bit ARM, which most watches are,
+# joins these arches with the Debian line's armv7 overlays (factory#397).
+[images.baikal-droidc]
+repo = "baikal"
+base = "debian"
+platform = "droidc"
+pretty_name = "Baikal"
+description = "Pinniped OS Baikal (AsteroidOS's shell) tuned for droidc and Selkie on Wear OS watches"
+form_factors = ["watch"]
+session = "wayland"
+arches = ["aarch64", "x86_64"]
 experimental = true
 
 # Raspberry Pi 4 and 5: unpublished until both have booted on real hardware.

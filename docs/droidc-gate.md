@@ -46,7 +46,8 @@ the guest's logs, the screenshots (`*.png`) and what droidc listed
    session; where fewer than two of the desktop's own apps open on their own
    (Lomiri's all need it), the first other apps that do are tried too. droidc
    must list each as available, and at least two must open on their own with
-   an icon, open a window, and show a frame that isn't blank.
+   an icon, open a window, and show a frame that isn't blank. Baikal skips
+   this step: Selkie's watch app has no Apps tab.
    Before them, xdg-desktop-portal must answer on the session bus, and no app
    may give up on a portal call as it starts: GTK waits 25 seconds for each
    one, so an unanswered portal makes every app slow to open. When an app or
@@ -57,8 +58,8 @@ the guest's logs, the screenshots (`*.png`) and what droidc listed
 7. **The session Selkie starts** on the image's first recommended device
    (`supervise --session --session-id … --width … --height … --scale 1`):
    Harbor's and Ribbon's GNOME through droidc's screencast bridge; Hooded's
-   Phosh, Harp's, Ringed's and Elephant's Plasma and Weddell's Lomiri nested
-   in Selkie's compositor. It must show a frame that isn't blank, keep its
+   Phosh, Harp's, Ringed's and Elephant's Plasma, Weddell's Lomiri and
+   Baikal's AsteroidOS launcher nested in Selkie's compositor. It must show a frame that isn't blank, keep its
    shell running with the desktop's own `XDG_CURRENT_DESKTOP`, and show each
    app launched in it the way the shell's launcher does: a D-Bus `Activate`
    call for apps that are DBusActivatable, `gio launch` on the session's own
@@ -82,7 +83,8 @@ gives a nested phone shell. Its stats count its windows, and its frames are
 read back as PPM. The output is the screen of the image's first device in the
 catalog: 1080x2340 at 2.625x for a phone, 1920x1080 at 2x for a TV, 1596x996
 at 1.5x for a desktop window and at 2x for a tablet (rounded as Selkie rounds
-a session's size).
+a session's size), and 454x454 for a round watch, unrounded and with
+`SELKIE_SCREEN=round`, as Selkie's watch app starts one.
 
 A frame is blank when one colour covers more than 99% of it or it has fewer
 than 16 colours (`tests/frame.py`). An app's window must also cover the
