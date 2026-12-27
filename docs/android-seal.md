@@ -421,8 +421,8 @@ Two conditions:
 | Release word | A bare `17` would match Fedora's pattern. `a17` is free. |
 | Lane | Like Debian's: reports, doesn't block, and bootable images stay unpublished until step 3. |
 | Tests | The spike's `boot-test.sh`, grown to cover the Cuttlefish payload and SELinux, in QEMU on each build. |
-| Variants | One, to begin: AOSP's phone and tablet UI. Android TV and Automotive are variants later, as Elephant is to Ringed. |
-| Name | **Steller**, after the Steller sea lion: the other family of pinnipeds, as Android is the other family of Linux userspace. Tags: `steller:a17`, `steller:a17-sdm845`. |
+| Variants | One, to begin: Steller, AOSP's phone and tablet UI. Each later form factor is a variant of its own on the same Android base and hardware layer, with its own sea lion: Android TV, Automotive, a desktop-windowed build. Sea lions still free: California, Galápagos, Australian, Hooker's, South American. |
+| Names | Variants built on Android are named for sea lions, the other family of pinnipeds, as Android is the other family of Linux userspace. The true seals stay with the Linux variants. The first is **Steller**, the largest sea lion. Tags: `steller:a17`, `steller:a17-sdm845`. |
 | Not included | Homebrew, Flatpak and the shared developer tooling, which have no meaning here. Debian Monk is the precedent for leaving them out. |
 
 ## Plan
