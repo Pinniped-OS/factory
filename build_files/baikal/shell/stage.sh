@@ -36,4 +36,6 @@ tar -cf /out/shell.tar -T /shell.list
 wc -l < /shell.list
 du -h /out/shell.tar
 test -x /usr/bin/asteroid-launcher
-tar -tf /out/shell.tar | grep -qx 'usr/bin/asteroid-launcher'
+# From the list, not a pipe from tar: grep -q leaves at the first match, and
+# tar then dies of SIGPIPE, which pipefail turns into a failed build.
+grep -qx /usr/bin/asteroid-launcher /shell.list
