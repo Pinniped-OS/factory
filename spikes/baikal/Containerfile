@@ -1,0 +1,23 @@
+# The Baikal spike (factory#396): AsteroidOS's shell built from source on
+# Debian forky, then run as a window of another compositor without systemd.
+# Nothing here is published.
+#
+#   docker build -f spikes/baikal/Containerfile -t localhost/baikal-spike .
+#   docker run --rm -v "$PWD/out:/out" localhost/baikal-spike
+ARG BASE_IMAGE=docker.io/library/debian:forky
+
+FROM ${BASE_IMAGE} AS build
+# The same build stage the image uses (debian/Containerfile, baikal-shell).
+COPY build_files/baikal/shell /shell
+RUN /shell/stage.sh && rm -rf /build
+
+FROM ${BASE_IMAGE}
+COPY spikes/baikal/runtime.sh /spike/
+RUN /spike/runtime.sh
+RUN --mount=type=bind,from=build,source=/out,target=/shell \
+    tar -xf /shell/shell.tar -C / && ldconfig && \
+    tar -tf /shell/shell.tar | wc -l > /spike/shell-files && \
+    stat -c %s /shell/shell.tar > /spike/shell-bytes
+COPY spikes/baikal/run-nested.sh spikes/baikal/test.sh /spike/
+COPY spikes/baikal/files /spike/files
+CMD ["/spike/test.sh"]

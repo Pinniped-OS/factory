@@ -1,0 +1,30 @@
+# The AsteroidOS shell and what it needs that Debian forky doesn't package,
+# in build order. Pins and patches are AsteroidOS's own, from meta-asteroid
+# at META_ASTEROID_REV in build.sh.
+#
+# name	repository	commit	build	meta-asteroid recipe whose patches apply (or -)
+libdsme	sailfishos/libdsme	67e57c5e90e37d4a53cf3ea4dae028444c62c8e8	make	recipes-nemomobile/dsme/libdsme_git.bb
+mce-dev	sailfishos/mce-dev	01d50d9670eef183bd6d0f1e1e3656a69af3ac2d	make	-
+libiphb	sailfishos/libiphb	69f059da35fdd7aa72e38a5f7c596631a2f839cc	autotools	-
+libngf	sailfishos/libngf	89ab179ea85ccd8202a0dbac119855f5f1321163	autotools	recipes-nemomobile/libngf/libngf_git.bb
+qtfeedback	sailfishos/qtfeedback	2cd40d1deca20f883107215cb826fd47c408a5cb	qmake	-
+libngf-qt	sailfishos/libngf-qt	94caafdbc31341e9b9834199aedaa0c5f4a7bd44	qmake	recipes-nemomobile/libngf/libngf-qt_git.bb
+mlite	sailfishos/mlite	387404e357d1d4bdfc445d3dafda2dc8f5f64a81	qmake	recipes-nemomobile/mlite/mlite_git.bb
+libiodata	sailfishos/libiodata	85517a9f2103e461cbb69dc195335df73b7a8b7e	qmake	-
+timed	sailfishos/timed	80ea5e63cf58db616789adbfeb9cf3bfd63dddaa	qmake	recipes-nemomobile/timed/timed_git.bb
+mapplauncherd	sailfishos/mapplauncherd	7216a9b5801ffe58d1021cc71b9e90ff7d67268f	cmake	recipes-nemomobile/mapplauncherd/mapplauncherd_git.bb
+mapplauncherd-qt	neochapay/mapplauncherd-qt	956e42079a1970c7393752488c2169356f6fc8db	qmake	recipes-nemomobile/mapplauncherd/mapplauncherd-qt_git.bb
+mapplauncherd-booster-asteroid	AsteroidOS/mapplauncherd-booster-asteroid	40f3ce8e479678b4fdb275982dc53bd0835ea884	qmake	-
+usb-moded	sailfishos/usb-moded	454cbddc6cbb7276a9090be2736ca90ca94aa75a	autotools	recipes-nemomobile/usb-moded/usb-moded_git.bb
+libusb-moded-qt	sailfishos/libusb-moded-qt	10f2bcb86e9c116ae94da668d997c09c0966388c	qmake	-
+libmce-qt	sailfishos/libmce-qt	7fb63aa8258fd96bf121fa4f28c03aa43f7dc703	qmake	-
+nemo-keepalive	sailfishos/nemo-keepalive	c38d05b5ebc871dc36561abaf9bbf1dfb8438e83	qmake	recipes-nemomobile/nemo-keepalive/nemo-keepalive_git.bb
+nemo-qml-plugin-configuration	sailfishos/nemo-qml-plugin-configuration	b8ff8957f7ed9d2e3fceffc782434f2609768686	qmake	-
+nemo-qml-plugin-dbus	sailfishos/nemo-qml-plugin-dbus	df6e2415fe70e1844067f93b3216ca0442f17c8e	qmake	-
+mkcal	sailfishos/mkcal	4687242710462999b4f55fd82104e2aee53f9fdf	cmake	-
+nemo-qml-plugin-calendar	sailfishos/nemo-qml-plugin-calendar	8f790f1026dee5065cdc4112a273272f28d0f4f5	qmake	-
+libconnman-qt	sailfishos/libconnman-qt	6b5ad435bbe9cb306324fc5d09a3624543e2ff63	qmake	-
+qml-asteroid	AsteroidOS/qml-asteroid	63bf89d77c8ab05a5296a32885f520256df65614	cmake	-
+asteroid-launcher	AsteroidOS/asteroid-launcher	7333a98e267aed22d341d62f7338e351a4d09b2c	cmake	-
+asteroid-icons-ion	AsteroidOS/asteroid-icons-ion	7941cd491296b79941cbdad0d4b72bd34810c5dc	files	-
+asteroid-wallpapers	AsteroidOS/asteroid-wallpapers	7e08260ed96037f3bcae1096bfc834c4755dbe93	files	-
