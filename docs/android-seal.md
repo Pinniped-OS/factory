@@ -451,7 +451,9 @@ ours exists.
   Android's patches? Everything rests on it. The source says yes for real
   GPUs and no, until patched, for software rendering. Not checked.
 - Suspend. The source says the service needs nothing Fedora's kernel lacks.
-  Whether a machine sleeps and wakes is Not checked.
+  Whether a machine sleeps and wakes is Not checked. On the aarch64 boot
+  the service was denied its reads of wakeup sources in sysfs: each
+  platform's policy has to label them.
 - What `netd` loses without `xt_quota2`, beyond data limits.
 - Whether binder without priority inheritance is felt in the UI.
 - How much of the Connectivity module's version gating has to be patched at

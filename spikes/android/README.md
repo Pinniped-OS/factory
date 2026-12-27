@@ -269,7 +269,7 @@ under emulation takes too long. So this covers install, boot and
 | Check | Result |
 |---|---|
 | `bootc install to-disk`, composefs backend, systemd-boot | Pass. |
-| Boot to `sys.boot_completed=1`, SELinux enforcing | Pass: launcher resumed, 153 packages, 80 APEXes mounted, about 290 processes. Roughly fifteen minutes emulated. |
+| Boot to `sys.boot_completed=1`, SELinux enforcing | Pass, on a CPU model with BTI (`max`) and one without (`cortex-a76`): launcher resumed, 153 packages, 80 APEXes mounted, about 290 processes. Roughly fifteen minutes emulated. |
 | `bootc status` from Android | Pass. |
 
 What aarch64 needed that x86_64 didn't:
@@ -279,9 +279,13 @@ What aarch64 needed that x86_64 didn't:
 | Nothing dynamically linked ran in the initramfs. aarch64 names its loader in `/lib`, not `/lib64`. | `build-linux.sh` links it there. |
 | QEMU couldn't load Fedora's aarch64 kernel for the install VM: it is zstd-compressed inside an EFI stub. | `install.sh` unpacks it. Booting the installed disk goes through systemd-boot and needs nothing. |
 | The serial console is `ttyAMA0`, and the root partition has a different GPT type. | Taken from the architecture at build and boot. |
-| **Init died right after loading the policy.** On aarch64, bionic's loader changes the protection of code it has mapped (always on a CPU with BTI; BoringSSL does it everywhere, to make its code execute-only). SELinux checks that against the *backing* file in bootc's store, not the overlay's file, and no domain may execute `usr_t`. | One more rule: every domain may `execute` the store's files, next to the existing `read`. On a CPU model without BTI the boot completes even without the rule, with `mprotect: Permission denied` from BoringSSL. |
+| **Init died right after loading the policy.** On aarch64, bionic's loader changes the protection of code it has mapped (always on a CPU with BTI; BoringSSL does it everywhere, to make its code execute-only). SELinux checks that against the *backing* file in bootc's store, not the overlay's file, and no domain may execute `usr_t`. | One more rule: every domain may `execute` the store's files, next to the existing `read`. On a CPU model without BTI the boot completes even without the rule, with `mprotect: Permission denied` from BoringSSL. With the rule there are no denials on the store and no failed `mprotect` on either. |
 
-The install and both boots were by hand. `boot-test.sh` hasn't been run on
+Denials that remain are the x86_64 ones plus Android's suspend service
+reading wakeup sources in sysfs, which this virtual machine labels as plain
+`sysfs`. A real platform's policy has to label them.
+
+The installs and boots were by hand. `boot-test.sh` hasn't been run on
 aarch64.
 
 ## Switching to and from a Fedora image
