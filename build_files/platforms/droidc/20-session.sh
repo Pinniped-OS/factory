@@ -96,7 +96,7 @@ KEYS
     echo "Plasma session for droidc:"
     cat "${entry}"
 elif [[ "${IMAGE_NAME}" == caspian ]]; then
-    bash "${CTX}/build_files/caspian/droidc.sh"
+    bash "${CTX}/build_files/caspian/droidc/install.sh"
 else
     echo "No graphical session in this image"
 fi

@@ -170,7 +170,7 @@ What that costs:
 
 On the bootable image Caspian's shell and the webOS services under it are
 system units, started at boot as root ([variants.md](variants.md)). droidc
-runs no system unit, so `build_files/caspian/droidc.sh` makes the session
+runs no system unit, so `build_files/caspian/droidc/install.sh` makes the session
 out of user units instead:
 
 - **The services become user units.** `droidc/user-units.py` rewrites the

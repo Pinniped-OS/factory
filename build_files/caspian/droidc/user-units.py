@@ -35,7 +35,7 @@ UNITS = [
     "luna-appmanager.service",
 ]
 
-# Written by hand in droidc.sh: it draws in Selkie's compositor.
+# Written by hand in install.sh: it draws in Selkie's compositor.
 COMPOSITOR = "surface-manager-daemon.service"
 
 # surface-manager.service only starts the compositor's own unit.

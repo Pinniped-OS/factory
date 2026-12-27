@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 # Caspian under droidc: the card shell in a window of Selkie's compositor.
 # build_files/platforms/droidc/20-session.sh runs this on caspian:45-droidc.
+# It sits beside its files, not in build_files/caspian/, where build.sh
+# would run it on caspian:45 too.
 #
 # On the generic image the webOS services are system units and the
 # compositor owns the display. droidc has no systemd as PID 1, only the
