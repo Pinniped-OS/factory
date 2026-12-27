@@ -440,6 +440,14 @@ that fails.
 | 3 | The factory lane, published experimental | A user can install it and it updates itself | |
 | Later | More platforms; the `/etc` hand-over; Settings UI; telephony if a radio layer appears | | |
 
+Step 1a is written and waiting for its first build. The `aosp` repository
+has the product, the hardware layer and Mesa for both architectures, and
+the spike's image build takes it as a third payload, with driver loading
+and firmware for real machines. None of it has been through an AOSP build:
+that needs a builder nobody has set up. What has and hasn't run, and how
+to take it from a build to QEMU and to a machine, is in
+[spikes/android/steller.md](../spikes/android/steller.md).
+
 Before 2a, one cheap probe is worth its day: wrap Raspberry Vanilla's or
 BlissOS's build on the factory's kernel for the same machine. It shows what a
 mainline kernel is missing for a hardware layer that is known to work, before

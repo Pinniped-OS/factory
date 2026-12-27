@@ -19,6 +19,26 @@ while read -r m; do
     modprobe -q "${m}" || log "could not load ${m}"
 done < /etc/modules
 
+# Loads a driver for every device the kernel has found and nothing drives
+# yet, by the alias each device announces, as udev does on the other seals.
+# A new driver can uncover more devices (a controller, then what hangs off
+# it), so go round until nothing new turns up. $1 is where the modules are:
+# nothing for the initramfs's own, or the mounted root for all of them.
+seen=""
+coldplug() {
+    for _ in 1 2 3 4 5 6 7 8; do
+        now="$(cat /sys/bus/*/devices/*/modalias 2> /dev/null | sort -u)"
+        [ "${now}" = "${seen}" ] && break
+        seen="${now}"
+        # shellcheck disable=SC2086
+        echo "${now}" | xargs modprobe ${1:+-d "$1"} -a -b -q 2> /dev/null
+        sleep 0.5
+    done
+}
+# Real hardware only (build-linux.sh): the drivers for whatever the root
+# filesystem is on.
+[ -f /etc/coldplug ] && coldplug
+
 # bootc finds the ESP it booted from by partition UUID, through lsblk, and
 # lsblk reads that from udev's database. Android has ueventd, not udev, so
 # run udev once over the block devices here and leave its database in /run.
@@ -64,10 +84,12 @@ find_root() {
     esac
 }
 dev=""
-for _ in $(seq 1 100); do
+for i in $(seq 1 100); do
     dev="$(find_root)"
     [ -n "${dev}" ] && break
     sleep 0.1
+    # A slow disk's controller may have only just appeared.
+    [ -f /etc/coldplug ] && [ "$((i % 20))" = 0 ] && { seen=""; coldplug; }
 done
 [ -n "${dev}" ] || die "no root partition (root=${root:-by GPT type})"
 mount "${dev}" /sysroot || die "could not mount ${dev}"
@@ -80,9 +102,30 @@ log "mounted ${dev}, running bootc's root setup"
 # What differs between Android payloads (build-linux.sh).
 LOAD_POLICY=no
 DATA=bind
+MISC=yes
 FIRST_STAGE=android
 ETC=android
 [ -f /sysroot/usr/lib/pinniped/android.conf ] && . /sysroot/usr/lib/pinniped/android.conf
+
+# The rest of the machine: display, input, network, sound. Their drivers and
+# firmware are in the image, not the initramfs. This is the only chance to
+# load them: Android's init turns the kernel's own module loading off and
+# has no udev. While the root is at /sysroot the kernel is told to look for
+# firmware there; after the switch it finds /lib/firmware by itself.
+if [ -f /etc/coldplug ]; then
+    fw=/sys/module/firmware_class/parameters/path
+    printf %s /sysroot/usr/lib/firmware > "${fw}"
+    seen=""
+    coldplug /sysroot
+    while read -r m; do
+        modprobe -d /sysroot -q "${m}"
+    done < /etc/modules-hotplug
+    coldplug /sysroot
+    # Firmware is asked for as a driver starts, and not always at once.
+    sleep 2
+    printf "\n" > "${fw}"
+    log "drivers loaded: $(wc -l < /proc/modules) modules"
+fi
 
 # Android's writable state lives in bootc's /var, so it survives updates and
 # rollbacks the way /var and /home do on the other seals.
@@ -93,8 +136,10 @@ if [ "${DATA}" = image ]; then
     # bootc keeps its own, on the ESP, and there is no such partition here,
     # so the HAL gets a file to write to. First, so that it is loop0, which
     # is what the fstab and the device's file contexts name.
-    [ -f "${state}/misc.img" ] || truncate -s 4M "${state}/misc.img"
-    losetup -f "${state}/misc.img" || die "could not set up misc"
+    if [ "${MISC}" = yes ]; then
+        [ -f "${state}/misc.img" ] || truncate -s 4M "${state}/misc.img"
+        losetup -f "${state}/misc.img" || die "could not set up misc"
+    fi
     # /data as a filesystem of its own, in a file: Android's storage code
     # wants case folding and project quotas of it, which the root filesystem
     # bootc made doesn't have. Sparse, so its size is only a ceiling.
@@ -138,8 +183,9 @@ if [ "${ETC}" = symlink ]; then
     mount --bind /run/image /sysroot/usr/lib/pinniped/image-root
 fi
 
-# A static address on QEMU's user network, so adb can reach the guest.
-if ip link show eth0 > /dev/null 2>&1; then
+# A static address on QEMU's user network, so adb can reach the guest. Not
+# on an image for real hardware, where Android brings the network up itself.
+if [ ! -f /etc/coldplug ] && ip link show eth0 > /dev/null 2>&1; then
     ip link set eth0 up
     ip addr add 10.0.2.15/24 dev eth0
     ip route add default via 10.0.2.2

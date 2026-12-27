@@ -16,6 +16,9 @@
 #               device emulation, but its SELinux userspace is stubbed out.
 #   cuttlefish  AOSP's own Cuttlefish build, SELinux intact, imported from
 #               the partitions AOSP's CI publishes (import-cuttlefish.sh).
+#   steller     Pinniped-OS/aosp's product, as its scripts/export-root.sh
+#               leaves it. Written for, not yet built with: no build of
+#               that product exists yet.
 #
 # PAYLOAD says which one ANDROID is. Neither is ever run as a container.
 ARG PAYLOAD=redroid
@@ -64,6 +67,11 @@ ARG IMAGE_VERSION=spike
 # off, permissive or enforcing. See build-linux.sh.
 ARG SELINUX=off
 ARG PAYLOAD
+# yes or no: drivers and firmware for real hardware. Default: yes for
+# steller, no otherwise. See build-linux.sh.
+ARG HARDWARE=
+# More kernel arguments, separated by spaces. See build-linux.sh.
+ARG EXTRA_KARGS=
 # A Fedora release to take the kernel from, when the base image's is newer
 # than the Android build accepts. See build-linux.sh.
 ARG KERNEL_RELEASE=
@@ -71,6 +79,7 @@ COPY --from=bootc-pick /out/ /
 COPY spikes/android /ctx
 RUN --mount=type=bind,from=android,source=/,target=/android \
     IMAGE_VERSION="${IMAGE_VERSION}" SELINUX="${SELINUX}" PAYLOAD="${PAYLOAD}" KERNEL_RELEASE="${KERNEL_RELEASE}" \
+    HARDWARE="${HARDWARE}" EXTRA_KARGS="${EXTRA_KARGS}" \
     /ctx/build-linux.sh
 
 # --- the image ----------------------------------------------------------------

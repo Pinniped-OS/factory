@@ -6,8 +6,8 @@ This is Android as the operating system the image boots, not Android running
 as a guest on a Linux seal (Waydroid, redroid) and not a Linux seal running
 on Android ([droidc](../../docs/droidc.md)).
 
-Two AOSP userspaces have been tried, chosen with the `PAYLOAD` build
-argument:
+Two AOSP userspaces have been tried, and a third is written for, chosen
+with the `PAYLOAD` build argument:
 
 - **redroid** (the default): redroid's AOSP 14 build. Needs no device
   emulation, but its SELinux userspace is stubbed out. Most of this page was
@@ -15,6 +15,11 @@ argument:
 - **cuttlefish**: an unmodified Android 17 build of AOSP's own Cuttlefish
   virtual device, from AOSP's CI, SELinux intact. See
   [Stock AOSP](#stock-aosp-cuttlefish).
+- **steller**: the product in
+  [Pinniped-OS/aosp](https://github.com/Pinniped-OS/aosp), the seal the
+  proposal describes, for QEMU and for real machines. Nothing has built it
+  yet, so nothing here has run with it. [steller.md](steller.md) is how to
+  build, boot and test it.
 
 What a seal built on this would look like is proposed in
 [docs/android-seal.md](../../docs/android-seal.md).
@@ -392,7 +397,9 @@ docker build -f spikes/android/Containerfile --target bootc \
 ```
 
 Boot the installed disk with a virtio GPU as the only display device
-(`-vga none -device virtio-gpu-pci`). Without KVM it takes about four and a
+(`-vga none -device virtio-gpu-pci`, or `GPU=virtio boot-test.sh`). An
+image built with `HARDWARE=yes` needs that: its initramfs loads a driver
+for QEMU's default VGA card too, and Cuttlefish's allocator stops on it. Without KVM it takes about four and a
 half minutes to boot the first time and a little over two after that.
 
 For aarch64 on an x86_64 host, import with

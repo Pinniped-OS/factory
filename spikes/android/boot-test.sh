@@ -17,6 +17,8 @@
 # The build host's localhost is 10.0.2.2 in the guest, so a registry on the
 # host is 10.0.2.2:5000/pinniped-os/android:<tag>.
 #
+# GPU=virtio or GPU=virgl gives the guest a virtio GPU; see below.
+#
 # Uses KVM when the runner has it, TCG otherwise (Android then takes three to
 # four minutes to boot).
 set -euo pipefail
@@ -43,6 +45,17 @@ else
     echo "No usable /dev/kvm, using TCG"
 fi
 
+# QEMU's default VGA card and no window, unless GPU says otherwise:
+#   virtio  a virtio GPU as the only display device. For an image built for
+#           real hardware, whose initramfs loads a driver for whatever card
+#           is there: Cuttlefish's allocator doesn't know the default one's.
+#   virgl   the same, rendered by the host's GL. Steller needs this.
+display=(-display none)
+case "${GPU:-}" in
+    virtio) display=(-vga none -device virtio-gpu-pci -display none) ;;
+    virgl) display=(-vga none -device virtio-vga-gl -display egl-headless) ;;
+esac
+
 qemu-system-x86_64 \
     -machine q35 "${accel[@]}" -smp "$(nproc)" -m 6144 \
     -drive if=pflash,format=raw,readonly=on,file="${CODE}" \
@@ -50,7 +63,7 @@ qemu-system-x86_64 \
     -drive if=virtio,format=raw,file="${DISK}" \
     -netdev user,id=net0 -device virtio-net-pci,netdev=net0 \
     -device virtio-rng-pci \
-    -display none -monitor none \
+    "${display[@]}" -monitor none \
     -chardev "socket,id=serial,path=${sock},server=on,wait=off,logfile=${LOG}" \
     -serial chardev:serial &
 qemu=$!
@@ -130,7 +143,10 @@ logged 'Kernel command line:.*composefs\.digest=' ||
 logged 'pinniped-initramfs: mounted' ||
     fail "The spike's initramfs didn't run bootc's root setup"
 
-guest 'echo "Android $(getprop ro.build.version.release), kernel $(uname -r)"; grep -c "^composefs:.* / overlay ro" /proc/mounts' ||
+# The composefs image is the root itself, or, for stock Android, sits under
+# the layer that makes /etc a symlink again and is kept at image-root
+# (initramfs/init). Either way it has to be there and the root read-only.
+guest 'echo "Android $(getprop ro.build.version.release), kernel $(uname -r)"; grep -c -E "^composefs:.* (/|/usr/lib/pinniped/image-root) overlay ro" /proc/mounts && grep -c -E "^[^ ]+ / overlay ro" /proc/mounts' ||
     fail "The root filesystem isn't a read-only composefs mount"
 guest 'ps -A -o NAME | grep -x -E "system_server|surfaceflinger|zygote64|com.android.systemui"' ||
     fail "Android's core processes aren't all running"

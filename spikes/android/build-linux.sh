@@ -12,10 +12,17 @@ dnf -y install busybox systemd-boot-unsigned cpio attr secilc e2fsprogs erofs-ut
 
 payload="${PAYLOAD:-redroid}"
 android=/android
+# stock: an unmodified AOSP userspace with its SELinux intact, which is what
+# Cuttlefish's build and Steller's own both are.
 case "${payload}" in
-    redroid | cuttlefish) ;;
-    *) echo "PAYLOAD must be redroid or cuttlefish" >&2; exit 1 ;;
+    redroid) stock="" ;;
+    cuttlefish | steller) stock=1 ;;
+    *) echo "PAYLOAD must be redroid, cuttlefish or steller" >&2; exit 1 ;;
 esac
+# HARDWARE=yes makes an image for real machines: the initramfs loads a
+# driver for every device it finds, and the image carries Fedora's firmware.
+hardware="${HARDWARE:-}"
+[ -n "${hardware}" ] || { [ "${payload}" = steller ] && hardware=yes || hardware=no; }
 
 # The kernel. By default the base image's. KERNEL_RELEASE names a Fedora
 # release to take the kernel of instead (the one it shipped with): Android's
@@ -44,7 +51,7 @@ kver="$(ls /usr/lib/modules)"
 # framework stops without it. Fedora's kernel isn't built to have that file
 # and ships the configuration beside the modules, so a module of our own
 # serves it from there (ikconfig/).
-if [ "${payload}" = cuttlefish ]; then
+if [ -n "${stock}" ]; then
     headers="/kernel/usr/src/kernels/${kver}"
     if [ -z "${KERNEL_RELEASE:-}" ]; then
         dnf -y install "kernel-devel-uname-r = ${kver}"
@@ -136,6 +143,17 @@ if [ "$(uname -m)" = aarch64 ]; then
     sed -i 's/console=ttyS0,115200n8/console=ttyAMA0/' "${out}/usr/lib/bootc/kargs.d/10-android.toml"
 fi
 
+# More kernel arguments for this build, separated by spaces: what a test
+# wants (adb over the network, longer timeouts under emulation) or what a
+# platform needs (its Vulkan driver).
+if [ -n "${EXTRA_KARGS:-}" ]; then
+    extra=""
+    for a in ${EXTRA_KARGS}; do
+        extra="${extra}${extra:+, }\"${a}\""
+    done
+    echo "kargs = [${extra}]" > "${out}/usr/lib/bootc/kargs.d/30-extra.toml"
+fi
+
 # What the initramfs does differently for each payload (initramfs/init).
 mkdir -p "${out}/usr/lib/pinniped"
 case "${payload}" in
@@ -152,7 +170,7 @@ case "${payload}" in
         # /etc has to be the symlink to /system/etc that Android ships:
         # the initramfs puts it back (initramfs/init), and leaves the image
         # as bootc made it at image-root, for bootc.
-        printf 'LOAD_POLICY=no\nDATA=image\nFIRST_STAGE=initramfs\nETC=symlink\n' > "${out}/usr/lib/pinniped/android.conf"
+        printf 'LOAD_POLICY=no\nDATA=image\nMISC=yes\nFIRST_STAGE=initramfs\nETC=symlink\n' > "${out}/usr/lib/pinniped/android.conf"
         mkdir -p "${out}/usr/lib/pinniped/image-root"
         # The fstab Android's init reads (androidboot.fstab_suffix).
         install -D -m 0644 "${ctx}/fstab.pinniped" "${out}/vendor/etc/fstab.pinniped"
@@ -201,7 +219,23 @@ case "${payload}" in
         # own file contexts go. (The build's own odm_file_contexts is empty.)
         install -D -m 0644 "${ctx}/selinux/odm_file_contexts" "${out}/odm/etc/selinux/odm_file_contexts"
         ;;
+    steller)
+        # Pinniped-OS/aosp's own product, built for this: stock init, the
+        # same root and /data arrangement as Cuttlefish, and nothing to
+        # take out or patch. Its fstab, cgroup description and device
+        # labels are part of the build. It has no boot control HAL, so no
+        # misc.
+        printf 'LOAD_POLICY=no\nDATA=image\nMISC=no\nFIRST_STAGE=initramfs\nETC=symlink\n' > "${out}/usr/lib/pinniped/android.conf"
+        mkdir -p "${out}/usr/lib/pinniped/image-root"
+        [ -f "${android}/vendor/etc/fstab.steller" ]
+        ;;
 esac
+
+# Firmware, for the drivers of real hardware. The kernel reads it from
+# /lib/firmware, which is /usr/lib/firmware here.
+if [ "${hardware}" = yes ]; then
+    cp -a /usr/lib/firmware "${out}/usr/lib/firmware"
+fi
 
 # SELinux. off: the kernel's SELinux is disabled, as on a host without it.
 # permissive and enforcing: the kernel's is on, Android's init loads Android's
@@ -242,12 +276,17 @@ if [ "${SELINUX:-off}" != off ]; then
     secilc -m -M true -G -N -c 30 "${cil[@]}" \
         "${ctx}/selinux/pinniped.cil" "${ctx}/selinux/${payload}.cil" \
         -o "${out}/usr/lib/pinniped/selinux/policy.30" -f /dev/null
-    if [ "${payload}" = cuttlefish ]; then
-        # Where a device's own policy goes: Android's init loads the
-        # precompiled policy from /odm when its hashes match the system's,
-        # and they still do, since no system file changed.
+    if [ -n "${stock}" ]; then
+        # Android's init loads a precompiled policy from /odm, or else from
+        # /vendor, when the hashes beside it match the system's, and they
+        # still do, since no system file changed. Ours replaces the build's
+        # where the build put it.
+        pre=vendor
+        [ -f "${android}/odm/etc/selinux/precompiled_sepolicy" ] && pre=odm
+        [ "${payload}" = cuttlefish ] && pre=odm
+        [ "${pre}" = odm ] || [ -f "${android}/vendor/etc/selinux/precompiled_sepolicy" ]
         install -D -m 0644 "${out}/usr/lib/pinniped/selinux/policy.30" \
-            "${out}/odm/etc/selinux/precompiled_sepolicy"
+            "${out}/${pre}/etc/selinux/precompiled_sepolicy"
     fi
 fi
 
@@ -270,7 +309,7 @@ mkdir -p "${ird}"/{bin,dev,proc,sys,run,tmp,sysroot,etc,usr/bin,usr/lib64,usr/li
 ln -s usr/lib64 "${ird}/lib64"
 ln -s usr/lib "${ird}/lib"
 install -m 0755 "$(command -v busybox)" "${ird}/bin/busybox"
-for applet in sh seq mount umount mkdir cat echo sleep findfs switch_root ip ls ln grep sed dmesg basename dirname dd truncate mv mknod chmod chroot tail losetup uname; do
+for applet in sh seq mount umount mkdir cat echo sleep findfs switch_root ip ls ln grep sed dmesg basename dirname dd truncate mv mknod chmod chroot tail losetup uname sort xargs wc printf; do
     ln -s busybox "${ird}/bin/${applet}"
 done
 copy_bin "${ird}" kmod blkid udevadm mke2fs
@@ -294,7 +333,7 @@ install -m 0755 "${ctx}/initramfs/init" "${ird}/init"
 # init.rc empties /proc/sys/kernel/modprobe, which turns off the kernel's
 # on-demand module loading, and its own init doesn't read /usr/lib/modules.
 modules=(erofs overlay loop vfat nls_cp437 nls_ascii virtio_net fuse)
-if [ "${payload}" = cuttlefish ]; then
+if [ -n "${stock}" ]; then
     # What stock Android needs of a mainline kernel: dm-verity for APEXes,
     # and the virtio devices Cuttlefish's HALs drive.
     modules+=(dm_verity virtio_gpu zram tun veth uhid vmw_vsock_virtio_transport)
@@ -314,7 +353,7 @@ if [ "${payload}" = cuttlefish ]; then
     modules+=(af_key xfrm_user xfrm_interface esp4 esp6 sch_htb sch_ingress cls_bpf cls_u32)
     modules+=(act_police nfnetlink_log nf_conntrack_netlink pinniped_ikconfig)
 fi
-if [ "${payload}" = cuttlefish ]; then
+if [ -n "${stock}" ]; then
     # The layer that goes over the composefs root to make /etc a symlink
     # again: a filesystem holding that one link, labeled as Android labels
     # its root directory and the links in it.
@@ -327,11 +366,36 @@ if [ "${payload}" = cuttlefish ]; then
         "${ird}/usr/lib/pinniped/etc-top.erofs" "${top}"
 fi
 printf '%s\n' "${modules[@]}" > "${ird}/etc/modules"
-for m in "${modules[@]}"; do
+# For real hardware the initramfs also carries every driver that could stand
+# between it and the root filesystem (storage, the buses it hangs off, and
+# on Arm the clocks, pins and regulators those need), and loads the ones
+# whose devices are there. The rest of the machine's drivers it loads from
+# the image, once the root is mounted (initramfs/init).
+early=()
+if [ "${hardware}" = yes ]; then
+    for d in nvme ata scsi mmc ufs usb/host usb/storage usb/dwc2 usb/dwc3 usb/typec block virtio hid \
+        input/keyboard phy pci i2c/busses pinctrl clk regulator reset soc mfd spi gpio; do
+        [ -d "/usr/lib/modules/${kver}/kernel/drivers/${d}" ] || continue
+        while read -r ko; do
+            ko="${ko##*/}"
+            early+=("${ko%%.ko*}")
+        done < <(find "/usr/lib/modules/${kver}/kernel/drivers/${d}" -name '*.ko*')
+    done
+    # Loaded whether or not a device is there yet: nothing can load a driver
+    # for what is plugged in later (see above).
+    printf '%s\n' usbhid hid_generic hid_multitouch usb_storage uas snd_usb_audio btusb \
+        r8152 cdc_ether cdc_ncm ax88179_178a joydev xpad uinput > "${ird}/etc/modules-hotplug"
+    touch "${ird}/etc/coldplug"
+fi
+for m in "${modules[@]}" "${early[@]}"; do
     # Built-in modules print "builtin", not a file.
-    modprobe -S "${kver}" --show-depends "${m}" | awk '$1 == "insmod" {print $2}'
+    modprobe -S "${kver}" --show-depends "${m}" 2> /dev/null | awk '$1 == "insmod" {print $2}'
 done | sort -u | while read -r ko; do
     install -D -m 0644 "${ko}" "${ird}${ko}"
+done
+# Fails here, not at boot, if one of the modules Android needs is missing.
+for m in "${modules[@]}"; do
+    modprobe -S "${kver}" --show-depends "${m}" > /dev/null
 done
 for f in modules.order modules.builtin modules.builtin.modinfo; do
     cp "/usr/lib/modules/${kver}/${f}" "${ird}/usr/lib/modules/${kver}/"
