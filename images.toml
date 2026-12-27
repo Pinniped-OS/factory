@@ -237,6 +237,21 @@ arches = ["aarch64", "x86_64"]
 apt_snapshot = "20261203T000000Z"
 experimental = true
 
+# Baikal, the watch image: AsteroidOS's shell on Debian, for Selkie on Wear
+# OS (factory#398). There is no bootable Baikal yet, so it has no entry of
+# its own to take form factors from. 32-bit ARM, which most watches are,
+# joins these arches with the Debian line's armv7 overlays (factory#397).
+[images.baikal-droidc]
+repo = "baikal"
+base = "debian"
+platform = "droidc"
+pretty_name = "Baikal"
+description = "Pinniped OS Baikal (AsteroidOS's shell) tuned for droidc and Selkie on Wear OS watches"
+form_factors = ["watch"]
+session = "wayland"
+arches = ["aarch64", "x86_64"]
+experimental = true
+
 # Raspberry Pi 4 and 5: unpublished until both have booted on real hardware.
 [images.monk-rpi]
 repo = "monk"

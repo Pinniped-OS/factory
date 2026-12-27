@@ -140,6 +140,44 @@ is the reason it exists and isn't in yet: the gate has to start an armhf
 guest first. Until then a 32-bit watch takes `monk:forky`, the bootable
 armhf image, which droidc unpacks without its kernel.
 
+## Baikal, the watch image
+
+`[images.baikal-droidc]` is `baikal:forky-droidc` (factory#398): the shared
+build, `debian/droidc.sh`, and AsteroidOS's watch shell, `asteroid-launcher`,
+for Selkie on Wear OS. There is no bootable Baikal yet
+([factory#400](https://github.com/Pinniped-OS/factory/issues/400)).
+
+Debian packages neither the shell nor the Nemo libraries under it, so the
+Containerfile's `baikal-shell` stage, which only a Baikal build runs
+(`packages-baikal`), builds them from source
+(`build_files/baikal/shell/`): 25 components at the commits AsteroidOS pins
+in meta-asteroid, with the patches its recipes list. `components.tsv` is the
+list; to move a pin, change the commit there. The stage strips the result and
+leaves out headers and tests. `spikes/baikal/` runs the same stage and has
+what was learned getting it to draw.
+
+`build_files/baikal/install.sh` adds Qt's QML modules and Mesa, and
+`build_files/baikal/droidc.sh` makes the shell work in a window of Selkie's
+compositor:
+
+- The session is `/usr/libexec/pinniped-os/baikal-session`, named in
+  `/usr/share/wayland-sessions/asteroid.desktop`.
+- The shell is a compositor for its own apps. Its display is `baikal-0`,
+  since Selkie's is `wayland-0`.
+- The shell shows its window only once mce, Nemo's hardware daemon, says the
+  display is on. Android owns the display, so a stand-in
+  (`baikal-mce`, from `shell/mce-stand-in.c`) answers "on" on the system bus.
+  The session starts it, since droidc's system bus doesn't start services on
+  demand.
+- `/etc/asteroid/machine.conf` says the screen is round.
+- The shell's first-run setup is marked done: Android has the language, the
+  time and pairing.
+
+It is built for amd64 and arm64 so far. Most Wear OS watches are 32-bit ARM;
+armv7 joins with the Debian line's armv7 overlays
+([factory#397](https://github.com/Pinniped-OS/factory/issues/397)). Selkie's
+watch app shows only a terminal until it has a graphical session.
+
 ## The CI gates
 
 `build.yml`, on every pull request, merge queue batch and push:
