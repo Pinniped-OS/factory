@@ -44,7 +44,7 @@ wait_for_text() {
 # Taps the node whose text is exactly $1, scrolling the list up to find it.
 tap_text() {
   local want=$1 xy try
-  for try in 1 2 3 4 5 6; do
+  for try in 1 2 3 4 5 6 7 8 9 10; do
     dump
     xy=$(WANT="$want" python3 - "$OUT/ui.xml" <<'PY'
 import os, re, sys, xml.etree.ElementTree as ET
@@ -60,7 +60,7 @@ PY
       adb shell input tap $xy
       return 0
     fi
-    adb shell input swipe 192 280 192 120 300
+    adb shell input swipe "$MID" $((MID + MID / 3)) "$MID" $((MID - MID / 3)) 300
     sleep 1
   done
   echo "  no \"$want\" on the screen: $(screen_text | tr '\n' '|')"
@@ -97,7 +97,7 @@ finish() {
   fi
   if [ "$rc" != 0 ]; then
     echo "::group::Selkie's log"
-    grep -iE "selkie|droidc" "$OUT/logcat.txt" | grep -vE "PackageManager|installd|dex2oat" | tail -120
+    grep -iE "selkie|droidc" "$OUT/logcat.txt" | grep -vE "PackageManager|installd|dex2oat|SysUI|RecentTasks" | tail -120
     echo "::endgroup::"
   fi
   exit "$rc"
@@ -110,6 +110,8 @@ LOGCAT=$!
 
 echo "== The watch: $(adb shell getprop ro.product.cpu.abilist | tr -d '\r'), $(adb shell wm size | tr -d '\r')"
 adb shell df -k /data | tee "$OUT/disk-before.txt"
+# The middle of the screen, for scrolling.
+MID=$(($(adb shell wm size | grep -oE '[0-9]+' | head -1) / 2))
 
 echo "== Open the watch app"
 keep_awake
@@ -118,7 +120,8 @@ wait_for_text '^New container$' 90 home || { fail "the watch app doesn't offer a
 shot home
 
 echo "== Ask for ${REF} by its address"
-tap_text "New container" && wait_for_text '^Another image$' 30 new && tap_text "Another image" \
+# "Another image" is at the end of a list: tap_text scrolls to it.
+tap_text "New container" && wait_for_text '^Pinniped OS$' 30 new && tap_text "Another image" \
   && wait_for_text '^Type$' 30 address && tap_text "Type" \
   && wait_for_text '^Get it$' 30 type && tap_text "registry.example/name:tag" \
   || { fail "couldn't reach the address field"; shot address; finish; }
