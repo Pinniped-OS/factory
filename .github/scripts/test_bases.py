@@ -117,7 +117,12 @@ class FedoraUnchanged(unittest.TestCase):
                 self.assertEqual(fedora, alone["matrix"][line]["include"])
         in_catalog = [i for i in full["catalog"]["images"] if i["base"] == "fedora"]
         self.assertEqual(in_catalog, alone["catalog"]["images"])
-        self.assertEqual({k: v for k, v in full["packages"].items() if k in alone["packages"]}, alone["packages"])
+        # A Debian entry may add its own tags to a repository Fedora entries
+        # share (monk:forky-droidc), and changes none of theirs.
+        words = (tomllib.loads(text)["bases"]["debian"]["release"], "debian")
+        fedora_tags = {k: [v[0]] + [[t for t in tags if not t.startswith(words)] for tags in v[1:]]
+                       for k, v in full["packages"].items() if k in alone["packages"]}
+        self.assertEqual(fedora_tags, alone["packages"])
         self.assertTrue(set(alone["known_refs"]) <= set(full["known_refs"]))
         for entry in full["matrix"]["build"]["include"] + full["matrix"]["merge"]["include"]:
             if entry["base"] != "fedora":
@@ -163,8 +168,8 @@ class DebianLane(unittest.TestCase):
     def test_not_in_the_catalog_while_unpublished(self):
         cat = catalog.build(self.data, {}, None)
         self.assertEqual([i["ref"] for i in cat["images"] if i["base"] == "debian"],
-                         ["ghcr.io/pinniped-os/weddell:forky", "ghcr.io/pinniped-os/weddell:forky-droidc",
-                          "ghcr.io/pinniped-os/baikal:forky-droidc"])
+                         ["ghcr.io/pinniped-os/weddell:forky", "ghcr.io/pinniped-os/monk:forky-droidc",
+                          "ghcr.io/pinniped-os/weddell:forky-droidc", "ghcr.io/pinniped-os/baikal:forky-droidc"])
 
     def test_experimental_reaches_the_catalog_when_published(self):
         data = tomllib.loads(self.text)
@@ -173,7 +178,7 @@ class DebianLane(unittest.TestCase):
         self.assertTrue(entry["experimental"])
         self.assertEqual((entry["ref"], entry["aliases"]), ("ghcr.io/pinniped-os/monk:forky", ["debian"]))
         self.assertEqual({i["id"] for i in catalog.build(self.data, {}, None)["images"] if "experimental" in i},
-                         {"weddell", "weddell-droidc", "baikal-droidc", "caspian"})
+                         {"monk-debian-droidc", "weddell", "weddell-droidc", "baikal-droidc", "caspian"})
 
     def assertRejected(self, text, message):
         result = run_matrix(text)
@@ -229,18 +234,26 @@ class DebianLane(unittest.TestCase):
         rows = [e for e in json.loads(lines["build"])["include"] if e["base"] == "debian"]
         self.assertEqual({(e["id"], e["arch"]) for e in rows},
                          {("weddell-droidc", "x86_64"), ("weddell-droidc", "aarch64"),
+                          ("monk-debian-droidc", "x86_64"), ("monk-debian-droidc", "aarch64"),
+                          ("monk-debian-droidc", "armv7"),
                           ("baikal-droidc", "x86_64"), ("baikal-droidc", "aarch64"),
                           ("baikal-droidc", "armv7")})
+        sessions = {"monk-debian-droidc": ("monk", "none"), "weddell-droidc": ("weddell", "wayland"),
+                    "baikal-droidc": ("baikal", "wayland")}
         for e in rows:
             self.assertEqual((e["tag"], e["alias"]), ("forky-droidc", "debian-droidc"))
-            self.assertEqual((e["containerfile"], e["session"]), ("debian/Containerfile", "wayland"))
-            # Weddell follows a snapshot for Lomiri; Baikal follows the suite.
-            self.assertEqual(e["apt_snapshot"], "20261203T000000Z" if e["image"] == "weddell" else "")
+            self.assertEqual(e["containerfile"], "debian/Containerfile")
+            self.assertEqual((e["image"], e["session"]), sessions[e["id"]])
+            # Weddell follows a snapshot for Lomiri; Monk and Baikal follow the suite.
+            self.assertEqual(e["apt_snapshot"], "20261203T000000Z" if e["id"] == "weddell-droidc" else "")
             self.assertTrue(e["publish"])
-        self.assertIn("baikal-droidc", {e["id"] for e in json.loads(lines["merge"])["include"]})
+        merged = {e["id"] for e in json.loads(lines["merge"])["include"]}
+        self.assertLessEqual({"monk-debian-droidc", "baikal-droidc"}, merged)
         # 32-bit ARM builds and runs on the arm64 runner, not under emulation.
         armv7 = [e for e in rows if e["arch"] == "armv7"]
-        self.assertEqual([(e["platform"], e["runner"]) for e in armv7], [("linux/arm/v7", "ubuntu-24.04-arm")])
+        self.assertEqual({(e["id"], e["platform"], e["runner"]) for e in armv7},
+                         {("monk-debian-droidc", "linux/arm/v7", "ubuntu-24.04-arm"),
+                          ("baikal-droidc", "linux/arm/v7", "ubuntu-24.04-arm")})
         self.assertIn("weddell-droidc", {e["id"] for e in json.loads(lines["merge"])["include"]})
         self.assertNotIn("weddell-droidc", {e["id"] for e in self.debian()})
         text = self.text.replace('repo = "weddell"\nbase = "debian"\nplatform = "droidc"',

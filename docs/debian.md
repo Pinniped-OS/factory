@@ -11,8 +11,8 @@ key. amd64 and arm64 are built, installed and booted on every pull request
 but not published yet (see "Publishing" below). It is not in the image
 catalog yet. `weddell:forky` (Lomiri, amd64 and arm64) is built, installed
 and booted the same way, and published from main once both have booted (see
-"Publishing" below). Its tag for Selkie on Android, `weddell:forky-droidc`,
-is published.
+"Publishing" below). The tags for Selkie on Android, `weddell:forky-droidc`
+and `monk:forky-droidc`, are published.
 
 ## Why Debian
 
@@ -118,6 +118,17 @@ in a window of Selkie's compositor:
 
 Its rows are in `matrix.py`'s `build` list with the other `-droidc` images,
 so the droidc gate blocks merging for it as it does for them.
+
+## Monk in Selkie
+
+`[images.monk-debian-droidc]` is `monk:forky-droidc` (alias
+`monk:debian-droidc`): the shared build with `debian/droidc.sh` and nothing
+else, no kernel and no bootc, terminal only. It is for devices Fedora has no
+build for. Selkie's watch app runs on 32-bit ARM, which most Wear OS watches
+are, and the watch image (Baikal, factory#300) will be built on this.
+
+It is published for armhf, arm64 and amd64, through the droidc gate
+([32-bit ARM under droidc](#32-bit-arm-under-droidc)).
 
 ## Baikal, the watch image
 

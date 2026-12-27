@@ -165,6 +165,8 @@ if [ "$armhf" = 1 ]; then
   echo "armhf: no Homebrew, and brew says so"
 else
 brew --version | head -n1
+# brew downloads with curl and can't install its own without one.
+curl --version >/dev/null || fail "curl doesn't run, so brew can't download anything"
 # droidc clears the write bits under /usr (its stand-in for bootc's read-only
 # /usr), so the prefix copied from the seed must get them back: brew takes
 # its locks in var/homebrew and installs into Cellar.

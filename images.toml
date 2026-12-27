@@ -211,6 +211,20 @@ description = "Pinniped OS Elephant (Plasma Bigscreen) tuned for droidc and Selk
 session = "wayland"
 arches = ["aarch64", "x86_64"]
 
+# Monk on Debian for Selkie: the terminal image for a device Fedora has no
+# build for. 32-bit ARM (armv7, most Wear OS watches) is why it exists
+# (factory#397).
+# After the Fedora rows, so Selkie still takes monk:fedora-droidc by itself.
+[images.monk-debian-droidc]
+repo = "monk"
+base = "debian"
+platform = "droidc"
+pretty_name = "Monk"
+description = "Pinniped OS Monk on Debian, tuned for droidc and Selkie on Android"
+session = "none"
+arches = ["armv7", "aarch64", "x86_64"]
+experimental = true
+
 # Last, so Selkie never picks an experimental image over another by itself.
 [images.weddell-droidc]
 repo = "weddell"
