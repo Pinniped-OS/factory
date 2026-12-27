@@ -16,7 +16,15 @@ fetch() { # <dir> <owner/repo> <commit>
         git init -q "$1"
         git -C "$1" remote add origin "https://github.com/$2"
     fi
-    git -C "$1" fetch -q --depth 1 origin "$3"
+    # 26 fetches from GitHub in a few minutes: one refused (a 403, in CI) must
+    # not cost the whole build.
+    local try
+    for try in 1 2 3 4; do
+        git -C "$1" fetch -q --depth 1 origin "$3" && break
+        [[ ${try} -lt 4 ]] || return 1
+        echo "fetch of $2 failed; trying again in $((try * 20))s" >&2
+        sleep $((try * 20))
+    done
     git -C "$1" checkout -q -f FETCH_HEAD
     git -C "$1" clean -q -fdx
     git -C "$1" submodule -q update --init --depth 1
