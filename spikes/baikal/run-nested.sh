@@ -35,7 +35,7 @@ fi
 mkdir -p "${OUT}"
 # A clean start: nothing left from an earlier run.
 pkill -x weston 2>/dev/null
-pkill -f mce-stand-in.py 2>/dev/null
+pkill -x baikal-mce 2>/dev/null
 export XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-/tmp/xdg-baikal}"
 mkdir -p "${XDG_RUNTIME_DIR}" && chmod 700 "${XDG_RUNTIME_DIR}"
 export HOME="${HOME:-/root}" LANG=C.UTF-8
@@ -60,7 +60,7 @@ mkdir -p /run/dbus
 install -m 644 -D "$(dirname "$0")/files/dbus-system.conf" /etc/dbus-1/system.d/baikal.conf
 [[ -S /run/dbus/system_bus_socket ]] || dbus-daemon --system --fork
 if [[ "${MCE_STAND_IN:-1}" == 1 ]]; then
-    "$(dirname "$0")/files/mce-stand-in.py" > "${OUT}/mce.log" 2>&1 &
+    /usr/libexec/pinniped-os/baikal-mce > "${OUT}/mce.log" 2>&1 &
     mce_pid=$!
 fi
 

@@ -14,5 +14,5 @@ apt-get install -y --no-install-recommends \
     qml6-module-qtwayland-compositor qml6-module-qt5compat-graphicaleffects \
     qml6-module-qtsensors qml6-module-qtquick-virtualkeyboard \
     libkf6calendarcore6 libical3t64 libaccounts-qt6-1 libdbus-glib-1-2 libqt6sql6-sqlite \
-    python3-dbus python3-gi python3-pil procps weston
+    python3-pil procps weston
 rm -rf /var/lib/apt/lists/*

@@ -162,7 +162,7 @@ class DebianLane(unittest.TestCase):
     def test_not_in_the_catalog_while_unpublished(self):
         cat = catalog.build(self.data, {}, None)
         self.assertEqual([i["ref"] for i in cat["images"] if i["base"] == "debian"],
-                         ["ghcr.io/pinniped-os/weddell:forky-droidc"])
+                         ["ghcr.io/pinniped-os/weddell:forky-droidc", "ghcr.io/pinniped-os/baikal:forky-droidc"])
 
     def test_experimental_reaches_the_catalog_when_published(self):
         data = tomllib.loads(self.text)
@@ -171,7 +171,7 @@ class DebianLane(unittest.TestCase):
         self.assertTrue(entry["experimental"])
         self.assertEqual((entry["ref"], entry["aliases"]), ("ghcr.io/pinniped-os/monk:forky", ["debian"]))
         self.assertEqual({i["id"] for i in catalog.build(self.data, {}, None)["images"] if "experimental" in i},
-                         {"weddell-droidc"})
+                         {"weddell-droidc", "baikal-droidc"})
 
     def assertRejected(self, text, message):
         result = run_matrix(text)
@@ -212,12 +212,15 @@ class DebianLane(unittest.TestCase):
         lines = dict(ln.split("=", 1) for ln in run_matrix(self.text).stdout.splitlines())
         rows = [e for e in json.loads(lines["build"])["include"] if e["base"] == "debian"]
         self.assertEqual({(e["id"], e["arch"]) for e in rows},
-                         {("weddell-droidc", "x86_64"), ("weddell-droidc", "aarch64")})
+                         {("weddell-droidc", "x86_64"), ("weddell-droidc", "aarch64"),
+                          ("baikal-droidc", "x86_64"), ("baikal-droidc", "aarch64")})
         for e in rows:
             self.assertEqual((e["tag"], e["alias"]), ("forky-droidc", "debian-droidc"))
             self.assertEqual((e["containerfile"], e["session"]), ("debian/Containerfile", "wayland"))
-            self.assertEqual(e["apt_snapshot"], "20261203T000000Z")
+            # Weddell follows a snapshot for Lomiri; Baikal follows the suite.
+            self.assertEqual(e["apt_snapshot"], "20261203T000000Z" if e["image"] == "weddell" else "")
             self.assertTrue(e["publish"])
+        self.assertIn("baikal-droidc", {e["id"] for e in json.loads(lines["merge"])["include"]})
         self.assertIn("weddell-droidc", {e["id"] for e in json.loads(lines["merge"])["include"]})
         self.assertNotIn("weddell-droidc", {e["id"] for e in self.debian()})
         text = self.text.replace('repo = "weddell"\nbase = "debian"\nplatform = "droidc"',

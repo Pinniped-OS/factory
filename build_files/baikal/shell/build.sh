@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 # Builds the AsteroidOS shell from source on Debian forky, into /usr.
+# stage.sh runs it in a build stage and packs what it added.
 # One component: build.sh <name>. All of them, in order: build.sh
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
@@ -135,7 +136,7 @@ build_one() {
             ;;
         cmake)
             # shellcheck disable=SC2086
-            cmake -B build -G Ninja -DCMAKE_INSTALL_PREFIX=/usr -DCMAKE_BUILD_TYPE=RelWithDebInfo ${cmake_args}
+            cmake -B build -G Ninja -DCMAKE_INSTALL_PREFIX=/usr -DCMAKE_BUILD_TYPE=Release ${cmake_args}
             cmake --build build -j"${jobs}"
             cmake --install build
             ;;

@@ -10,6 +10,7 @@ on:
     branches: [main]
     paths:
       - spikes/baikal/**
+      - build_files/baikal/shell/**
       - .github/workflows/baikal-spike.yml
   schedule:
     - cron: "20 6 * * 2" # weekly, to catch forky's Qt moving under the pins

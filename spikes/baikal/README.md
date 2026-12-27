@@ -38,8 +38,8 @@ crown, any app, arm64 or armv7, a real GPU, droidc itself or a watch.
 - **`QT_QPA_PLATFORM=wayland`** in place of AsteroidOS's `eglfs`.
 - **A stand-in for mce.** The shell shows its window only once
   `com.nokia.mce` on the system bus answers `get_display_status` with `on`
-  (`LipstickCompositor::reactOnDisplayStateChanges`). `files/mce-stand-in.py`
-  answers that and nothing else.
+  (`LipstickCompositor::reactOnDisplayStateChanges`).
+  `build_files/baikal/shell/mce-stand-in.c` answers that and nothing else.
 - **`/etc/asteroid/machine.conf`** saying the screen is round.
 
 None of dsme, usb-moded, ngfd, sensorfw, timed or ConnMan has to run for the
@@ -54,7 +54,7 @@ first-run tries to start a D-Bus service that isn't there.
 
 ## What it builds
 
-`components.tsv` lists 25 components in build order, each at the commit
+`build_files/baikal/shell/components.tsv` lists 25 components in build order, each at the commit
 AsteroidOS pins in [meta-asteroid](https://github.com/AsteroidOS/meta-asteroid)
 (`META_ASTEROID_REV` in `build.sh`), with the patches its recipe lists:
 `asteroid-launcher`, `qml-asteroid`, icons and wallpapers from AsteroidOS, and
@@ -72,9 +72,9 @@ Differences from AsteroidOS's own build:
 
 ## Size and memory
 
-- The shell and its libraries add 1,374 files, 124 MB unpacked. That is a
-  debug-info build, unstripped, with headers and test programs; a packaged
-  build will be smaller.
+- The shell and its libraries added 1,374 files, 124 MB unpacked, as first
+  measured: a debug-info build, unstripped, with headers and test programs.
+  The stage now strips it and leaves those out.
 - The launcher's resident memory was 210 to 290 MB. That includes the
   software renderer, so it says little about a watch with a GPU. The Pixel
   Watch 2 has about 570 MB available with a container running.
@@ -94,23 +94,17 @@ third doesn't.
 
 | File | What it does |
 | --- | --- |
-| `Containerfile` | Builds the shell in one stage, and copies what the build added into a clean runtime image |
-| `packages.sh`, `runtime.sh` | Debian packages for the build and for running it |
-| `components.tsv`, `build.sh` | The components, and the build: `build.sh <name>` for one, `FROM=<name>` to resume |
+| `Containerfile` | Runs the image's own build stage, and unpacks its result into a clean runtime image |
+| `runtime.sh` | Debian packages for running it and for the test |
+| `build_files/baikal/shell/` | The build stage the image shares: the components, `build.sh` (`build.sh <name>` for one, `FROM=<name>` to resume), `stage.sh` and the mce stand-in |
 | `run-nested.sh` | One run: headless Weston as the host, both buses, the stand-in, the launcher, a screenshot |
 | `test.sh` | The three runs and the pass condition |
-| `files/` | The system bus policy and the mce stand-in |
+| `files/` | The system bus policy for the nested test (droidc's bus needs none) |
 
-## What the image ticket needs from this
+## Where it went
 
-For [factory#398](https://github.com/Pinniped-OS/factory/issues/398):
-
-- Build the components as a stage of `debian/Containerfile`, as Weddell does
-  for qtmir, stripped and without headers and tests.
-- Ship the mce stand-in as a D-Bus-activated system service, the bus policy,
-  `machine.conf` and a Wayland session file that starts the launcher with its
-  own socket name.
-- Decide what first-run should do under droidc: Android already has the
-  language, time and pairing.
-- Selkie's watch app shows only a terminal today, so the shell has nowhere
-  to draw on a watch until that changes. That is a decision in Selkie.
+The image is `baikal:forky-droidc`
+([factory#398](https://github.com/Pinniped-OS/factory/issues/398),
+[docs/debian.md](../../docs/debian.md#baikal-the-watch-image)). It uses the
+build stage this spike proved, and this spike now runs that stage, so the
+weekly run still says whether the shell builds and draws on forky.

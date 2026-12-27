@@ -29,8 +29,14 @@ COPY build_files/weddell /images/weddell
 FROM ctx AS droidc-ctx
 COPY build_files/shared/30-homebrew.sh /build_files/shared/30-homebrew.sh
 COPY system_files/platforms/droidc /system_files/platforms/droidc
+COPY build_files/baikal /images/baikal
 COPY system_files/shared/etc/profile.d/pinniped-brew.sh /system_files/shared/etc/profile.d/
 COPY system_files/shared/usr/libexec/pinniped-os/brew-setup /system_files/shared/usr/libexec/pinniped-os/
+
+# Baikal's shell build, apart so only a change to it rebuilds the shell.
+FROM scratch AS baikal-ctx
+COPY debian/apt-source.sh /debian/apt-source.sh
+COPY build_files/baikal/shell /shell
 
 # Only what the bootc build reads, so a change elsewhere in debian/ keeps
 # the bootc build's cached layers.
@@ -83,12 +89,27 @@ RUN bootc container lint
 
 # --- <image>:<release>-droidc, for Selkie on Android --------------------------
 # Weddell's qtmir, patched to follow a window that changes size.
+# Built for Weddell only; the other images get an empty /out.
 FROM ${BASE_IMAGE}:${RELEASE}${BASE_DIGEST} AS qtmir-build
 ARG RELEASE
+ARG IMAGE_NAME
 ARG APT_SNAPSHOT=""
 RUN --mount=type=bind,from=ctx,source=/,target=/ctx \
+    mkdir -p /out && if [ "${IMAGE_NAME}" = weddell ]; then \
     RELEASE="${RELEASE}" APT_SNAPSHOT="${APT_SNAPSHOT}" /ctx/debian/apt-source.sh src && \
-    /ctx/images/weddell/qtmir/build.sh
+    /ctx/images/weddell/qtmir/build.sh; fi
+
+# Baikal's shell: AsteroidOS's asteroid-launcher and the Nemo libraries under
+# it, which Debian doesn't package, built from source (factory#398). For
+# Baikal only; the other images get an empty /out.
+FROM ${BASE_IMAGE}:${RELEASE}${BASE_DIGEST} AS baikal-shell
+ARG RELEASE
+ARG IMAGE_NAME
+ARG APT_SNAPSHOT=""
+RUN --mount=type=bind,from=baikal-ctx,source=/,target=/ctx \
+    mkdir -p /out && if [ "${IMAGE_NAME}" = baikal ]; then \
+    RELEASE="${RELEASE}" APT_SNAPSHOT="${APT_SNAPSHOT}" /ctx/debian/apt-source.sh && \
+    /ctx/shell/stage.sh; fi
 
 # The same build without a kernel or bootc, so nothing needs stripping after.
 FROM ${BASE_IMAGE}:${RELEASE}${BASE_DIGEST} AS droidc
@@ -99,6 +120,7 @@ ARG IMAGE_VERSION=""
 ARG APT_SNAPSHOT=""
 RUN --mount=type=bind,from=droidc-ctx,source=/,target=/ctx \
     --mount=type=bind,from=qtmir-build,source=/out,target=/qtmir \
+    --mount=type=bind,from=baikal-shell,source=/out,target=/baikal-shell \
     --mount=type=tmpfs,dst=/tmp \
     IMAGE_NAME="${IMAGE_NAME}" IMAGE_PRETTY_NAME="${IMAGE_PRETTY_NAME}" IMAGE_PLATFORM=droidc \
     RELEASE="${RELEASE}" IMAGE_VERSION="${IMAGE_VERSION}" APT_SNAPSHOT="${APT_SNAPSHOT}" \
