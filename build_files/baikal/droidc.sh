@@ -4,7 +4,7 @@
 set -euo pipefail
 
 # The shell, from the baikal-shell build stage.
-tar -xf /baikal-shell/shell.tar -C /
+tar -xf /pkgs/baikal-shell/shell.tar -C /
 ldconfig
 test -x /usr/bin/asteroid-launcher
 if ldd /usr/bin/asteroid-launcher | grep 'not found'; then

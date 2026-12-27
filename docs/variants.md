@@ -13,6 +13,7 @@ Every Pinniped OS image is named for a pinniped. These names are final
 | Harp | `harp` | Plasma Mobile | phone, tablet | x86_64, aarch64 | SDDM |
 | Elephant | `elephant` | Plasma Bigscreen | TV | x86_64, aarch64 | SDDM |
 | Leopard | `leopard` | Steam game mode on gamescope | handheld, TV | x86_64, aarch64 | GDM |
+| Caspian | `caspian` | LuneOS card shell, the open webOS interface; experimental | phone, tablet | x86_64, aarch64 | none, the shell starts at boot |
 | Weddell | `weddell` | Lomiri, on Debian; not published yet ([debian.md](debian.md)) | phone, tablet, desktop | x86_64, aarch64 | LightDM + Lomiri's greeter |
 
 Every Fedora variant is built from the same shared base (`build_files/shared/`):
@@ -94,6 +95,54 @@ says which overlay, if any, a device needs.
   session, and the Plasma desktop session is removed so SDDM always starts
   Bigscreen. Fedora 45 doesn't package the remote control service or the
   Aura browser and Plank player apps yet.
+- **Caspian** runs the LuneOS card shell: webOS's cards, gestures, launcher,
+  notifications and status bar, kept going by the webOS-ports project.
+  Fedora ships none of it, so the shell (`luna-next-cardshell`), its Qt 6
+  Wayland compositor (`luna-surfacemanager`) and the webOS services under
+  them come from Pinniped-OS/packages ([packages.md](packages.md)). It is
+  experimental, and differs from the other variants in several ways:
+  - **No web apps.** LuneOS's apps, its launcher's contents and its
+    first-use setup are web apps that need LuneOS's web app manager on a
+    patched Chromium, which is not packaged (factory#101). The shell waits
+    for that manager's bus name before it shows anything, so
+    `webappmanager-stub` registers the name and runs nothing. What you get
+    is the shell itself: status bar, search, card view, launcher and dock,
+    with nothing to launch from them yet.
+  - **No login.** There is no display manager and no session to choose.
+    systemd starts the services and the compositor on tty1
+    (`surface-manager.service`), as root, as LuneOS does. A console is on
+    the other VTs.
+  - **ConnMan and oFono**, not NetworkManager and ModemManager: the shell's
+    network and signal indicators talk to those two. NetworkManager and
+    systemd-resolved are masked, and `/etc/resolv.conf` points at ConnMan's
+    DNS proxy. Wired networks come up by DHCP; `connmanctl` sets up Wi-Fi.
+  - **The display size is detected** at each start
+    (`com.webos.surfacemanager.autoGeometry` in configd): the compositor
+    takes the first connected display's preferred mode. Rotation and
+    scale are per device and are not set. The compositor draws straight
+    to the display with Qt's eglfs, opaque
+    (`WEBOS_COMPOSITOR_ALPHA_BUFFER=0`), so it also works where the
+    display only takes XRGB8888, such as a VM's virtio-gpu. Without a GPU
+    driver it renders in software. Qt Quick's depth buffer is off
+    (`QSG_NO_DEPTH_BUFFER=1`): with it on, the shell was black in a VM,
+    for a reason not yet found (packages#112).
+  - **It behaves like a phone when idle**: the display dims and turns
+    off after two minutes, the lock screen comes up, and the machine
+    suspends. That includes a VM, which then needs a wake-up from its
+    host. A machine with no battery is left running; one whose battery
+    runs flat is powered off.
+  - **Hardware goes through Nyx**, webOS's portability layer
+    (`nyx-modules`): battery, charger, keys, LEDs, suspend. Its modules
+    look for their devices themselves; `/etc/nyx.conf` names them for a
+    device where that guess is wrong.
+  - **Qt.** The compositor uses Qt's private API and only runs on the Qt it
+    was built with, so a Fedora Qt update stops Caspian's build until the
+    packages are rebuilt ([packages.md](packages.md)).
+  `build_files/checks.sh` fails the build if a service the shell waits for
+  is not enabled or has no bus role, if NetworkManager is not masked, if
+  the compositor would share tty1 with a console, or if the Nyx modules or
+  the wallpaper are missing. The wallpaper is Pinniped's, under the path
+  the shell's default preference names.
 - **Leopard** is a scaffold. Steam starts in Big Picture under gamescope
   from `/usr/libexec/pinniped-os/gamescope-session`. On x86_64 it comes
   from Fedora's own `rpmfusion-nonfree-steam` repository. On aarch64 the

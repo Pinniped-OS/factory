@@ -28,6 +28,25 @@ class SessionCompat(unittest.TestCase):
         self.assertEqual({entry["arch"] for entry in selected}, {"aarch64", "x86_64"})
         self.assertTrue(all(entry["session_compat"] == "none" for entry in build if entry not in selected))
 
+    def test_only_caspian_installs_from_the_packages_repository(self):
+        result = self.run_matrix((ROOT / "images.toml").read_text())
+        self.assertEqual(result.returncode, 0, result.stderr)
+        lines = result.stdout.splitlines()
+        build = json.loads(lines[0].removeprefix("build="))["include"]
+        merge = json.loads(lines[1].removeprefix("merge="))["include"]
+        selected = [entry for entry in build if "packages" in entry]
+        self.assertEqual({entry["id"] for entry in selected}, {"caspian"})
+        self.assertEqual({entry["packages"] for entry in selected}, {"repo"})
+        self.assertEqual({entry["arch"] for entry in selected}, {"aarch64", "x86_64"})
+        self.assertEqual({entry["tag"] for entry in selected}, {"45"})
+        self.assertIn("caspian", {entry["id"] for entry in merge})
+
+    def test_rejects_packages_that_is_not_a_boolean(self):
+        images = (ROOT / "images.toml").read_text().replace("packages = true", 'packages = "repo"')
+        result = self.run_matrix(images)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("packages must be true or false", result.stderr)
+
     def test_ribbon_droidc_is_built_and_published_like_harbor(self):
         result = self.run_matrix((ROOT / "images.toml").read_text())
         self.assertEqual(result.returncode, 0, result.stderr)

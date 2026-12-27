@@ -10,8 +10,9 @@ Status: `monk:forky` is published for armhf only, signed with the factory
 key. amd64 and arm64 are built, installed and booted on every pull request
 but not published yet (see "Publishing" below). It is not in the image
 catalog yet. `weddell:forky` (Lomiri, amd64 and arm64) is built, installed
-and booted the same way, and not published yet either. Its tag for Selkie on
-Android, `weddell:forky-droidc`, is published.
+and booted the same way, and published from main once both have booted (see
+"Publishing" below). Its tag for Selkie on Android, `weddell:forky-droidc`,
+is published.
 
 ## Why Debian
 
@@ -80,8 +81,22 @@ updates until the date moves. Move it, or drop it, once Lomiri is off
 Debian's autoremoval list.
 
 `boot_unit` names the unit the boot test waits for besides the console login,
-`lightdm.service` here. That shows the login screen's service started, not
-that Lomiri drew anything.
+`lightdm.service` here. A graphical image's boot also gets a display
+(virtio-gpu, no acceleration), and once that unit has started the screen must
+show more colours than a text console has (`tests/debian/screen.py`, through
+QEMU's `screendump`): Lomiri's greeter drew on a KMS display with software
+rendering. The frame is in the job's artifact as `boot.ppm`. It doesn't show
+that a login works.
+
+The screen is only checked with KVM, which CI's x86_64 runners have and its
+arm64 runners don't: Lomiri gives Mir ten seconds to start and aborts
+otherwise, and under emulation that is too few. The boot test says when it
+skipped the check.
+
+Weddell's qtmir also carries two commits from qtmir's merge request 197, so
+Lomiri draws on a display with no hardware GL. Without them it runs and the
+screen stays empty, which is what the boot test's VM has: a display with no
+3D. Drop the patch once Debian's qtmir has the fix.
 
 ### In Selkie
 
@@ -96,9 +111,10 @@ in a window of Selkie's compositor:
 - Lomiri's size follows Android's display scale (`GRID_UNIT_PX`).
 - Android turns the window, so a device profile, `selkie`, stops Lomiri from
   turning itself as well.
-- qtmir is rebuilt with one patch (`build_files/weddell/qtmir/`), so Lomiri
-  redraws at the new size when the window turns, folds or splits. Without it
-  half the screen stays black. Drop it once Debian's qtmir has the fix.
+- Weddell's own qtmir (`build_files/weddell/qtmir/`, in both images) has a
+  patch so Lomiri redraws at the new size when the window turns, folds or
+  splits. Without it half the screen stays black. Drop it once Debian's
+  qtmir has the fix.
 
 Its rows are in `matrix.py`'s `build` list with the other `-droidc` images,
 so the droidc gate blocks merging for it as it does for them.
@@ -111,7 +127,8 @@ for Selkie on Wear OS. There is no bootable Baikal yet
 ([factory#400](https://github.com/Pinniped-OS/factory/issues/400)).
 
 Debian packages neither the shell nor the Nemo libraries under it, so the
-Containerfile's `baikal-shell` stage builds them from source
+Containerfile's `baikal-shell` stage, which only a Baikal build runs
+(`packages-baikal`), builds them from source
 (`build_files/baikal/shell/`): 25 components at the commits AsteroidOS pins
 in meta-asteroid, with the patches its recipes list. `components.tsv` is the
 list; to move a pin, change the commit there. The stage strips the result and
@@ -190,13 +207,24 @@ it pushes the armhf image by digest, tags it `forky`, `forky-YYYYMMDD` and
 `cosign verify --key keys/cosign.pub`, and pulls it back through the
 image's own signature policy the way bootc will.
 
-`build.yml` doesn't publish the lane's bootable images yet, and `matrix.py`
-refuses one with `publish = true`. (`weddell:forky-droidc` is published with
-the other `-droidc` tags.) Two workflows tagging the same
-`monk:forky` would overwrite each other's index, so publishing moves in
-one step: a job that puts the armhf, amd64 and arm64 digests into one
-index, signs it, and adds the entry to the catalog marked `experimental`
-(`catalog.py` already writes that field).
+`build.yml` publishes a bootable image of the lane that has `publish = true`
+in `images.toml`, which today is `weddell:forky` (amd64 and arm64), marked
+`experimental` in the catalog. On main, the `debian` job exports each
+architecture's image once it has installed and booted, and pushes it by
+digest with no tag. `publish-debian` then signs each digest, tags the index
+`forky`, `forky-YYYYMMDD` and `debian`, signs the index and checks every
+signature. If either architecture didn't boot, nothing is tagged and the tags
+stay on the last image that did. On pull requests and in the merge queue the
+export runs and nothing is pushed.
+
+Not yet done for these images: an SBOM and build provenance (the `sbom` and
+`index-provenance` jobs read the Fedora lists), the vulnerability scan and
+the release notes. What "booted" proves is what the boot test checks, no
+more. No Weddell image has run on a physical device.
+
+`matrix.py` still refuses `publish = true` for Monk: two workflows tagging
+the same `monk:forky` would overwrite each other's index, so that moves in
+one step, a job that puts the armhf, amd64 and arm64 digests into one index.
 
 ## Building locally
 

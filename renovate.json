@@ -23,6 +23,15 @@
     },
     {
       "customType": "regex",
+      "description": "Pinniped-OS/packages' RPM repository image (docs/packages.md): the f45 tag plus pinned index digest",
+      "managerFilePatterns": ["/^Containerfile$/"],
+      "matchStrings": [
+        "ARG PINNIPED_PACKAGES=(?<depName>ghcr\\.io/pinniped-os/packages):(?<currentValue>f[0-9]+)@(?<currentDigest>sha256:[a-f0-9]+)"
+      ],
+      "datasourceTemplate": "docker"
+    },
+    {
+      "customType": "regex",
       "description": "The Homebrew release the images' seed is built from: tag plus its commit",
       "managerFilePatterns": ["/^build_files/shared/30-homebrew\\.sh$/"],
       "matchStrings": [
@@ -54,6 +63,12 @@
       "description": "One PR per Debian base bump. It rebuilds and boots every Debian arch, armhf in arm32-spike.yml",
       "matchDepNames": ["docker.io/library/debian"],
       "groupName": "Debian base"
+    },
+    {
+      "description": "Our own packages: no waiting period, and one PR per new repository, which rebuilds and boots the images that install from it",
+      "matchDepNames": ["ghcr.io/pinniped-os/packages"],
+      "groupName": "Pinniped OS packages",
+      "minimumReleaseAge": null
     },
     {
       "description": "Homebrew releases every few days, each bump is a new seed for every system to download, and brew updates itself anyway: weekly is enough",

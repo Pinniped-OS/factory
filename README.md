@@ -19,13 +19,15 @@ shell, published as OCI images you can install or `bootc switch` to.
 | ![Harp][badge-harp] | Plasma Mobile for phones and tablets | `ghcr.io/pinniped-os/harp:45` |
 | ![Elephant][badge-elephant] | Plasma Bigscreen for TVs | `ghcr.io/pinniped-os/elephant:45` |
 | ![Leopard][badge-leopard] | Steam game mode on gamescope, for handhelds and TVs | `ghcr.io/pinniped-os/leopard:45` |
+| ![Caspian][badge-caspian] | LuneOS card shell, the open webOS interface, for phones and tablets (experimental) | `ghcr.io/pinniped-os/caspian:45` |
 
 All are multi-arch, one tag covering x86_64 and aarch64 generic UEFI
 machines. On aarch64, Leopard runs the x86 Steam client under FEX. See
 [docs/variants.md](docs/variants.md) for what each one carries.
 Hooded uses greetd with the Phosh-styled phrog login screen, supporting
 multiple users with Phosh as the only desktop session. Harbor, Ribbon and
-Leopard use GDM.
+Leopard use GDM. Caspian has no login screen: its shell starts at boot, and
+it has no web apps yet.
 
 [badge-monk]: https://raw.githubusercontent.com/Pinniped-OS/branding/v0.1.0/badges/monk.svg
 [badge-harbor]: https://raw.githubusercontent.com/Pinniped-OS/branding/v0.1.0/badges/harbor.svg
@@ -35,6 +37,7 @@ Leopard use GDM.
 [badge-harp]: https://raw.githubusercontent.com/Pinniped-OS/branding/v0.1.0/badges/harp.svg
 [badge-elephant]: https://raw.githubusercontent.com/Pinniped-OS/branding/v0.1.0/badges/elephant.svg
 [badge-leopard]: https://raw.githubusercontent.com/Pinniped-OS/branding/v0.1.0/badges/leopard.svg
+[badge-caspian]: https://raw.githubusercontent.com/Pinniped-OS/branding/v0.1.0/badges/caspian.svg
 
 The lockup and badges come from the
 [Pinniped OS branding](https://github.com/Pinniped-OS/branding) repo, release
