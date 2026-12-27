@@ -1,4 +1,4 @@
-# An Android seal: proposal and initial design
+# Steller, an Android seal: proposal and initial design
 
 A seal whose userspace is Android (AOSP), delivered, installed and updated by
 bootc like every other seal, on each platform's mainline Linux kernel. This is
@@ -418,11 +418,11 @@ Two conditions:
 | Piece | Proposal |
 |---|---|
 | Base | `[bases.aosp]` in `images.toml`, with its own `containerfile`. `matrix.py` needs a job for it, an entry in `BASE_ARCHES` and one in `tags.RELEASES`, as Debian did. |
-| Release word | A bare `17` would match Fedora's pattern. `a17` is free. Tags: `<seal>:a17`, `<seal>:a17-sdm845`. |
+| Release word | A bare `17` would match Fedora's pattern. `a17` is free. |
 | Lane | Like Debian's: reports, doesn't block, and bootable images stay unpublished until step 3. |
 | Tests | The spike's `boot-test.sh`, grown to cover the Cuttlefish payload and SELinux, in QEMU on each build. |
 | Variants | One, to begin: AOSP's phone and tablet UI. Android TV and Automotive are variants later, as Elephant is to Ringed. |
-| Name | A pinniped that hints at the purpose. Held for other variants: Baikal (AsteroidOS watch), Caspian (webOS), Crabeater (a Rust tie-in). Suggested: **Saimaa**, the ringed seal of a freshwater lake: the same animal in different water. Alternative: **Steller**, a sea lion, from the other family of pinnipeds, as Android is the other family of Linux userspace. Kepler's call. |
+| Name | **Steller**, after the Steller sea lion: the other family of pinnipeds, as Android is the other family of Linux userspace. Tags: `steller:a17`, `steller:a17-sdm845`. |
 | Not included | Homebrew, Flatpak and the shared developer tooling, which have no meaning here. Debian Monk is the precedent for leaving them out. |
 
 ## Plan
