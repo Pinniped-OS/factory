@@ -136,7 +136,9 @@ shot asked
 
 echo "== Install (pull, signature, unpack)"
 start=$SECONDS
-if wait_for_text "^(On this watch|Couldn't get.*)$" "$INSTALL_SECS" install && grep -qx 'On this watch' "$OUT/install.txt"; then
+# When it is done the app goes back to its first screen, which now lists
+# the image under "This watch".
+if wait_for_text "^(This watch|Couldn't get.*)$" "$INSTALL_SECS" install && grep -qx 'This watch' "$OUT/install.txt"; then
   echo "installed in $((SECONDS - start))s"
 else
   fail "the image didn't install; the watch showed: $(tr '\n' '|' < "$OUT/install.txt")"
@@ -145,11 +147,16 @@ fi
 shot installed
 adb shell df -k /data | tee "$OUT/disk-after.txt"
 
+echo "== Open the image's page"
+tap_text "This watch" && wait_for_text '^(Open terminal|Terminal)$' 60 detail \
+  || { fail "the image's page didn't open"; shot detail; finish; }
+shot detail
+
 # An image with a session for a watch shows "Open" with the session's name
 # under it and "Terminal" below; one without shows only "Open terminal".
-if grep -qx 'Terminal' "$OUT/install.txt"; then
-  echo "== Open its screen: $(grep -A1 -x 'Open' "$OUT/install.txt" | tail -1)"
-  tap_text "Open"
+if grep -qx 'Terminal' "$OUT/detail.txt"; then
+  echo "== Open its screen: $(grep -A1 -x 'Open' "$OUT/detail.txt" | tail -1)"
+  tap_text "Open" || { fail "no Open button"; finish; }
   sleep 90
   shot screen
   n=$(colours screen)
@@ -157,18 +164,24 @@ if grep -qx 'Terminal' "$OUT/install.txt"; then
   [ "${n:-0}" -ge 16 ] || fail "the image's screen is blank or nearly so ($n colours)"
   adb shell dumpsys meminfo "$PKG" | grep -E 'TOTAL PSS|TOTAL:' | head -2 | tee "$OUT/memory.txt"
   adb shell input keyevent KEYCODE_BACK
-  sleep 3
-  wait_for_text '^On this watch$' 30 back || fail "Back didn't return from the screen"
+  wait_for_text '^Terminal$' 30 back || { fail "Back didn't return from the screen"; shot back; finish; }
   echo "== Open its terminal"
-  tap_text "Terminal"
+  tap_text "Terminal" || { fail "no Terminal button"; finish; }
 else
   echo "== No session for a watch; open its terminal"
-  tap_text "Open terminal" || tap_text "Open"
+  tap_text "Open terminal" || { fail "no Open terminal button"; finish; }
 fi
+# The terminal draws its own text, which uiautomator can't read: it is open
+# when the page's buttons are gone, and it drew when the screenshot isn't flat.
 sleep 45
 shot terminal
+screen_text > "$OUT/terminal.txt"
+if grep -qxE 'Open terminal|Terminal|On this watch' "$OUT/terminal.txt"; then
+  fail "the terminal didn't open; the watch showed: $(tr '\n' '|' < "$OUT/terminal.txt")"
+fi
 n=$(colours terminal)
 echo "the terminal has $n colours"
 [ "${n:-0}" -ge 3 ] || fail "the terminal is blank ($n colours)"
+adb shell dumpsys meminfo "$PKG" | grep -E 'TOTAL PSS|TOTAL:' | head -2 | tee -a "$OUT/memory.txt"
 
 finish
