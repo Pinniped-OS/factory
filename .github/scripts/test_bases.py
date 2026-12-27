@@ -178,7 +178,7 @@ class DebianLane(unittest.TestCase):
         self.assertTrue(entry["experimental"])
         self.assertEqual((entry["ref"], entry["aliases"]), ("ghcr.io/pinniped-os/monk:forky", ["debian"]))
         self.assertEqual({i["id"] for i in catalog.build(self.data, {}, None)["images"] if "experimental" in i},
-                         {"monk-debian-droidc", "weddell", "weddell-droidc", "caspian"})
+                         {"monk-debian-droidc", "weddell", "weddell-droidc", "caspian", "caspian-droidc"})
 
     def assertRejected(self, text, message):
         result = run_matrix(text)

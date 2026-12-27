@@ -234,6 +234,7 @@ case "${XDG_CURRENT_DESKTOP:-}" in
   Phosh:GNOME) shell=phosh ;;
   KDE) shell=plasmashell ;;
   Lomiri) shell=lomiri ;;
+  LuneOS) shell=surface-manager ;;
   *) echo "wrong desktop identity: ${XDG_CURRENT_DESKTOP:-unset}"; exit 1 ;;
 esac
 for i in $(seq 120); do

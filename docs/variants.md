@@ -145,6 +145,10 @@ says which overlay, if any, a device needs.
   the compositor would share tty1 with a console, or if the Nyx modules or
   the wallpaper are missing. The wallpaper is Pinniped's, under the path
   the shell's default preference names.
+  Under droidc (`caspian:45-droidc`) none of the above about boot, the
+  network and the display holds: the services and the shell are user
+  units, and the compositor is a window in Selkie's
+  ([droidc.md](droidc.md), "Caspian").
 - **Leopard** is a scaffold. Steam starts in Big Picture under gamescope
   from `/usr/libexec/pinniped-os/gamescope-session`. On x86_64 it comes
   from Fedora's own `rpmfusion-nonfree-steam` repository. On aarch64 the

@@ -101,6 +101,50 @@ elif rpm -q kwin >/dev/null 2>&1; then
     fi
     [[ "$(readlink /etc/systemd/user/plasma-polkit-agent.service)" == /dev/null ]] \
         || fail "Plasma's polkit agent isn't masked"
+elif rpm -q luna-surfacemanager >/dev/null 2>&1; then
+    entry=/usr/share/wayland-sessions/caspian.desktop
+    session=/usr/libexec/pinniped-os/caspian-droidc-session
+    for line in 'DesktopNames=LuneOS' 'X-Droidc-Renderer=wayland' \
+        "X-Droidc-Exec=${session} {width} {height} {scale}" 'X-Droidc-FormFactors=phone;tablet'; do
+        grep -Fxq "${line}" "${entry}" || fail "the Caspian session has no ${line}"
+    done
+    for tool in "${session}" /usr/libexec/pinniped-os/caspian-env /usr/libexec/pinniped-os/caspian-nest \
+        /usr/bin/surface-manager.sh /usr/bin/surface-manager /usr/bin/ls-hubd; do
+        [[ -x "${tool}" ]] || fail "${tool} is missing"
+    done
+    # The session is user units: no system unit runs under droidc.
+    units=/usr/lib/systemd/user
+    target="${units}/caspian-session.target"
+    [[ -f "${target}" ]] || fail "caspian-session.target is missing"
+    # shellcheck disable=SC2013  # unit names have no spaces
+    for unit in $(sed -n 's/^Wants=//p' "${target}"); do
+        [[ -f "${units}/${unit}" ]] || fail "caspian-session.target wants ${unit}, which is not a user unit"
+        # droidc's stand-in for systemd --user (--systemd=off) expands no
+        # specifier in a path before droidc-dev/droidc#386, and it and the
+        # guest's one user can't do what these ask for.
+        if grep -En '^(EnvironmentFile|ExecStart|ExecStartPre|WorkingDirectory)=.*%[a-zA-Z]' "${units}/${unit}"; then
+            fail "${unit} has a specifier in a path or command line"
+        fi
+        if grep -En '^(User|Group|Nice|OOMScoreAdjust|StateDirectory|RuntimeDirectory)=' "${units}/${unit}"; then
+            fail "${unit} asks for what a user unit under droidc can't have"
+        fi
+    done
+    grep -qw surface-manager-daemon.service "${target}" || fail "the session doesn't start the compositor"
+    grep -qw ls-hubd.service "${target}" || fail "the session doesn't start the webOS bus hub"
+    for unit in ls-hubd db8-maindb settings-service luna-appmanager; do
+        grep -q "^ExecStart=/usr/libexec/pinniped-os/caspian-env /" "${units}/${unit}.service" \
+            || fail "${unit}.service doesn't start with the session's settings"
+    done
+    # The compositor draws in Selkie's window and takes its size from it.
+    grep -Eq "^(export )?WEBOS_COMPOSITOR_PLATFORM=\"?wayland\"?$" /etc/surface-manager.d/product.env \
+        || fail "the compositor isn't set to draw in another compositor"
+    grep -q 'CASPIAN_GEOMETRY' /etc/surface-manager.d/product.env \
+        || fail "the compositor doesn't take its size from the session"
+    grep -q 'resized by the host compositor' /usr/lib64/libWebOSCoreCompositor.so.* \
+        || fail "luna-surfacemanager doesn't follow the host window's size (needs 2.0.0^20261124git57fc6e4-5)"
+    # The databases run as the guest's user, which owns /etc too (db8 -2).
+    grep -q geteuid /usr/lib64/libmojodb.so.3 \
+        || fail "db8 only trusts root's system files, so SettingsService can't load its defaults"
 fi
 
 # Read the effective defaults without a user database or a session bus.

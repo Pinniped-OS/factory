@@ -237,6 +237,18 @@ arches = ["aarch64", "x86_64"]
 apt_snapshot = "20261203T000000Z"
 experimental = true
 
+# The session is the webOS services and the shell as user units, the shell's
+# compositor a window in Selkie's (docs/droidc.md).
+[images.caspian-droidc]
+repo = "caspian"
+platform = "droidc"
+pretty_name = "Caspian"
+description = "Pinniped OS Caspian (LuneOS card shell) tuned for droidc and Selkie on Android phones and tablets"
+session = "wayland"
+arches = ["aarch64", "x86_64"]
+packages = true
+experimental = true
+
 # Raspberry Pi 4 and 5: unpublished until both have booted on real hardware.
 [images.monk-rpi]
 repo = "monk"

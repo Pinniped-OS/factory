@@ -1,0 +1,28 @@
+#!/usr/bin/python3
+"""Run a Wayland compositor as a client of another one.
+
+Usage: caspian-nest COMMAND [ARG...]
+  CASPIAN_HOST_DISPLAY: the host compositor's socket, a path
+
+Caspian's compositor names its own socket from WAYLAND_DISPLAY, and Qt finds
+the compositor to draw in from the same variable, so it can't hold both
+names. libwayland takes an open connection in WAYLAND_SOCKET before it looks
+at WAYLAND_DISPLAY: connect to the host here, hand the connection over, and
+WAYLAND_DISPLAY stays the compositor's own.
+"""
+
+import os
+import socket
+import sys
+
+path = os.environ.get("CASPIAN_HOST_DISPLAY")
+if len(sys.argv) < 2 or not path:
+    sys.exit(__doc__.strip())
+host = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+try:
+    host.connect(path)
+except OSError as e:
+    sys.exit(f"caspian-nest: {path}: {e}")
+os.set_inheritable(host.fileno(), True)
+os.environ["WAYLAND_SOCKET"] = str(host.fileno())
+os.execvp(sys.argv[1], sys.argv[1:])
