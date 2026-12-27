@@ -254,7 +254,7 @@ fi
 # CI has no journal to read later: print what reaches droidc's journal
 # stand-in and the units' own output.
 WAYLAND_DISPLAY=wayland-host WLR_RENDERER=pixman DROIDC_JOURNAL=stderr DROIDC_SYSTEMD_STDIO=inherit \
-  timeout 300 droidc supervise --session --systemd auto -- /bin/bash /home/gate/.gate-wait
+  timeout 300 droidc supervise --session --systemd "${GATE_SYSTEMD:-auto}" -- /bin/bash /home/gate/.gate-wait
 rc=$?
 # On a line of its own: a journal line cut off without a newline would otherwise run into it.
 printf '\nsupervise exited %s\n' "$rc"
@@ -314,6 +314,29 @@ GUEST
     | jq -es 'any(.[]; .frame != null and .frame.width == 1080 and .frame.height == 2340 and .frame.sampled_colors > 16)' >/dev/null \
     || { echo "== compositor.log (tail)"; tail -n 5 "$WORK/compositor.log"; fail "the session drew no desktop at the output's size"; }
   echo "Session drew: $(grep '^{' "$WORK/compositor.log" | jq -c 'select(.frame) | .frame' | tail -n 1)"
+  # Where Selkie can't run the image's systemd --user, droidc's own user
+  # manager starts the session's units. An image whose session is made for
+  # both has to come up under it too.
+  if grep -qs '^DesktopNames=LuneOS$' "$RF"/usr/share/wayland-sessions/*.desktop; then
+    section "start the session again, under droidc's user manager (--systemd off)"
+    # The compositor keeps showing the last frame: only commits made from
+    # here on count as this session's.
+    commits=$(grep '^{' "$WORK/compositor.log" | jq -s 'map(.commits // 0) | max // 0')
+    OUT=$(guest "$WORK/session.sh" GATE_SYSTEMD=off) || true
+    printf '%s\n' "$OUT" >"$WORK/session-user-manager.log"
+    echo "$OUT" | tail -n 80
+    grep -q '^shell up: ' <<<"$OUT" || fail "the session did not start under droidc's user manager"
+    grep -q '^supervise exited 0$' <<<"$OUT" || fail "supervise did not exit cleanly under droidc's user manager"
+    # The compositor comes up without the services behind it: a unit the
+    # manager could not start is a session that does not work.
+    if grep -E '^user manager: .*(dependency failed: |\}: (Failed|Dependency)$)' <<<"$OUT"; then
+      fail "droidc's user manager could not start all of the session's units"
+    fi
+    grep '^{' "$WORK/compositor.log" \
+      | jq -es --argjson commits "$commits" 'any(.[]; (.commits // 0) > $commits and .frame != null and .frame.width == 1080 and .frame.height == 2340 and .frame.sampled_colors > 16)' >/dev/null \
+      || fail "the session drew no desktop under droidc's user manager"
+    echo "Session drew: $(grep '^{' "$WORK/compositor.log" | jq -c 'select(.frame) | .frame' | tail -n 1)"
+  fi
   ;;
 esac
 
