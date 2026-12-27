@@ -17,6 +17,9 @@ ARG RELEASE=forky
 # "@sha256:..." to pin the base, or empty to follow the tag. CI passes the
 # digest from images.toml.
 ARG BASE_DIGEST=
+# Declared here as well as in the image's stage: it also picks the stage with
+# the image's own packages.
+ARG IMAGE_NAME=monk
 
 FROM scratch AS ctx
 COPY debian /debian
@@ -50,11 +53,27 @@ RUN --mount=type=bind,from=bootc-ctx,source=/,target=/ctx \
 RUN --mount=type=bind,from=bootc-ctx,source=/,target=/ctx \
     /ctx/bootc/build.sh build
 
+# --- packages an image builds for itself ---------------------------------------
+# Weddell's qtmir, patched (build_files/weddell/qtmir/).
+FROM ${BASE_IMAGE}:${RELEASE}${BASE_DIGEST} AS qtmir-build
+ARG RELEASE
+ARG APT_SNAPSHOT=""
+RUN --mount=type=bind,from=ctx,source=/,target=/ctx \
+    RELEASE="${RELEASE}" APT_SNAPSHOT="${APT_SNAPSHOT}" /ctx/debian/apt-source.sh src && \
+    /ctx/images/weddell/qtmir/build.sh
+
+# One stage per image, named packages-<image>, so that only the image being
+# built builds its packages: Monk has none.
+FROM scratch AS packages-monk
+FROM scratch AS packages-weddell
+COPY --from=qtmir-build /out /qtmir
+FROM packages-${IMAGE_NAME} AS packages
+
 # --- the image ---------------------------------------------------------------
 FROM ${BASE_IMAGE}:${RELEASE}${BASE_DIGEST} AS bootc
 
 ARG RELEASE
-ARG IMAGE_NAME=monk
+ARG IMAGE_NAME
 ARG IMAGE_PRETTY_NAME=Monk
 ARG IMAGE_VERSION=""
 # A snapshot.debian.org timestamp (20261203T000000Z) to install from instead
@@ -65,6 +84,7 @@ ARG APT_SNAPSHOT=""
 # never becomes a layer.
 RUN --mount=type=bind,from=ctx,source=/,target=/ctx \
     --mount=type=bind,from=bootc-build,source=/src,target=/src,rw \
+    --mount=type=bind,from=packages,source=/,target=/pkgs \
     --mount=type=tmpfs,dst=/tmp \
     --mount=type=tmpfs,dst=/boot \
     IMAGE_NAME="${IMAGE_NAME}" IMAGE_PRETTY_NAME="${IMAGE_PRETTY_NAME}" \
@@ -82,14 +102,6 @@ LABEL containers.bootc=1 ostree.bootable=1
 RUN bootc container lint
 
 # --- <image>:<release>-droidc, for Selkie on Android --------------------------
-# Weddell's qtmir, patched to follow a window that changes size.
-FROM ${BASE_IMAGE}:${RELEASE}${BASE_DIGEST} AS qtmir-build
-ARG RELEASE
-ARG APT_SNAPSHOT=""
-RUN --mount=type=bind,from=ctx,source=/,target=/ctx \
-    RELEASE="${RELEASE}" APT_SNAPSHOT="${APT_SNAPSHOT}" /ctx/debian/apt-source.sh src && \
-    /ctx/images/weddell/qtmir/build.sh
-
 # The same build without a kernel or bootc, so nothing needs stripping after.
 FROM ${BASE_IMAGE}:${RELEASE}${BASE_DIGEST} AS droidc
 ARG RELEASE
@@ -98,7 +110,7 @@ ARG IMAGE_PRETTY_NAME
 ARG IMAGE_VERSION=""
 ARG APT_SNAPSHOT=""
 RUN --mount=type=bind,from=droidc-ctx,source=/,target=/ctx \
-    --mount=type=bind,from=qtmir-build,source=/out,target=/qtmir \
+    --mount=type=bind,from=packages,source=/,target=/pkgs \
     --mount=type=tmpfs,dst=/tmp \
     IMAGE_NAME="${IMAGE_NAME}" IMAGE_PRETTY_NAME="${IMAGE_PRETTY_NAME}" IMAGE_PLATFORM=droidc \
     RELEASE="${RELEASE}" IMAGE_VERSION="${IMAGE_VERSION}" APT_SNAPSHOT="${APT_SNAPSHOT}" \

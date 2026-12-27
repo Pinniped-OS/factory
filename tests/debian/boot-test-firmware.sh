@@ -19,6 +19,13 @@ cat > "${work}/qemu" <<'FAKE'
 printf '%s\n' "$@" > "${FAKE_ARGS}"
 log=
 for a in "$@"; do [[ "${a}" == file:* && -z "${log}" ]] && log="${a#file:}"; done
+# With a QMP socket asked for, answer screendump with FAKE_SCREEN's frame.
+for a in "$@"; do
+    if [[ "${a}" == unix:*qmp.sock,* ]]; then
+        sock="${a#unix:}"
+        python3 "${FAKE_QMP}" serve "${sock%%,*}" "${FAKE_SCREEN:-console}" &
+    fi
+done
 if printf '%s\n' "$@" | grep -qx -- -bios; then
     printf 'U-Boot 2025.10\nScanning bootdev virtio-blk#31.bootdev:\n' >> "${log}"
     vendor='Das U-Boot'
@@ -42,7 +49,9 @@ LOG
     panic) printf '[    3.0] Kernel panic - not syncing: VFS\n' >> "${log}" ;;
     nothing) printf 'No more bootdevs\nUEFI Interactive Shell v2.2\n' >> "${log}" ;;
 esac
-exec sleep 60
+sleep 60 &
+trap 'kill $(jobs -p) 2>/dev/null' EXIT TERM
+wait
 FAKE
 chmod +x "${work}/qemu"
 
@@ -57,7 +66,7 @@ run() {
     local name="$1" expect="$2" want="$3" status=0
     shift 3
     rm -f "${work}/args"
-    env QEMU="${work}/qemu" FAKE_ARGS="${work}/args" POLL=0.2 BOOT_TIMEOUT=20 ARCH=armhf \
+    env QEMU="${work}/qemu" FAKE_ARGS="${work}/args" FAKE_QMP="${here}/test_screen.py" POLL=0.2 BOOT_TIMEOUT=20 ARCH=armhf \
         AAVMF_CODE="${work}/CODE.fd" AAVMF_VARS="${work}/VARS.fd" UBOOT_BIN="${work}/u-boot.bin" \
         EFI_CODE="${work}/CODE.fd" EFI_VARS="${work}/VARS.fd" \
         "$@" bash "${here}/boot-test.sh" "${work}/disk.raw" "${work}/boot.log" > "${work}/out" 2>&1 || status=$?
@@ -115,6 +124,31 @@ run "a graphical image passes once its login screen starts" pass pflash \
 run "a graphical image without its login screen fails" fail pflash \
     PRETTY_NAME=Weddell FAKE_NAME=Weddell WANT_UNIT=lightdm.service BOOT_TIMEOUT=3
 grep -q "lightdm.service didn't start" "${work}/out" || { echo "FAIL: no login screen failure message"; failures=$((failures + 1)); }
+
+# WANT_FRAME: the login screen must draw, on a display the machine is given.
+weddell=(PRETTY_NAME=Weddell FAKE_NAME=Weddell WANT_UNIT=lightdm.service FAKE_UNIT=lightdm.service ARCH=arm64 FAKE_FLAVOUR=arm64 HAVE_KVM=1)
+run "a login screen that drew passes" pass pflash "${weddell[@]}" WANT_FRAME=1 FAKE_SCREEN=desktop
+grep -qx 'virtio-gpu-pci' "${work}/args" || { echo "FAIL: WANT_FRAME gives the machine no display"; failures=$((failures + 1)); }
+grep -q 'colours sampled' "${work}/out" || { echo "FAIL: no report of what the screen shows"; failures=$((failures + 1)); }
+[[ -s "${work}/boot.ppm" ]] || { echo "FAIL: the frame isn't kept beside the log"; failures=$((failures + 1)); }
+# The diagnostic unit reaches systemd as SMBIOS credentials, and is a unit systemd can parse a command from.
+unit="$(sed -n 's/^type=11,value=io\.systemd\.credential\.binary:systemd\.extra-unit\.boot-test-diag\.service=//p' "${work}/args" | base64 -d)"
+grep -qx 'ExecStart=/bin/sh /run/credentials/@system/boot-test-diag.sh' <<<"${unit}" || { echo "FAIL: WANT_FRAME passes no diagnostic unit"; failures=$((failures + 1)); }
+sed -n 's/^type=11,value=io\.systemd\.credential\.binary:boot-test-diag\.sh=//p' "${work}/args" | base64 -d > "${work}/diag.sh"
+sh -n "${work}/diag.sh" && grep -q '== boot-test: end ==' "${work}/diag.sh" || { echo "FAIL: the diagnostic script isn't a shell script that ends its report"; failures=$((failures + 1)); }
+sed -n 's/^type=11,value=io\.systemd\.credential\.binary:systemd\.unit-dropin\.graphical\.target=//p' "${work}/args" | base64 -d |
+    grep -qx 'Wants=boot-test-diag.service' || { echo "FAIL: nothing starts the diagnostic unit"; failures=$((failures + 1)); }
+run "a screen still on the text console fails" fail pflash "${weddell[@]}" WANT_FRAME=1 FAKE_SCREEN=console BOOT_TIMEOUT=3
+grep -q 'The login screen drew nothing' "${work}/out" || { echo "FAIL: no failure message for an empty screen"; failures=$((failures + 1)); }
+run "a display that can't be read fails" fail pflash "${weddell[@]}" WANT_FRAME=1 FAKE_SCREEN=refuse BOOT_TIMEOUT=3
+# Without KVM the screen isn't checked, and the test says so.
+run "WANT_FRAME without KVM passes on the login screen's unit alone" pass pflash "${weddell[@]}" WANT_FRAME=1 FAKE_SCREEN=console HAVE_KVM=0
+grep -q 'No KVM: not checking the screen' "${work}/out" || { echo "FAIL: no notice that the screen wasn't checked"; failures=$((failures + 1)); }
+if grep -q 'virtio-gpu' "${work}/args"; then echo "FAIL: a display device for a screen that isn't checked"; failures=$((failures + 1)); fi
+run "without WANT_FRAME the machine has no display device" pass pflash "${weddell[@]}"
+if grep -q 'virtio-gpu' "${work}/args"; then echo "FAIL: a display device without WANT_FRAME"; failures=$((failures + 1)); fi
+if grep -q 'smbios' "${work}/args"; then echo "FAIL: a diagnostic unit without WANT_FRAME"; failures=$((failures + 1)); fi
+run "WANT_FRAME on armhf fails" fail none WANT_FRAME=1
 run "an unknown ARCH fails" fail none ARCH=riscv64
 
 if ((failures)); then

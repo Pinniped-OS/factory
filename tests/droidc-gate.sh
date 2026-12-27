@@ -373,6 +373,8 @@ getent hosts formulae.brew.sh >/dev/null || P "DNS doesn't resolve formulae.brew
 
 if command -v brew >/dev/null; then
   brew --version | head -n1
+  # brew downloads with curl and can't install its own without one.
+  curl --version >/dev/null 2>&1 || P "curl doesn't run, so brew can't download anything"
   prefix=$(brew --prefix)
   mkdir -p "$prefix/var/homebrew/locks" 2>/dev/null || P "brew can't write $prefix/var/homebrew"
   ro=$(find "$prefix" ! -type l ! -perm -u+w -print -quit 2>/dev/null)
