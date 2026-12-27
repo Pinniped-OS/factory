@@ -39,25 +39,29 @@ without Android's patches.
 
 ## 1. Build the Android half
 
-On the builder, in a checkout of `Pinniped-OS/aosp`
+On the builder, a machine with Docker and about 500 GB of disk, in a
+checkout of `Pinniped-OS/aosp`
 ([what the builder needs](https://github.com/Pinniped-OS/aosp/blob/main/docs/builder.md)):
 
 ```sh
-scripts/sync.sh /srv/aosp
-scripts/build.sh /srv/aosp x86_64 userdebug
-scripts/export-root.sh /srv/aosp x86_64 localhost/steller a17
+docker buildx build -f Containerfile --target android -t localhost/steller:a17 .
+docker buildx build -f Containerfile --target base -t localhost/steller-base:a17 .
+docker buildx build -f Containerfile --target hardware -t localhost/steller-hardware:a17 .
 ```
 
-`userdebug`, not `user`: the image's policy for bootc uses `su`'s domain,
+The first runs the build, hours long; the other two are further exports of
+it. AOSP's checkout and build output stay in a cache on the builder, so
+the next build does only what changed.
+
+The build is `userdebug`, its default, and not `user`: the image's policy for bootc uses `su`'s domain,
 and a first boot wants a root shell and a permissive switch.
 
-The result is three images in the builder's Docker, each partition a layer
-of its own: `localhost/steller:a17` and its two halves,
-`localhost/steller-base:a17` (system, system_ext, product) and
-`localhost/steller-hardware:a17` (vendor).
+Each partition is a layer of its own in these: `localhost/steller:a17` is
+all of Android, and the other two are its halves, the base (system,
+system_ext, product) and the hardware half (vendor).
 
 **A smaller build.** The base half is generic AOSP, and AOSP's CI publishes
-one. `STELLER_ONLY=hardware scripts/build.sh …` builds only the vendor
+one. `--build-arg ONLY=hardware --target hardware` builds only the vendor
 partition, and step 2 then takes the base from CI
 (`android="$(spikes/android/import-cuttlefish.sh)"`, then
 `ANDROID=localhost/aosp-cf-base:<tag>` and
@@ -67,7 +71,7 @@ price is the base's own choices: Cuttlefish's is a phone's, not the
 tablet's that `device.mk` asks for.
 
 The images are in the builder's Docker. To assemble on another
-machine, `docker save` it there and `docker load` it here.
+machine, `docker save` them there and `docker load` them here.
 
 ## 2. Assemble the image
 
