@@ -237,9 +237,28 @@ case "${XDG_CURRENT_DESKTOP:-}" in
   Asteroid) shell=asteroid-launch ;; # pgrep sees 15 characters of asteroid-launcher
   *) echo "wrong desktop identity: ${XDG_CURRENT_DESKTOP:-unset}"; exit 1 ;;
 esac
+# Lomiri keeps its per-user settings in AccountsService, which droidc's system
+# bus doesn't start: the image's session has to (factory#179).
+accounts_probe() {
+  call() { gdbus call --system --timeout 10 --dest org.freedesktop.Accounts "$@" 2>&1; }
+  user=$(call --object-path /org/freedesktop/Accounts --method org.freedesktop.Accounts.FindUserById "$(id -u)") \
+    || { echo "accounts: no user: $user"; return; }
+  path=$(printf '%s' "$user" | sed -n "s/.*objectpath '\([^']*\)'.*/\1/p")
+  [ -n "$path" ] || { echo "accounts: no user: $user"; return; }
+  for iface in org.freedesktop.Accounts.User com.lomiri.shell.AccountsService; do
+    out=$(call --object-path "$path" --method org.freedesktop.DBus.Properties.GetAll "$iface") \
+      || { echo "accounts: no $iface: $out"; return; }
+    echo "accounts $iface: $(printf '%s' "$out" | cut -c1-300)"
+  done
+  # Saving a choice, as the wizard does. Reported, not required: root owns
+  # the daemon's /var/lib here, where in Selkie the app's user owns the guest.
+  echo "accounts SetLanguage: $(call --object-path "$path" --method org.freedesktop.Accounts.User.SetLanguage en_US.UTF-8 | cut -c1-200)"
+  echo "accounts: $path"
+}
 for i in $(seq 120); do
   if pgrep -x "$shell" >/dev/null; then
     sleep 20
+    [ "$shell" != lomiri ] || accounts_probe
     pgrep -x "$shell" >/dev/null && { printf '\nshell up: %s\n' "$shell"; exit 0; }
     echo "$shell exited"; exit 1
   fi
@@ -309,6 +328,13 @@ GUEST
     echo "::warning::droidc gate ($REF): $unit crashed during the session"
   done < <(grep -oE 'systemd \[[^]]*\]: [A-Za-z0-9@_.-]+\.service: Main process exited, code=dumped' <<<"$OUT" \
     | grep -oE '[A-Za-z0-9@_.-]+\.service' | sort -u)
+  # Lomiri's wizard and settings save through AccountsService, which the
+  # image's session starts itself under droidc.
+  if [[ "$shell_unit" == lomiri.service ]]; then
+    grep -E '^accounts( |:)' <<<"$OUT" || true
+    grep -q '^accounts: /org/freedesktop/Accounts/User' <<<"$OUT" \
+      || fail "AccountsService doesn't answer for the guest's user on the system bus"
+  fi
   # A desktop is more than a flat colour, and fills the phone's screen.
   grep '^{' "$WORK/compositor.log" \
     | jq -es 'any(.[]; .frame != null and .frame.width == 1080 and .frame.height == 2340 and .frame.sampled_colors > 16)' >/dev/null \
