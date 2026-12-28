@@ -13,7 +13,7 @@
 #            none        no graphical session (Monk)
 #            screencast  headless compositor shown through droidc's bridge (Harbor)
 #            wayland     nested in Selkie's compositor (Hooded, Harp, Ringed, Elephant,
-#                        Weddell)
+#                        Leopard, Weddell)
 #
 # Env: GATE_UNSIGNED=1 passes --insecure-allow-unsigned (images in a local
 # registry before signing). GATE_WORK picks the work directory.
@@ -234,6 +234,7 @@ case "${XDG_CURRENT_DESKTOP:-}" in
   Phosh:GNOME) shell=phosh ;;
   KDE) shell=plasmashell ;;
   Lomiri) shell=lomiri ;;
+  gamescope) shell=gamescope-wl ;;
   Asteroid) shell=asteroid-launch ;; # pgrep sees 15 characters of asteroid-launcher
   *) echo "wrong desktop identity: ${XDG_CURRENT_DESKTOP:-unset}"; exit 1 ;;
 esac
@@ -272,7 +273,8 @@ if command -v phosh-session >/dev/null; then
 fi
 # CI has no journal to read later: print what reaches droidc's journal
 # stand-in and the units' own output.
-WAYLAND_DISPLAY=wayland-host WLR_RENDERER=pixman DROIDC_JOURNAL=stderr DROIDC_SYSTEMD_STDIO=inherit \
+# Leopard's session draws a cube in place of Steam, which would fetch itself from Valve.
+WAYLAND_DISPLAY=wayland-host WLR_RENDERER=pixman PINNIPED_GAMESCOPE_CLIENT=vkcube DROIDC_JOURNAL=stderr DROIDC_SYSTEMD_STDIO=inherit \
   timeout 300 droidc supervise --session --systemd auto -- /bin/bash /home/gate/.gate-wait
 rc=$?
 # On a line of its own: a journal line cut off without a newline would otherwise run into it.
