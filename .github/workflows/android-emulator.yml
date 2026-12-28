@@ -1,0 +1,97 @@
+name: Android emulator (Selkie's phone app)
+
+# Installs a -droidc image in Selkie's app on an Android phone emulator, the
+# way a person would, opens the image's desktop and keeps what the phone
+# showed. The droidc gate runs the same session against Selkie's compositor on
+# Linux; this runs it in the app, under Android's kernel rules and proot. The
+# emulator is x86_64, phones are aarch64.
+#
+# Report-only. It runs when its own files change and on request; nothing
+# publishes or merges on its result.
+
+on:
+  push:
+    branches: [claude/quirky-keller-8awtb5]
+  workflow_dispatch:
+    inputs:
+      image:
+        description: Image to install, by its address
+        default: ghcr.io/pinniped-os/caspian:45-droidc
+
+permissions:
+  contents: read
+
+concurrency:
+  group: android-emulator-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  emulator:
+    name: Install and open an image on Android (API 34)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    env:
+      IMAGE: ${{ inputs.image || 'ghcr.io/pinniped-os/caspian:45-droidc' }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      # Selkie's rolling build of main: arm64-v8a and x86_64 in one app.
+      - name: Download Selkie
+        run: |
+          mkdir -p apk
+          base=https://github.com/droidc-dev/Selkie/releases/download/latest
+          curl -fsSL --retry 5 --retry-all-errors -o apk/selkie-latest.apk "${base}/selkie-latest.apk"
+          curl -fsSL --retry 5 --retry-all-errors -o apk/SHA256SUMS "${base}/SHA256SUMS"
+          curl -fsSL --retry 5 --retry-all-errors -o apk/DROIDC_COMMIT.txt "${base}/DROIDC_COMMIT.txt"
+          (cd apk && grep ' \*\?selkie-latest.apk$' SHA256SUMS | sha256sum -c -)
+          echo "droidc: $(cat apk/DROIDC_COMMIT.txt)"
+
+      - run: python3 -m pip install --user --break-system-packages pillow
+
+      # The image, unpacked, and the emulator's disk need more than a runner has free.
+      - name: Make room
+        run: sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL; df -h /
+
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+
+      - name: Install and open the image
+        uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2
+        with:
+          api-level: 34
+          target: google_apis
+          arch: x86_64
+          profile: pixel_6
+          cores: 4
+          ram-size: 6144M
+          heap-size: 512M
+          disk-size: 32G
+          force-avd-creation: false
+          # -cpu host: Fedora images need x86-64-v3, which the emulator's default CPU lacks.
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none -qemu -cpu host
+          disable-animations: true
+          script: bash tests/android/emulator.sh apk/selkie-latest.apk "$IMAGE" out
+
+      - name: Summary
+        if: always()
+        env:
+          OUTCOME: ${{ job.status }}
+        run: |
+          {
+            echo "### ${IMAGE} in Selkie on Android: ${OUTCOME}"
+            echo
+            echo "Selkie from its \`latest\` release, droidc $(cat apk/DROIDC_COMMIT.txt 2>/dev/null)."
+            echo "Screenshots and the log are in the \`android-emulator\` artifact."
+          } >> "${GITHUB_STEP_SUMMARY}"
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: always()
+        with:
+          name: android-emulator
+          path: out
+          retention-days: 14
