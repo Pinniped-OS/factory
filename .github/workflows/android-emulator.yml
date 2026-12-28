@@ -27,11 +27,16 @@ concurrency:
 
 jobs:
   emulator:
-    name: Install and open an image on Android (API 34)
+    name: ${{ matrix.image }} on Android (API 34)
     runs-on: ubuntu-24.04
     timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        # Hooded, which people run on phones, beside Caspian: what fails on both is not Caspian's.
+        image: ${{ inputs.image && fromJSON(format('["{0}"]', inputs.image)) || fromJSON('["ghcr.io/pinniped-os/caspian:45-droidc", "ghcr.io/pinniped-os/hooded:45-droidc"]') }}
     env:
-      IMAGE: ${{ inputs.image || 'ghcr.io/pinniped-os/caspian:45-droidc' }}
+      IMAGE: ${{ matrix.image }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
@@ -92,6 +97,6 @@ jobs:
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: always()
         with:
-          name: android-emulator
+          name: android-emulator-${{ strategy.job-index }}
           path: out
           retention-days: 14

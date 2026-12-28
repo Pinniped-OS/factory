@@ -105,19 +105,26 @@ finish() {
   local f
   for f in installed desktop desktop-later; do [[ ! -s "$OUT/$f.png" ]] || print_shot "$f"; done
   adb root >/dev/null 2>&1 && adb wait-for-device
-  for f in desktop droidc user-services; do
+  for f in desktop user-services; do
     adb shell cat "/data/data/$PKG/cache/$f.log" >"$OUT/$f.log" 2>&1
   done
   # Whatever else the guest's services wrote.
   adb shell "find /data/data/$PKG/files /data/data/$PKG/cache -name '*.log' -size +0 -mmin -60 2>/dev/null" | tr -d '\r' >"$OUT/logs.txt"
+  # The guest's journal (its user units), read with this machine's journalctl.
+  local j n=0
+  for j in $(adb shell "find /data/data/$PKG/files -name '*.journal*' 2>/dev/null" | tr -d '\r'); do
+    n=$((n + 1)); adb pull "$j" "$OUT/guest-$n.journal" >/dev/null 2>&1
+    journalctl --no-pager -o short-precise --file "$OUT/guest-$n.journal" >>"$OUT/journal.log" 2>&1
+  done
   adb shell ps -A -o PID,ARGS >"$OUT/processes.txt" 2>&1
   kill "$LOGCAT" 2>/dev/null
   if grep -q "AndroidRuntime: Process: $PKG" "$OUT/logcat.txt"; then
     fail "Selkie crashed:"
     grep -A20 "AndroidRuntime: Process: $PKG" "$OUT/logcat.txt" | head -60
   fi
+  grep -E '^(warn|note): ' "$OUT/user-services.log"
   if [[ "$rc" != 0 ]]; then
-    for f in desktop user-services droidc; do
+    for f in desktop user-services journal; do
       echo "::group::$f.log (last 400 lines)"; tail -400 "$OUT/$f.log" | cut -c1-400; echo "::endgroup::"
     done
     echo "::group::logs in the app"; cat "$OUT/logs.txt"; echo "::endgroup::"
