@@ -334,7 +334,7 @@ diagnose() {
   # the journal too, so the compositor's own lines are in the keeper's log
   # (DROIDC_JOURNAL=stderr), far above its tail.
   echo "== the session compositor's own log (from the keeper's journal)"
-  grep -aE '^journal: (phoc|gnome-shell|mutter|phosh|kwin_wayland|plasmashell|lomiri|asteroid-launcher): ' "$WORK/keeper.log" 2>/dev/null |
+  grep -aE '^journal: (phoc|gnome-shell|mutter|phosh|kwin_wayland|plasmashell|lomiri|asteroid-launcher|gamescope|gamescope-wl): ' "$WORK/keeper.log" 2>/dev/null |
     grep -avE 'keybinding|dconf-DEBUG|Remote wayland global' | cut -c1-240 | tail -n 80 || true
   tail_log keeper 120
 }
@@ -451,6 +451,13 @@ harp-droidc | ringed-droidc | elephant-droidc)
 weddell-droidc)
   SHELL_PROC=lomiri DESKTOP=Lomiri
   APPS=(lomiri-calculator-app.desktop lomiri-clock-app.desktop lomiri-calendar-app.desktop lomiri-terminal-app.desktop) ;;
+leopard-droidc)
+  # gamescope's process is gamescope-wl. Leopard is game mode: gamescope runs
+  # one client, Steam, which would fetch itself from Valve, so the gate has it
+  # draw with vkcube instead and opens no apps.
+  SHELL_PROC=gamescope-wl SHELL_BIN=gamescope DESKTOP=gamescope
+  APPS=()
+  SESSION_CLIENT=(PINNIPED_GAMESCOPE_CLIENT=vkcube) ;;
 baikal-droidc)
   # pgrep sees 15 characters of a process's name: asteroid-launch(er).
   SHELL_PROC=asteroid-launch SHELL_BIN=asteroid-launcher DESKTOP=Asteroid
@@ -459,6 +466,7 @@ baikal-droidc)
 *) fatal "the gate doesn't know $IMAGE's desktop" ;;
 esac
 SHELL_BIN=${SHELL_BIN:-$SHELL_PROC}
+[[ -v SESSION_CLIENT ]] || SESSION_CLIENT=()
 # The screen of the image's first device, as Selkie sizes a session there
 # (sides rounded down to 12, except a phone's nested shell), and Android's
 # density on it (DisplayScale.of) for apps on their own.
@@ -597,7 +605,7 @@ CANDIDATES=("${CANDIDATES[@]:0:3}")
 # where the desktop's own apps need it (Lomiri's), the first others that don't.
 ALONE=$(printf '%s\n' "${CANDIDATES[@]}" | jq -s '[.[] | select(.alone)] | length')
 if [[ ${#APPS[@]} -eq 0 ]]; then
-  echo "Selkie opens no apps on their own on a $FIRST_DEVICE"
+  echo "no apps to open on their own for $IMAGE"
 elif [[ "$ALONE" -lt 2 ]]; then
   mapfile -t ALL < <(jq -r '.apps[].id' "$WORK/apps.json")
   while IFS= read -r c; do
@@ -769,7 +777,7 @@ SESSION_FROM=$(wc -l <"$WORK/keeper.log")
 # Session mode. (Selkie gives a phone shell its phone mode, with the screen's
 # dpi, which the Linux build doesn't take.)
 comp_start session
-gbg session "${DIAG[@]}" "${SESSION_DEFAULTS[@]}" "${JOIN[@]}" WAYLAND_DISPLAY=wayland-0 "${SESSION_DEBUG[@]}" "${SCREEN_ENV[@]}" \
+gbg session "${DIAG[@]}" "${SESSION_DEFAULTS[@]}" "${JOIN[@]}" WAYLAND_DISPLAY=wayland-0 "${SESSION_DEBUG[@]}" "${SCREEN_ENV[@]}" "${SESSION_CLIENT[@]}" \
   /usr/bin/droidc supervise --session --systemd auto --session-id "$SID" --width "$W" --height "$H" --scale 1
 # Wait for a window that shows something. Note when the window came and went
 # and keep the last frame, so a failure says which of the three it was: no

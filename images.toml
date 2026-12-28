@@ -211,6 +211,19 @@ description = "Pinniped OS Elephant (Plasma Bigscreen) tuned for droidc and Selk
 session = "wayland"
 arches = ["aarch64", "x86_64"]
 
+# Game mode is an experiment under Selkie: gamescope nests in Selkie's
+# compositor and draws on the CPU, and Steam's own interface has not stayed up
+# on a device yet (docs/droidc.md). Experimental, so Selkie offers it only when
+# asked.
+[images.leopard-droidc]
+repo = "leopard"
+platform = "droidc"
+pretty_name = "Leopard"
+description = "Pinniped OS Leopard (Steam game mode on gamescope) tuned for droidc and Selkie on Android TV and handhelds"
+session = "wayland"
+arches = ["aarch64", "x86_64"]
+experimental = true
+
 # Monk on Debian for Selkie: the terminal image for a device Fedora has no
 # build for. 32-bit ARM (most Wear OS watches) is why it exists, and joins
 # these arches once the droidc gate can run an armhf guest (factory#300).

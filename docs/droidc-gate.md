@@ -47,7 +47,8 @@ the guest's logs, the screenshots (`*.png`) and what droidc listed
    (Lomiri's all need it), the first other apps that do are tried too. droidc
    must list each as available, and at least two must open on their own with
    an icon, open a window, and show a frame that isn't blank. Baikal skips
-   this step: Selkie's watch app has no Apps tab.
+   this step, as Selkie's watch app has no Apps tab, and so does Leopard,
+   whose game mode runs one client in gamescope.
    Before them, xdg-desktop-portal must answer on the session bus, and no app
    may give up on a portal call as it starts: GTK waits 25 seconds for each
    one, so an unanswered portal makes every app slow to open. When an app or
@@ -58,8 +59,10 @@ the guest's logs, the screenshots (`*.png`) and what droidc listed
 7. **The session Selkie starts** on the image's first recommended device
    (`supervise --session --session-id … --width … --height … --scale 1`):
    Harbor's and Ribbon's GNOME through droidc's screencast bridge; Hooded's
-   Phosh, Harp's, Ringed's and Elephant's Plasma, Weddell's Lomiri and
-   Baikal's AsteroidOS launcher nested in Selkie's compositor. It must show a frame that isn't blank, keep its
+   Phosh, Harp's, Ringed's and Elephant's Plasma, Weddell's Lomiri,
+   Leopard's gamescope (drawing vkcube in place of Steam, which would fetch
+   itself from Valve) and Baikal's AsteroidOS launcher nested in Selkie's
+   compositor. It must show a frame that isn't blank, keep its
    shell running with the desktop's own `XDG_CURRENT_DESKTOP`, and show each
    app launched in it the way the shell's launcher does: a D-Bus `Activate`
    call for apps that are DBusActivatable, `gio launch` on the session's own
