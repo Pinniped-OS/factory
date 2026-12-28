@@ -74,3 +74,29 @@ PY
 mkdir -p /etc/systemd/user
 ln -sf /dev/null /etc/systemd/user/lomiri-polkit-agent.service
 test -f /usr/lib/systemd/user/lomiri-polkit-agent.service
+
+# droidc's system bus starts none of the image's system services: there is no
+# root and no system manager for them. Lomiri keeps its per-user settings in
+# AccountsService, and the first-run wizard saves the language and the lock
+# choice through it, so the session starts the daemon itself, as the guest's
+# one user. droidc's bus lets that user own any name, and droidc answers the
+# daemon's polkit checks.
+test -x /usr/libexec/accounts-daemon
+command -v gdbus
+test -f /usr/lib/systemd/user/lomiri.service
+cat > /usr/lib/systemd/user/pinniped-accounts.service <<'UNIT'
+[Unit]
+Description=AccountsService for the Lomiri session under droidc
+
+[Service]
+ExecStart=/usr/libexec/accounts-daemon
+ExecStartPost=/usr/bin/gdbus wait --system --timeout 30 org.freedesktop.Accounts
+Restart=on-failure
+RestartSec=2
+UNIT
+mkdir -p /etc/systemd/user/lomiri.service.d
+cat > /etc/systemd/user/lomiri.service.d/10-pinniped-accounts.conf <<'CONF'
+[Unit]
+Wants=pinniped-accounts.service
+After=pinniped-accounts.service
+CONF

@@ -830,6 +830,31 @@ shot session || problem "the session showed no frame"
 if blank session; then problem "the session's screen went blank ($(cat "$WORK/session.json"))"; fi
 alive session || { tail_log session 150; unit_checks; fatal "the $SID session exited after its first frame"; }
 phosh_checks
+# Lomiri keeps its per-user settings, and its wizard saves its choices, in
+# AccountsService, which droidc's system bus doesn't start: the image's
+# session has to (factory#179). Asked as the guest's user, as Lomiri asks.
+if [[ "$SHELL_PROC" == lomiri ]]; then
+  section "AccountsService on the system bus, for Lomiri"
+  # shellcheck disable=SC2016
+  ACCOUNTS=$(gx /bin/sh -c '
+call() { gdbus call --system --timeout 10 --dest org.freedesktop.Accounts "$@" 2>&1; }
+user=$(call --object-path /org/freedesktop/Accounts --method org.freedesktop.Accounts.FindUserById "$(id -u)") \
+  || { echo "accounts: no user: $user"; exit 0; }
+path=$(printf "%s" "$user" | sed -n "s/.*objectpath .\([^ ]*\)..*/\1/p" | tr -d "\047,)")
+[ -n "$path" ] || { echo "accounts: no user: $user"; exit 0; }
+for iface in org.freedesktop.Accounts.User com.lomiri.shell.AccountsService; do
+  out=$(call --object-path "$path" --method org.freedesktop.DBus.Properties.GetAll "$iface") \
+    || { echo "accounts: no $iface: $out"; exit 0; }
+  echo "accounts $iface: $(printf "%s" "$out" | cut -c1-300)"
+done
+# Saving a choice, as the wizard does: reported, not required (root owns the
+# daemon'"'"'s /var/lib here, where in Selkie the app'"'"'s user owns the guest).
+echo "accounts SetLanguage: $(call --object-path "$path" --method org.freedesktop.Accounts.User.SetLanguage en_US.UTF-8 | cut -c1-200)"
+echo "accounts: $path"' 2>&1) || true
+  grep -E '^accounts( |:)' <<<"$ACCOUNTS" || echo "$ACCOUNTS" | tail -n 5
+  grep -q '^accounts: /org/freedesktop/Accounts/User' <<<"$ACCOUNTS" ||
+    problem "AccountsService doesn't answer for Selkie's user on the system bus, so Lomiri can't keep its settings (factory#179)"
+fi
 
 # The session's own compositor socket, for its apps: a Wayland server's socket
 # has a .lock beside it (wayland-1 for phoc and KWin, lomiri-0 for Lomiri).
