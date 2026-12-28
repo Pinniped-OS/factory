@@ -873,6 +873,7 @@ SOCK=
 for lock in "$RUNTIME"/*.lock; do
   s=${lock%.lock}
   [[ "$(basename "$s")" == wayland-0 ]] && continue
+  [[ "$s" == *-ei ]] && continue # gamescope's libei socket, for input emulation
   [[ -S "$s" && ( -z "$SOCK" || "$s" -nt "$RUNTIME/$SOCK" ) ]] && SOCK=$(basename "$s")
 done
 [[ -n "$SOCK" ]] || problem "the session made no Wayland socket of its own"
