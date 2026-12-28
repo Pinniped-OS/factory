@@ -250,6 +250,18 @@ arches = ["aarch64", "x86_64"]
 apt_snapshot = "20261203T000000Z"
 experimental = true
 
+# The session is the webOS services and the shell as user units, the shell's
+# compositor a window in Selkie's (docs/droidc.md).
+[images.caspian-droidc]
+repo = "caspian"
+platform = "droidc"
+pretty_name = "Caspian"
+description = "Pinniped OS Caspian (LuneOS card shell) tuned for droidc and Selkie on Android phones and tablets"
+session = "wayland"
+arches = ["aarch64", "x86_64"]
+packages = true
+experimental = true
+
 # Baikal, the watch image: AsteroidOS's shell on Debian, for Selkie on Wear
 # OS (factory#398). There is no bootable Baikal yet, so it has no entry of
 # its own to take form factors from. 32-bit ARM, which most watches are,

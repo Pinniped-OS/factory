@@ -234,7 +234,11 @@ if [[ "${IMAGE_NAME}" == caspian ]]; then
     [[ "$(matchpathcon -n /run/connman/resolv.conf)" == *:net_conf_t:* ]] \
         || fail "/run/connman/resolv.conf is not labelled net_conf_t: confined services lose DNS under SELinux"
     sessions=$(find /usr/share/wayland-sessions /usr/share/xsessions -name '*.desktop' 2>/dev/null || true)
-    [[ -z "${sessions}" ]] || fail "Caspian has no login screen, but sessions are installed: ${sessions}"
+    # Under droidc the session is the overlay's entry, started by Selkie.
+    expected=
+    [[ "${IMAGE_PLATFORM:-}" != droidc ]] || expected=/usr/share/wayland-sessions/caspian.desktop
+    [[ "${sessions}" == "${expected}" ]] \
+        || fail "Caspian has no login screen, but sessions are installed: ${sessions}"
 fi
 
 echo "Image checks passed"

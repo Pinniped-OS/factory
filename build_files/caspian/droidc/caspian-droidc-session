@@ -1,0 +1,52 @@
+#!/bin/sh
+# Caspian's session under droidc: the webOS services and the card shell as
+# user units, the shell drawing in Selkie's compositor.
+#
+# Usage: caspian-droidc-session WIDTH HEIGHT SCALE
+#   the size of Selkie's window in pixels and Android's display scale
+#   (droidc's {width}, {height} and {scale})
+set -eu
+
+width=${1:?width}
+height=${2:?height}
+# The shell lays itself out in grid units, 8 pixels at scale 1.
+grid_unit=$(awk -v s="${3:-1}" 'BEGIN { g = int(8 * s + 0.5); print (g < 8 ? 8 : g) }')
+
+# The host's display: a name in XDG_RUNTIME_DIR, or a path.
+host=${WAYLAND_DISPLAY:-wayland-0}
+case "${host}" in
+    /*) ;;
+    *) host="${XDG_RUNTIME_DIR}/${host}" ;;
+esac
+
+# What the session's units read, through caspian-env: the compositor's
+# (surface-manager-daemon.service and /etc/surface-manager.d/product.env),
+# and the grid unit every one of them passes to the applications it starts.
+# The directory is the compositor's runtime directory, as on LuneOS.
+umask 077
+mkdir -p /tmp/luna-session
+cat > /tmp/luna-session/session.env <<ENV
+CASPIAN_HOST_DISPLAY=${host}
+CASPIAN_GEOMETRY=${width}x${height}+0+0r0s1
+GRID_UNIT_PX=${grid_unit}
+ENV
+
+stop() {
+    systemctl --user stop caspian-session.target || true
+}
+trap stop EXIT
+trap 'exit 0' INT TERM
+
+systemctl --user start caspian-session.target
+
+# The session lasts as long as the compositor: systemd restarts it when it
+# fails, and gives up when it keeps failing.
+while sleep 2; do
+    case "$(systemctl --user is-active surface-manager-daemon.service || true)" in
+        active | activating | reloading) ;;
+        *) break ;;
+    esac
+done
+echo "caspian-droidc-session: the compositor stopped" >&2
+systemctl --user status --no-pager --lines=20 surface-manager-daemon.service >&2 || true
+exit 1
