@@ -40,7 +40,24 @@ rm "${skel_home}/.bash_profile"
 grep -q '/etc/bashrc' /etc/skel/.bashrc || fail "/etc/skel/.bashrc doesn't source /etc/bashrc"
 grep -q 'profile.d' /etc/bashrc || fail "/etc/bashrc doesn't source /etc/profile.d in non-login shells"
 
-if rpm -q phosh >/dev/null 2>&1; then
+if [[ "${IMAGE_NAME}" == leopard ]]; then
+    entry=/usr/share/wayland-sessions/pinniped-gamescope.desktop
+    for line in 'X-Droidc-Renderer=wayland' \
+        'X-Droidc-Exec=/usr/libexec/pinniped-os/gamescope-session --backend wayland -W {width} -H {height}' \
+        'X-Droidc-FormFactors=tv;desktop'; do
+        grep -Fxq "${line}" "${entry}" || fail "the gamescope session has no ${line}"
+    done
+    if grep -qs '^X-Droidc-' /usr/share/wayland-sessions/gnome*.desktop; then
+        fail "Leopard's GNOME session must not be offered under droidc"
+    fi
+    for tool in gamescope steam vkcube pipewire wireplumber pipewire-pulse; do
+        command -v "${tool}" >/dev/null || fail "${tool} is missing"
+    done
+    grep -q 'PINNIPED_GAMESCOPE_CLIENT' /usr/libexec/pinniped-os/gamescope-session \
+        || fail "gamescope-session can't run a client other than Steam"
+    compgen -G '/usr/share/vulkan/icd.d/lvp_icd.*.json' >/dev/null \
+        || fail "lavapipe is missing: gamescope has no Vulkan device under Selkie"
+elif rpm -q phosh >/dev/null 2>&1; then
     grep -qs '^DesktopNames=.*Phosh' /usr/share/wayland-sessions/*.desktop \
         || fail "no Phosh session entry"
     grep -qs '^X-Droidc-Exec=.*WLR_BACKENDS=wayland' /usr/share/wayland-sessions/*.desktop \

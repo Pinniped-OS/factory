@@ -20,11 +20,31 @@
 #   Selkie's compositor. KWin 6.8 has no renderer without OpenGL and dma-bufs;
 #   with no GPU it draws with llvmpipe through /dev/udmabuf, which droidc's
 #   bufshim stands in for.
+# - Leopard's gamescope nests the same way with `--backend wayland`, drawing on
+#   lavapipe through the same stand-in. Its GNOME (there for GDM) gets no keys:
+#   the image is for game mode. vkcube is what the gate draws with.
 set -euo pipefail
 
 sessions=/usr/share/wayland-sessions
 
-if rpm -q phosh >/dev/null 2>&1; then
+if [[ "${IMAGE_NAME}" == leopard ]]; then
+    dnf -y install vulkan-tools
+    entry="${sessions}/pinniped-gamescope.desktop"
+    if [[ ! -f "${entry}" ]]; then
+        echo "No ${entry} to give droidc keys to. Sessions here:" >&2
+        ls "${sessions}" >&2 || true
+        exit 1
+    fi
+    sed -i '/^X-Droidc-/d' "${entry}"
+    cat >>"${entry}" <<'KEYS'
+X-Droidc-Renderer=wayland
+X-Droidc-Exec=/usr/libexec/pinniped-os/gamescope-session --backend wayland -W {width} -H {height}
+X-Droidc-Services=pipewire;wireplumber;pipewire-pulse
+X-Droidc-FormFactors=tv;desktop
+KEYS
+    echo "gamescope session for droidc:"
+    cat "${entry}"
+elif rpm -q phosh >/dev/null 2>&1; then
     if [[ "${IMAGE_NAME}" == hooded ]]; then
         # Fedora 45 Phosh supports --unlocked; idle locking settings don't
         # affect startup. Keep the packaged session and override only its shell.
