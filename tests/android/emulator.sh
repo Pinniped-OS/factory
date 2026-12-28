@@ -72,6 +72,22 @@ tap_text() {
 
 shot() { adb exec-out screencap -p >"$OUT/$1.png" || true; }
 
+# Prints a small copy of a screenshot into the log, for a reader who can't
+# download the artifact: base64 of a JPEG.
+print_shot() {
+  echo "::group::$1.jpg (base64)"
+  python3 - "$OUT/$1.png" <<'PY'
+import base64, io, sys, textwrap
+from PIL import Image
+im = Image.open(sys.argv[1]).convert("RGB")
+im.thumbnail((540, 1170))
+out = io.BytesIO()
+im.save(out, "JPEG", quality=70)
+print(textwrap.fill(base64.b64encode(out.getvalue()).decode(), 1000))
+PY
+  echo "::endgroup::"
+}
+
 # How many colours a screenshot has below the status bar: a session that drew has many.
 colours() {
   python3 - "$OUT/$1.png" <<'PY'
@@ -86,8 +102,9 @@ PY
 fail() { echo "FAIL: $*"; rc=1; }
 
 finish() {
-  adb root >/dev/null 2>&1 && adb wait-for-device
   local f
+  for f in installed desktop desktop-later; do [[ ! -s "$OUT/$f.png" ]] || print_shot "$f"; done
+  adb root >/dev/null 2>&1 && adb wait-for-device
   for f in desktop droidc user-services; do
     adb shell cat "/data/data/$PKG/cache/$f.log" >"$OUT/$f.log" 2>&1
   done
@@ -150,22 +167,23 @@ tap_text '^Create' || { shot address; fail "no Create button"; finish; }
 
 echo "== Install (pull, signature, unpack)"
 start=$SECONDS
-DONE='^Open desktop$|^Desktop$'
+READY=' is ready$'
+DESKTOP='^Open desktop$|^Desktop$'
 BAD="^Try again$|^Use (it )?without checking|^Choose another image$"
-wait_for_text "$DONE|$BAD|^Download anyway$|^Done$" "$INSTALL_SECS" || { shot install; fail "the image didn't install in ${INSTALL_SECS}s"; finish; }
+wait_for_text "$READY|$BAD|^Download anyway$" "$INSTALL_SECS" || { shot install; fail "the image didn't install in ${INSTALL_SECS}s"; finish; }
 if [[ -n "$(nodes '^Download anyway$')" ]]; then
   tap_text '^Download anyway$'
-  wait_for_text "$DONE|$BAD|^Done$" "$INSTALL_SECS" || { shot install; fail "the image didn't install"; finish; }
+  wait_for_text "$READY|$BAD" "$INSTALL_SECS" || { shot install; fail "the image didn't install"; finish; }
 fi
 shot installed
 [[ -z "$(nodes "$BAD")" ]] || { fail "the image didn't install: $(screen_text | tr '\n' '|')"; finish; }
 echo "installed in $((SECONDS - start))s"
-if [[ -z "$(nodes "$DONE")" ]]; then
-  tap_text '^Done$'; wait_for_text "$DONE" 60 || { shot installed; fail "no way to open the desktop"; finish; }
-fi
+# "Done" is also what each finished step is called while it installs.
+tap_text '^Done$'
+wait_for_text "$DESKTOP" 60 || { shot installed; fail "no way to open the desktop"; finish; }
 
 echo "== Open the desktop"
-tap_text "$DONE"
+tap_text "$DESKTOP" || { shot desktop; fail "no way to open the desktop"; finish; }
 end=$((SECONDS + SESSION_SECS))
 n=0
 while ((SECONDS < end)); do
