@@ -454,10 +454,13 @@ weddell-droidc)
 leopard-droidc)
   # gamescope's process is gamescope-wl. Leopard is game mode: gamescope runs
   # one client, Steam, which would fetch itself from Valve, so the gate has it
-  # draw with vkcube instead and opens no apps.
+  # draw with vkcube instead and opens no apps. Steam is an X11 client of
+  # gamescope's Xwayland, and so is vkcube here: on Wayland it reaches
+  # Selkie's compositor, where gamescope's WSI layer finds none of its own
+  # objects and vkcube exits, taking gamescope with it.
   SHELL_PROC=gamescope-wl SHELL_BIN=gamescope DESKTOP=gamescope
   APPS=()
-  SESSION_CLIENT=(PINNIPED_GAMESCOPE_CLIENT=vkcube) ;;
+  SESSION_CLIENT=("PINNIPED_GAMESCOPE_CLIENT=vkcube --wsi xcb") ;;
 baikal-droidc)
   # pgrep sees 15 characters of a process's name: asteroid-launch(er).
   SHELL_PROC=asteroid-launch SHELL_BIN=asteroid-launcher DESKTOP=Asteroid

@@ -60,7 +60,7 @@ the guest's logs, the screenshots (`*.png`) and what droidc listed
    (`supervise --session --session-id … --width … --height … --scale 1`):
    Harbor's and Ribbon's GNOME through droidc's screencast bridge; Hooded's
    Phosh, Harp's, Ringed's and Elephant's Plasma, Weddell's Lomiri,
-   Leopard's gamescope (drawing vkcube in place of Steam, which would fetch
+   Leopard's gamescope (drawing vkcube on X11 in place of Steam, which would fetch
    itself from Valve) and Baikal's AsteroidOS launcher nested in Selkie's
    compositor. It must show a frame that isn't blank, keep its
    shell running with the desktop's own `XDG_CURRENT_DESKTOP`, and show each
