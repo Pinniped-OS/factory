@@ -17,6 +17,9 @@ on:
       image:
         description: Image to install, by its address
         default: ghcr.io/pinniped-os/caspian:45-droidc
+      droidc:
+        description: droidc commit to try in place of the one in Selkie (optional)
+        default: ""
 
 permissions:
   contents: read
@@ -37,6 +40,9 @@ jobs:
         image: ${{ inputs.image && fromJSON(format('["{0}"]', inputs.image)) || fromJSON('["ghcr.io/pinniped-os/caspian:45-droidc", "ghcr.io/pinniped-os/hooded:45-droidc"]') }}
     env:
       IMAGE: ${{ matrix.image }}
+      LOG_LINES: 3000
+      # Until Selkie ships a droidc whose user manager starts units on x86_64 Android.
+      DROIDC: ${{ inputs.droidc || 'b473ceaf56010b6c347dc04add99f23434b5f73e' }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
@@ -54,6 +60,33 @@ jobs:
           echo "droidc: $(cat apk/DROIDC_COMMIT.txt)"
 
       - run: python3 -m pip install --user --break-system-packages pillow
+
+      # Only the droidc that runs in the guest (its supervisor and user manager).
+      # The app is then signed again, with a key made here.
+      - name: Put another droidc in Selkie
+        if: env.DROIDC != ''
+        run: |
+          git init -q droidc && cd droidc
+          git fetch -q --depth 1 https://github.com/droidc-dev/droidc "${DROIDC}"
+          git checkout -q FETCH_HEAD
+          # Say what systemd --user and the cgroup shim do; Selkie's release builds don't.
+          sed -i 's/^fn main() .*{$/&\n    for (k, v) in [("DROIDC_SYSTEMD_LOG_LEVEL", "debug"), ("DROIDC_SYSTEMD_STDIO", "inherit"), ("CGSHIM_TRACE", "1")] { std::env::set_var(k, v); }/' crates/droidc/src/main.rs
+          git diff --stat
+          rustup target add x86_64-unknown-linux-musl
+          pip install --break-system-packages ziglang==0.13.0 cargo-zigbuild
+          cargo zigbuild --release --target x86_64-unknown-linux-musl -p droidc
+          cd ../apk
+          mkdir -p lib/x86_64
+          cp ../droidc/target/x86_64-unknown-linux-musl/release/droidc lib/x86_64/libdroidc-guest.so
+          zip -q selkie-latest.apk lib/x86_64/libdroidc-guest.so
+          zip -q -d selkie-latest.apk 'META-INF/*.SF' 'META-INF/*.RSA' || true
+          tools=$(find "${ANDROID_HOME}/build-tools" -mindepth 1 -maxdepth 1 | sort -V | tail -1)
+          "${tools}/zipalign" -p 4 selkie-latest.apk aligned.apk
+          keytool -genkeypair -keystore test.jks -storepass android -keypass android -alias test \
+            -keyalg RSA -validity 30 -dname CN=test
+          "${tools}/apksigner" sign --ks test.jks --ks-pass pass:android --out selkie-latest.apk aligned.apk
+          echo "${DROIDC}" > DROIDC_COMMIT.txt
+          rm -rf ../droidc
 
       # The image, unpacked, and the emulator's disk need more than a runner has free.
       - name: Make room

@@ -104,15 +104,15 @@ fail() { echo "FAIL: $*"; rc=1; }
 finish() {
   local f
   for f in installed desktop desktop-later; do [[ ! -s "$OUT/$f.png" ]] || print_shot "$f"; done
-  adb root >/dev/null 2>&1 && adb wait-for-device
   for f in desktop user-services; do
     adb shell cat "/data/data/$PKG/cache/$f.log" >"$OUT/$f.log" 2>&1
   done
+  adb shell cat "/data/data/$PKG/files/gpu/proot-fail.log" >"$OUT/proot-fail.log" 2>&1
   # Whatever else the guest's services wrote.
   adb shell "find /data/data/$PKG/files /data/data/$PKG/cache -name '*.log' -size +0 -mmin -60 2>/dev/null" | tr -d '\r' >"$OUT/logs.txt"
   # The guest's journal (its user units), read with this machine's journalctl.
   local j n=0
-  for j in $(adb shell "find /data/data/$PKG/files -name '*.journal*' 2>/dev/null" | tr -d '\r'); do
+  for j in $(adb shell "find /data/data/$PKG/files/guest/run -name '*.journal*' 2>/dev/null" | tr -d '\r'); do
     n=$((n + 1)); adb pull "$j" "$OUT/guest-$n.journal" >/dev/null 2>&1
     journalctl --no-pager -o short-precise --file "$OUT/guest-$n.journal" >>"$OUT/journal.log" 2>&1
   done
@@ -124,8 +124,8 @@ finish() {
   fi
   grep -E '^(warn|note): ' "$OUT/user-services.log"
   if [[ "$rc" != 0 ]]; then
-    for f in desktop user-services journal; do
-      echo "::group::$f.log (last 400 lines)"; tail -400 "$OUT/$f.log" | cut -c1-400; echo "::endgroup::"
+    for f in desktop user-services journal proot-fail; do
+      echo "::group::$f.log (its end)"; tail -${LOG_LINES:-400} "$OUT/$f.log" | cut -c1-400; echo "::endgroup::"
     done
     echo "::group::logs in the app"; cat "$OUT/logs.txt"; echo "::endgroup::"
     echo "::group::Selkie's lines in logcat"
@@ -134,6 +134,11 @@ finish() {
   fi
   exit "$rc"
 }
+
+# For the session's logs, which are the app's own. The app isn't run as root.
+adb root >/dev/null 2>&1
+sleep 5
+adb wait-for-device
 
 # Android stops a guest's processes ("phantom processes") unless told not to;
 # Selkie asks a person to change the same setting.
