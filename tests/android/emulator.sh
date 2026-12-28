@@ -108,6 +108,8 @@ finish() {
   for f in desktop droidc user-services; do
     adb shell cat "/data/data/$PKG/cache/$f.log" >"$OUT/$f.log" 2>&1
   done
+  # Whatever else the guest's services wrote.
+  adb shell "find /data/data/$PKG/files /data/data/$PKG/cache -name '*.log' -size +0 -mmin -60 2>/dev/null" | tr -d '\r' >"$OUT/logs.txt"
   adb shell ps -A -o PID,ARGS >"$OUT/processes.txt" 2>&1
   kill "$LOGCAT" 2>/dev/null
   if grep -q "AndroidRuntime: Process: $PKG" "$OUT/logcat.txt"; then
@@ -116,8 +118,9 @@ finish() {
   fi
   if [[ "$rc" != 0 ]]; then
     for f in desktop user-services droidc; do
-      echo "::group::$f.log (last 200 lines)"; tail -200 "$OUT/$f.log" | cut -c1-400; echo "::endgroup::"
+      echo "::group::$f.log (last 400 lines)"; tail -400 "$OUT/$f.log" | cut -c1-400; echo "::endgroup::"
     done
+    echo "::group::logs in the app"; cat "$OUT/logs.txt"; echo "::endgroup::"
     echo "::group::Selkie's lines in logcat"
     grep -iE 'selkie|droidc' "$OUT/logcat.txt" | grep -vE 'PackageManager|installd|dex2oat' | tail -100 | cut -c1-400
     echo "::endgroup::"
@@ -134,6 +137,9 @@ adb shell settings put system screen_off_timeout 1800000
 adb shell svc power stayon true
 adb shell wm size 1080x2340
 adb shell wm density 420
+# Android's own "Viewing full screen" hint covers the session, and any error
+# under it, until a person taps it away.
+adb shell settings put secure immersive_mode_confirmations confirmed
 
 adb install -r -t -g "$APK" || { echo "FAIL: Selkie didn't install"; exit 1; }
 adb logcat -c
@@ -184,12 +190,13 @@ wait_for_text "$DESKTOP" 60 || { shot installed; fail "no way to open the deskto
 
 echo "== Open the desktop"
 tap_text "$DESKTOP" || { shot desktop; fail "no way to open the desktop"; finish; }
+STOPPED='^The session (stopped|ended|exited)'
 end=$((SECONDS + SESSION_SECS))
 n=0
 while ((SECONDS < end)); do
   sleep 15
   screen=$(screen_text)
-  if [[ -n "$(nodes '^The session (stopped|ended)$')" ]]; then
+  if [[ -n "$(nodes "$STOPPED")" ]]; then
     shot desktop; fail "the session didn't stay up: $(tr '\n' '|' <<<"$screen")"; finish
   fi
   shot desktop
@@ -203,7 +210,7 @@ echo "== Still up a minute later"
 sleep 60
 shot desktop-later
 screen_text >/dev/null
-[[ -z "$(nodes '^The session (stopped|ended)$')" ]] || fail "the session stopped: $(screen_text | tr '\n' '|')"
+[[ -z "$(nodes "$STOPPED")" ]] || fail "the session stopped: $(screen_text | tr '\n' '|')"
 n=$(colours desktop-later); echo "$n colours"
 ((n > 200)) || fail "the desktop went blank ($n colours)"
 adb shell dumpsys meminfo "$PKG" | grep -E 'TOTAL PSS|TOTAL:' | head -2 | tee "$OUT/memory.txt"
