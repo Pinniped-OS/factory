@@ -334,7 +334,7 @@ diagnose() {
   # the journal too, so the compositor's own lines are in the keeper's log
   # (DROIDC_JOURNAL=stderr), far above its tail.
   echo "== the session compositor's own log (from the keeper's journal)"
-  grep -aE '^journal: (phoc|gnome-shell|mutter|phosh|kwin_wayland|plasmashell|lomiri|asteroid-launcher|gamescope|gamescope-wl): ' "$WORK/keeper.log" 2>/dev/null |
+  grep -aE '^journal: (phoc|gnome-shell|mutter|phosh|kwin_wayland|plasmashell|lomiri|asteroid-launcher|gamescope|gamescope-wl|surface-manager): ' "$WORK/keeper.log" 2>/dev/null |
     grep -avE 'keybinding|dconf-DEBUG|Remote wayland global' | cut -c1-240 | tail -n 80 || true
   tail_log keeper 120
 }
@@ -465,6 +465,12 @@ baikal-droidc)
   # pgrep sees 15 characters of a process's name: asteroid-launch(er).
   SHELL_PROC=asteroid-launch SHELL_BIN=asteroid-launcher DESKTOP=Asteroid
   # The watch app has no Apps tab, and Baikal packages no apps of its own yet.
+  APPS=() ;;
+caspian-droidc)
+  # The LuneOS card shell: surface-manager.sh starts the compositor,
+  # surface-manager. Its apps are web apps, and the web app manager isn't
+  # packaged, so there are none to open.
+  SHELL_PROC=surface-manager SHELL_BIN=surface-manager.sh DESKTOP=LuneOS
   APPS=() ;;
 *) fatal "the gate doesn't know $IMAGE's desktop" ;;
 esac
@@ -869,12 +875,16 @@ fi
 
 # The session's own compositor socket, for its apps: a Wayland server's socket
 # has a .lock beside it (wayland-1 for phoc and KWin, lomiri-0 for Lomiri).
-SOCK=
-for lock in "$RUNTIME"/*.lock; do
+# Caspian's compositor keeps LuneOS's runtime directory, /tmp/luna-session,
+# and gives its clients the socket there by its full path.
+SOCK= sock_host=
+SOCK_DIR=$RUNTIME SOCK_GUEST=
+[[ "$SHELL_PROC" == surface-manager ]] && SOCK_DIR=$GUEST/tmp/luna-session SOCK_GUEST=/tmp/luna-session/
+for lock in "$SOCK_DIR"/*.lock; do
   s=${lock%.lock}
-  [[ "$(basename "$s")" == wayland-0 ]] && continue
+  [[ "$SOCK_DIR" == "$RUNTIME" && "$(basename "$s")" == wayland-0 ]] && continue # Selkie's display
   [[ "$s" == *-ei ]] && continue # gamescope's libei socket, for input emulation
-  [[ -S "$s" && ( -z "$SOCK" || "$s" -nt "$RUNTIME/$SOCK" ) ]] && SOCK=$(basename "$s")
+  [[ -S "$s" && ( -z "$sock_host" || "$s" -nt "$sock_host" ) ]] && sock_host=$s SOCK=$SOCK_GUEST$(basename "$s")
 done
 [[ -n "$SOCK" ]] || problem "the session made no Wayland socket of its own"
 echo "session socket: ${SOCK:-none}"
@@ -975,4 +985,48 @@ if ! pgrep -u "$U" -x "$SHELL_PROC" >/dev/null; then
 fi
 unit_checks
 [[ ${#PROBLEMS[@]} -eq 0 ]] || tail_log session 80
+
+# Where Selkie can't run the image's systemd --user, droidc's own user
+# manager starts the session's units. An image whose session is made for both
+# (so far Caspian's) has to come up under it too: on its own, with no keeper,
+# as supervise starts it then.
+if grep -qs '^DesktopNames=LuneOS$' "$RF"/usr/share/wayland-sessions/*.desktop; then
+  section "the $SID session again, under droidc's user manager (supervise --session --systemd off)"
+  gstop session
+  gstop keeper
+  for _ in $(seq 30); do pgrep -u "$U" -x "$SHELL_PROC" >/dev/null || break; sleep 0.5; done
+  if pgrep -u "$U" -x "$SHELL_PROC" >/dev/null; then
+    problem "$SHELL_PROC kept running after its session and the keeper stopped"
+    sudo pkill -KILL -u "$U" -x "$SHELL_PROC" 2>/dev/null || true
+  fi
+  comp_start session-um
+  gbg session-um "${DIAG[@]}" "${SESSION_DEFAULTS[@]}" WAYLAND_DISPLAY=wayland-0 "${SCREEN_ENV[@]}" "${SESSION_CLIENT[@]}" \
+    /usr/bin/droidc supervise --session --systemd off --session-id "$SID" --width "$W" --height "$H" --scale 1
+  up=
+  for i in $(seq 100); do
+    sleep 3
+    alive session-um || break
+    [[ "$(toplevels)" -gt 0 ]] || continue
+    shot session-um || continue
+    if ! blank session-um; then
+      up=$((i * 3))
+      break
+    fi
+  done
+  if [[ -n "$up" ]]; then
+    echo "under droidc's user manager the session showed its first frame after ${up}s: $(comp_stats)"
+    sleep 10
+    alive session-um || problem "the $SID session exited under droidc's user manager after its first frame"
+    pgrep -u "$U" -x "$SHELL_PROC" >/dev/null || problem "no $SHELL_PROC process in the session under droidc's user manager"
+  else
+    tail_log session-um 150
+    problem "in 300s the $SID session showed nothing under droidc's user manager$(alive session-um || echo ' (it exited)')"
+  fi
+  # The compositor can come up without the services behind it: a unit the
+  # manager couldn't start is a session that doesn't work.
+  if grep -aE '^user manager: .*(dependency failed: |\}: (Failed|Dependency)$)' "$WORK/session-um.log"; then
+    problem "droidc's user manager couldn't start all of the $SID session's units"
+  fi
+  gstop session-um
+fi
 finish

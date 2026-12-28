@@ -47,8 +47,9 @@ the guest's logs, the screenshots (`*.png`) and what droidc listed
    (Lomiri's all need it), the first other apps that do are tried too. droidc
    must list each as available, and at least two must open on their own with
    an icon, open a window, and show a frame that isn't blank. Baikal skips
-   this step, as Selkie's watch app has no Apps tab, and so does Leopard,
-   whose game mode runs one client in gamescope.
+   this step, as Selkie's watch app has no Apps tab, and so do Leopard,
+   whose game mode runs one client in gamescope, and Caspian, whose apps are
+   web apps and whose web app manager isn't packaged.
    Before them, xdg-desktop-portal must answer on the session bus, and no app
    may give up on a portal call as it starts: GTK waits 25 seconds for each
    one, so an unanswered portal makes every app slow to open. When an app or
@@ -61,8 +62,8 @@ the guest's logs, the screenshots (`*.png`) and what droidc listed
    Harbor's and Ribbon's GNOME through droidc's screencast bridge; Hooded's
    Phosh, Harp's, Ringed's and Elephant's Plasma, Weddell's Lomiri,
    Leopard's gamescope (drawing vkcube on X11 in place of Steam, which would fetch
-   itself from Valve) and Baikal's AsteroidOS launcher nested in Selkie's
-   compositor. It must show a frame that isn't blank, keep its
+   itself from Valve), Baikal's AsteroidOS launcher and Caspian's LuneOS
+   card shell nested in Selkie's compositor. It must show a frame that isn't blank, keep its
    shell running with the desktop's own `XDG_CURRENT_DESKTOP`, and show each
    app launched in it the way the shell's launcher does: a D-Bus `Activate`
    call for apps that are DBusActivatable, `gio launch` on the session's own
@@ -72,6 +73,11 @@ the guest's logs, the screenshots (`*.png`) and what droidc listed
    guest user has no password to unlock it) or turn its screen off when idle
    (Android owns the screen, and Selkie loses the window); the gate reads
    both from the clients' Wayland calls.
+   A session made to run under droidc's own user manager too, where Selkie
+   can't run the image's systemd --user (Caspian's, `DesktopNames=LuneOS`),
+   is then started again on its own with `--systemd off`: it must show a
+   frame that isn't blank, keep its shell running, and the user manager must
+   start every one of its units.
 
 Monk has no session, so it stops after the terminal.
 
