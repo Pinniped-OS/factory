@@ -40,11 +40,13 @@ trap 'exit 0' INT TERM
 systemctl --user start caspian-session.target
 
 # The session lasts as long as the compositor: systemd restarts it when it
-# fails, and gives up when it keeps failing.
-while sleep 2; do
+# fails, and gives up when it keeps failing. One answer isn't enough to end
+# the session: when systemctl can't ask, it says "inactive" too.
+misses=0
+while [ "${misses}" -lt 3 ] && sleep 2; do
     case "$(systemctl --user is-active surface-manager-daemon.service || true)" in
-        active | activating | reloading) ;;
-        *) break ;;
+        active | activating | reloading) misses=0 ;;
+        *) misses=$((misses + 1)) ;;
     esac
 done
 echo "caspian-droidc-session: the compositor stopped" >&2
