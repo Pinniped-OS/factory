@@ -587,12 +587,17 @@ if [[ "$SESSION" != none ]]; then
     on_bus gdbus call --session --timeout 10 --dest org.freedesktop.portal.Desktop \
       --object-path /org/freedesktop/portal/desktop --method org.freedesktop.portal.Settings.ReadOne \
       org.freedesktop.appearance color-scheme 2>&1 | sed 's/^/color-scheme: /' || true
+  elif grep -q 'No such interface' <<<"$out"; then
+    # The portal runs, but no backend for this desktop offers Settings: GTK
+    # gets the answer at once and goes without the desktop's color scheme.
+    echo "$out" | tail -n 5
+    echo "::warning::droidc gate ($REF): xdg-desktop-portal answers but has no Settings interface on this desktop ($(grep -m1 '^Error:' <<<"$out" | cut -c1-160))"
   elif [[ $((SECONDS - t0)) -lt 30 ]]; then
     # droidc tells the bus at once when the portal can't start (droidc #305),
     # so apps get an error and don't wait: they open, without the portal.
     echo "$out" | tail -n 5
     diagnose
-    problem "xdg-desktop-portal can't start for apps on their own ($(tail -n 1 <<<"$out" | cut -c1-160)): they open without waiting, but without the portal's settings, file chooser or link opening"
+    problem "xdg-desktop-portal can't start for apps on their own ($(grep -m1 '^Error:' <<<"$out" | cut -c1-160)): they open without waiting, but without the portal's settings, file chooser or link opening"
   else
     echo "$out" | tail -n 5
     diagnose
