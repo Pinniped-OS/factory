@@ -15,9 +15,11 @@ The droidc overlay tunes Pinniped OS images to run under
 | `ghcr.io/pinniped-os/harp:45-droidc` | Harp (Plasma Mobile) | Plasma Mobile, its KWin nested in Selkie's compositor | phone, tablet |
 | `ghcr.io/pinniped-os/ringed:45-droidc` | Ringed (KDE Plasma) | Plasma, its KWin nested in Selkie's compositor | tablet, desktop |
 | `ghcr.io/pinniped-os/elephant:45-droidc` | Elephant (Plasma Bigscreen) | Plasma Bigscreen, its KWin nested in Selkie's compositor | TV |
+| `ghcr.io/pinniped-os/leopard:45-droidc` | Leopard (Steam game mode; experimental) | gamescope, nested in Selkie's compositor, running Steam | TV, desktop |
 | `ghcr.io/pinniped-os/monk:forky-droidc` | Monk (on Debian; experimental) | none, terminal only | any |
 | `ghcr.io/pinniped-os/weddell:forky-droidc` | Weddell (Lomiri, on Debian; experimental) | Lomiri, its Mir nested in Selkie's compositor | phone, tablet, desktop |
 | `ghcr.io/pinniped-os/baikal:forky-droidc` | Baikal (AsteroidOS's shell, on Debian; experimental) | asteroid-launcher, nested in Selkie's compositor | watch |
+| `ghcr.io/pinniped-os/caspian:45-droidc` | Caspian (LuneOS card shell; experimental) | the card shell, its compositor nested in Selkie's compositor | phone, tablet |
 
 Adding another base is one entry in `images.toml` with `platform = "droidc"`.
 
@@ -25,6 +27,8 @@ Weddell is on Debian, so its overlay is `debian/droidc.sh` and
 `build_files/weddell/droidc.sh`; see [debian.md](debian.md). It goes through
 the same droidc gate, signing and publishing as the others. So does
 `monk:forky-droidc`, Monk on Debian, with `debian/droidc.sh` alone.
+
+Caspian's session is not a desktop's: see "Caspian" below.
 
 Baikal, the watch image, is on Debian too and has no bootable image yet:
 `build_files/baikal/`; see [debian.md](debian.md#baikal-the-watch-image).
@@ -58,6 +62,16 @@ Baikal, the watch image, is on Debian too and has no bootable image yet:
   no renderer without dma-bufs, so with no GPU it draws with llvmpipe
   through `/dev/udmabuf`, which droidc's bufshim stands in for. That needs
   droidc 0.22.1 and Selkie with dma-buf feedback (droidc-dev/Selkie#376).
+  Leopard's session is `gamescope-session --backend wayland -W {width} -H {height}`:
+  gamescope nests the same way, on lavapipe through the same stand-in, and
+  runs Steam (under FEX on aarch64). It is an experiment. What the build's
+  gate checks is that gamescope starts in Selkie's compositor and shows what
+  it runs, with `vkcube` in Steam's place (`PINNIPED_GAMESCOPE_CLIENT`), so
+  the gate doesn't depend on Valve's servers. Steam itself is not gated: on
+  an Android tablet its updater has run but its interface has not stayed up
+  (droidc-dev/Selkie `docs/architecture.md`, "GPU"), and everything is drawn
+  on the CPU unless a program is pointed at Selkie's Venus socket. Leopard's
+  GNOME session, which is there for GDM, gets no keys and isn't offered.
   Hooded also carries session OCI labels for older Selkie releases whose
   bundled droidc does not yet read these desktop-entry keys. Labels take
   precedence; remove the shim when Selkie ships droidc with
@@ -166,3 +180,55 @@ What that costs:
 - **Untested on a device.** The session keys follow droidc's docs, and the
   build checks they're there, but neither session has been started in
   Selkie on a phone yet.
+
+## Caspian
+
+On the bootable image Caspian's shell and the webOS services under it are
+system units, started at boot as root ([variants.md](variants.md)). droidc
+runs no system unit, so `build_files/caspian/droidc/install.sh` makes the session
+out of user units instead:
+
+- **The services become user units.** `droidc/user-units.py` rewrites the
+  packaged system units (the bus hub, configd, the three db8 databases,
+  the settings, system, authentication, display and application managers)
+  into `/usr/lib/systemd/user`, all part of `caspian-session.target`. It
+  keeps their ordering among themselves, drops what the guest's one user
+  can't have (`Nice=`, `OOMScoreAdjust=`), turns `StateDirectory=` and
+  `RuntimeDirectory=` into a `mkdir`, and fails the build on a directive it
+  hasn't been told about, so a package update can't change a unit unseen.
+  sleepd, the battery and telephony services, ConnMan and oFono are left
+  out: Android owns power, the network and the modem.
+- **The compositor is a window.** `luna-surfacemanager` is a Wayland
+  compositor that names its own socket from `WAYLAND_DISPLAY`, and Qt
+  finds the compositor to draw in from the same variable. `caspian-nest`
+  connects to Selkie's compositor and passes the connection in
+  `WAYLAND_SOCKET`, so the shell draws in Selkie's window while its own
+  socket stays `/tmp/luna-session/wayland-0`, where LuneOS's applications
+  look for it. `/etc/surface-manager.d/product.env` is replaced with one
+  that sets Qt's `wayland` platform and takes the output's size from the
+  session, and the compositor follows the window when Android turns or
+  resizes it (luna-surfacemanager 2.0.0^20261124git57fc6e4-5).
+- **The session entry** is `caspian.desktop`: `X-Droidc-Renderer=wayland`
+  and `caspian-droidc-session {width} {height} {scale}`. The script writes
+  the window's size, the host's display and the shell's grid unit (8
+  pixels times Android's scale) to `/tmp/luna-session/session.env`, starts
+  `caspian-session.target`, and lasts as long as the compositor's unit.
+  Each unit starts its command through `caspian-env`, which reads that
+  file; an `EnvironmentFile=%t/...` would need droidc's stand-in for
+  `systemd --user` to expand `%t`, which it does from droidc-dev/droidc#386.
+- **The databases trust their own user.** db8 loads a system file only if
+  it and the directories above it are root's alone. Every file in the
+  guest belongs to the one user that also runs the databases, so db8
+  3.2.0^20261101git2c062bb-2 trusts that user as well; without it
+  SettingsService can't load its defaults and exits.
+
+It runs under the image's own `systemd --user` (`--systemd=auto`, what
+Selkie uses) and, from droidc-dev/droidc#386, under droidc's stand-in
+(`--systemd=off`): the bus hub is a `Type=notify` service, which the
+stand-in couldn't see become ready before that. The gate starts the session
+both ways, and fails the second if the stand-in could not start one of the
+session's units.
+
+Not there yet: the launcher is empty, as on the bootable image (no web app
+manager, so no LuneOS apps); there is no sound; and nothing has been tried
+on a phone, only against Selkie's compositor on Linux in the droidc gate.

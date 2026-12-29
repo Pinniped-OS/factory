@@ -1,0 +1,27 @@
+# Caspian's compositor under droidc: a window in Selkie's compositor.
+# The system unit (luna-surfacemanager-conf) is for a display it owns.
+
+[Unit]
+Description=Luna Surface Manager compositor, in Selkie's compositor
+PartOf=caspian-session.target
+Wants=ls-hubd.service configd.service
+After=ls-hubd.service configd.service
+StartLimitBurst=5
+StartLimitIntervalSec=120
+
+[Service]
+Type=simple
+EnvironmentFile=-/etc/surface-manager.d/surface-manager.env
+# The compositor's own socket, where LuneOS has it. Its clients are given
+# the same two.
+Environment=XDG_RUNTIME_DIR=/tmp/luna-session
+Environment=WAYLAND_DISPLAY=wayland-0
+# There is no display device to wait for.
+Environment=WEBOS_DISPLAY_DEVICE_TIMEOUT=0
+# As on the generic image (surface-manager-daemon.service.d).
+Environment=WEBOS_COMPOSITOR_ALPHA_BUFFER=0
+Environment=QSG_NO_DEPTH_BUFFER=1
+# caspian-env: the host's display and the window's size, from the session.
+ExecStart=/usr/libexec/pinniped-os/caspian-env /usr/libexec/pinniped-os/caspian-nest /usr/bin/surface-manager.sh
+TimeoutStopSec=5
+Restart=on-failure

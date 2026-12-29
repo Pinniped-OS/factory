@@ -1,0 +1,98 @@
+name: Wear OS emulator (Selkie's watch app)
+
+# Installs a -droidc image in Selkie's watch app on a Wear OS emulator, the way
+# a person would, then opens the image's screen and terminal and keeps what
+# the watch showed (factory#399). This is the step before a real watch: the
+# emulator is x86_64, most watches are 32-bit ARM.
+#
+# Report-only. It runs when its own files change and on request; nothing
+# publishes or merges on its result.
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - tests/wear/**
+      - .github/workflows/wear-emulator.yml
+  workflow_dispatch:
+    inputs:
+      image:
+        description: Image to install, by its address
+        default: ghcr.io/pinniped-os/monk:fedora-droidc
+
+permissions:
+  contents: read
+
+concurrency:
+  group: wear-emulator-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  emulator:
+    name: Install and open an image on Wear OS (API ${{ matrix.api }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        api: [34]
+    env:
+      # Monk until baikal:forky-droidc is published (factory#398).
+      IMAGE: ${{ inputs.image || 'ghcr.io/pinniped-os/monk:fedora-droidc' }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      # Selkie's rolling build of main: the watch app with its x86_64 engine.
+      - name: Download Selkie's watch app
+        run: |
+          mkdir -p apk
+          base=https://github.com/droidc-dev/Selkie/releases/download/latest
+          curl -fsSL --retry 5 --retry-all-errors -o apk/selkie-watch-latest.apk "${base}/selkie-watch-latest.apk"
+          curl -fsSL --retry 5 --retry-all-errors -o apk/SHA256SUMS "${base}/SHA256SUMS"
+          curl -fsSL --retry 5 --retry-all-errors -o apk/DROIDC_COMMIT.txt "${base}/DROIDC_COMMIT.txt"
+          (cd apk && grep ' \*\?selkie-watch-latest.apk$' SHA256SUMS | sha256sum -c -)
+          echo "droidc: $(cat apk/DROIDC_COMMIT.txt)"
+
+      - run: python3 -m pip install --user --break-system-packages pillow
+
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+
+      - name: Install and open the image
+        uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2
+        with:
+          api-level: ${{ matrix.api }}
+          target: android-wear
+          arch: x86_64
+          profile: wearos_large_round
+          ram-size: 2048M
+          disk-size: 16G
+          force-avd-creation: false
+          # -cpu host: Fedora images need x86-64-v3, which the emulator's default CPU lacks.
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none -qemu -cpu host
+          disable-animations: true
+          script: bash tests/wear/emulator.sh apk/selkie-watch-latest.apk "$IMAGE" out
+
+      - name: Summary
+        if: always()
+        env:
+          OUTCOME: ${{ job.status }}
+        run: |
+          {
+            echo "### ${IMAGE} on Wear OS: ${OUTCOME}"
+            echo
+            echo "Selkie's watch app from its \`latest\` release, droidc $(cat apk/DROIDC_COMMIT.txt 2>/dev/null)."
+            echo "Screenshots and the log are in the \`wear-emulator\` artifact."
+          } >> "${GITHUB_STEP_SUMMARY}"
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: always()
+        with:
+          name: wear-emulator-${{ matrix.api }}
+          path: out
+          retention-days: 14

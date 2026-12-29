@@ -4,6 +4,11 @@
 #
 # On aarch64 the Steam client is x86, so it starts inside FEX's x86
 # environment; gamescope itself runs natively.
+#
+# Arguments go to gamescope before its own: droidc's session passes
+# `--backend wayland -W <width> -H <height>` to nest it in Selkie's compositor.
+# PINNIPED_GAMESCOPE_CLIENT, when set, is the command gamescope runs in place
+# of Steam (the droidc gate draws with it, to stay off Valve's servers).
 set -euo pipefail
 
 steam=(steam -gamepadui -steamos3)
@@ -11,4 +16,9 @@ if [[ "$(uname -m)" == aarch64 ]]; then
     steam=(FEXBash -c "steam -gamepadui -steamos3")
 fi
 
-exec gamescope --steam --fullscreen -- "${steam[@]}"
+if [[ -n "${PINNIPED_GAMESCOPE_CLIENT:-}" ]]; then
+    read -r -a client <<<"${PINNIPED_GAMESCOPE_CLIENT}"
+    exec gamescope "$@" --fullscreen -- "${client[@]}"
+fi
+
+exec gamescope "$@" --steam --fullscreen -- "${steam[@]}"
