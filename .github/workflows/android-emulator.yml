@@ -6,19 +6,27 @@ name: Android emulator (Selkie's phone app)
 # Linux; this runs it in the app, under Android's kernel rules and proot. The
 # emulator is x86_64, phones are aarch64.
 #
-# Report-only. It runs when its own files change and on request; nothing
-# publishes or merges on its result.
+# On a pull request the published image gets this commit's files of Caspian's
+# session, and Selkie the droidc in tests/droidc.ref. A run on request takes
+# both as they were published, unless told otherwise.
+#
+# Report-only. It runs when its own files or Caspian's session change and on
+# request; nothing publishes or merges on its result.
 
 on:
-  push:
-    branches: [claude/quirky-keller-8awtb5]
+  pull_request:
+    branches: [main]
+    paths:
+      - tests/android/**
+      - build_files/caspian/droidc/**
+      - .github/workflows/android-emulator.yml
   workflow_dispatch:
     inputs:
       image:
         description: Image to install, by its address
         default: ghcr.io/pinniped-os/caspian:45-droidc
       droidc:
-        description: droidc commit to try in place of the one in Selkie (optional)
+        description: droidc commit to try in place of the one in Selkie (empty for Selkie as released)
         default: ""
 
 permissions:
@@ -40,12 +48,8 @@ jobs:
         image: ${{ inputs.image && fromJSON(format('["{0}"]', inputs.image)) || fromJSON('["ghcr.io/pinniped-os/caspian:45-droidc", "ghcr.io/pinniped-os/hooded:45-droidc"]') }}
     env:
       IMAGE: ${{ matrix.image }}
-      LOG_LINES: 3000
       # Caspian's launcher button.
       TAP: ${{ contains(matrix.image, '/caspian:') && '540 2168' || '' }}
-      PATCHES: ${{ github.workspace }}/patches
-      # Until Selkie ships a droidc whose user manager starts units on x86_64 Android.
-      DROIDC: ${{ inputs.droidc || '7df0daba17eb7c93d278d46cc35b4b2a5074f1f7' }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
@@ -64,24 +68,30 @@ jobs:
 
       - run: python3 -m pip install --user --break-system-packages pillow
 
-      - name: Files of this commit to try in the image
+      - name: What to try in place of the published parts
+        env:
+          ASKED: ${{ inputs.droidc }}
+          EVENT: ${{ github.event_name }}
         run: |
+          if [ "$EVENT" != pull_request ]; then
+            echo "DROIDC=${ASKED}" >> "$GITHUB_ENV"
+            exit 0
+          fi
+          echo "DROIDC=$(tr -d '[:space:]' < tests/droidc.ref)" >> "$GITHUB_ENV"
+          case "$IMAGE" in */caspian:*) ;; *) exit 0 ;; esac
           d=build_files/caspian/droidc
-          install -D "$d/caspian-nest" patches/usr/libexec/pinniped-os/caspian-nest
+          install -D -t patches/usr/libexec/pinniped-os "$d"/caspian-droidc-session "$d"/caspian-env "$d"/caspian-nest
           install -D "$d/product.env" patches/etc/surface-manager.d/product.env
+          echo "PATCHES=$PWD/patches" >> "$GITHUB_ENV"
 
       # Only what runs in the guest: its supervisor and user manager, and the
-      # shim for systemd --user.
-      # The app is then signed again, with a key made here.
+      # shim for systemd --user. The app is then signed again, with a key made here.
       - name: Put another droidc in Selkie
         if: env.DROIDC != ''
         run: |
           git init -q droidc && cd droidc
           git fetch -q --depth 1 https://github.com/droidc-dev/droidc "${DROIDC}"
           git checkout -q FETCH_HEAD
-          # Say what systemd --user and the cgroup shim do; Selkie's release builds don't.
-          sed -i 's/^fn main() .*{$/&\n    for (k, v) in [("DROIDC_SYSTEMD_LOG_LEVEL", "debug"), ("DROIDC_SYSTEMD_STDIO", "inherit"), ("CGSHIM_TRACE", "1")] { std::env::set_var(k, v); }/' crates/droidc/src/main.rs
-          git diff --stat
           rustup target add x86_64-unknown-linux-musl x86_64-unknown-linux-gnu
           pip install --break-system-packages ziglang==0.13.0 cargo-zigbuild
           cargo zigbuild --release --target x86_64-unknown-linux-musl -p droidc

@@ -123,9 +123,9 @@ finish() {
     grep -A20 "AndroidRuntime: Process: $PKG" "$OUT/logcat.txt" | head -60
   fi
   grep -E '^(warn|note): ' "$OUT/user-services.log"
-  if [[ "$rc" != 0 || -n "${LOG_LINES:-}" ]]; then
+  if [[ "$rc" != 0 ]]; then
     for f in desktop user-services journal proot-fail; do
-      echo "::group::$f.log (its end)"; tail -${LOG_LINES:-400} "$OUT/$f.log" | cut -c1-400; echo "::endgroup::"
+      echo "::group::$f.log (its end)"; tail -400 "$OUT/$f.log" | cut -c1-400; echo "::endgroup::"
     done
     echo "::group::logs in the app"; cat "$OUT/logs.txt"; echo "::endgroup::"
     echo "::group::Selkie's lines in logcat"

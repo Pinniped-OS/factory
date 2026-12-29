@@ -178,8 +178,9 @@ What that costs:
 - **Selkie's catalog.** Selkie lists Monk as a tuned variant with no address
   yet. Pointing it at `ghcr.io/pinniped-os/monk:45-droidc` is a Selkie change.
 - **Untested on a device.** The session keys follow droidc's docs, and the
-  build checks they're there, but neither session has been started in
-  Selkie on a phone yet.
+  build checks they're there, but no session has been started in Selkie on
+  a phone yet. `android-emulator.yml` installs Caspian and Hooded in
+  Selkie's app on an x86_64 phone emulator (Android 14), where both come up.
 
 ## Caspian
 
@@ -207,7 +208,10 @@ out of user units instead:
   look for it. `/etc/surface-manager.d/product.env` is replaced with one
   that sets Qt's `wayland` platform and takes the output's size from the
   session, and the compositor follows the window when Android turns or
-  resizes it (luna-surfacemanager 2.0.0^20261124git57fc6e4-5).
+  resizes it (luna-surfacemanager 2.0.0^20261124git57fc6e4-5). On a phone
+  Selkie asks its clients to draw at Android's display scale; the shell's
+  sizes have that scale in them already, so `caspian-nest` asks Selkie for
+  the scale and gives Qt the inverse (`QT_SCALE_FACTOR`).
 - **The session entry** is `caspian.desktop`: `X-Droidc-Renderer=wayland`
   and `caspian-droidc-session {width} {height} {scale}`. The script writes
   the window's size, the host's display and the shell's grid unit (8
@@ -230,5 +234,8 @@ both ways, and fails the second if the stand-in could not start one of the
 session's units.
 
 Not there yet: the launcher is empty, as on the bootable image (no web app
-manager, so no LuneOS apps); there is no sound; and nothing has been tried
-on a phone, only against Selkie's compositor on Linux in the droidc gate.
+manager, so no LuneOS apps); there is no sound; and nobody has tried it on a
+phone. In Selkie's app on the emulator the shell comes up and answers a tap
+(`tests/android/emulator.sh`). That needs a Selkie whose droidc has
+droidc-dev/droidc#391: before it, Android 14 to 16 stop the image's
+`systemd --user` from starting, and on x86_64 the stand-in's units too.
