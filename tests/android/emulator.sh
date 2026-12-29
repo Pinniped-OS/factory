@@ -103,7 +103,7 @@ fail() { echo "FAIL: $*"; rc=1; }
 
 finish() {
   local f
-  for f in installed desktop desktop-later; do [[ ! -s "$OUT/$f.png" ]] || print_shot "$f"; done
+  for f in home installed desktop desktop-later; do [[ ! -s "$OUT/$f.png" ]] || print_shot "$f"; done
   for f in desktop user-services; do
     adb shell cat "/data/data/$PKG/cache/$f.log" >"$OUT/$f.log" 2>&1
   done
@@ -123,7 +123,7 @@ finish() {
     grep -A20 "AndroidRuntime: Process: $PKG" "$OUT/logcat.txt" | head -60
   fi
   grep -E '^(warn|note): ' "$OUT/user-services.log"
-  if [[ "$rc" != 0 ]]; then
+  if [[ "$rc" != 0 || -n "${LOG_LINES:-}" ]]; then
     for f in desktop user-services journal proot-fail; do
       echo "::group::$f.log (its end)"; tail -${LOG_LINES:-400} "$OUT/$f.log" | cut -c1-400; echo "::endgroup::"
     done
@@ -137,8 +137,7 @@ finish() {
 
 # For the session's logs, which are the app's own. The app isn't run as root.
 adb root >/dev/null 2>&1
-sleep 5
-adb wait-for-device
+for _ in $(seq 30); do [[ "$(adb shell id -u 2>/dev/null | tr -d '\r')" == 0 ]] && break; sleep 2; done
 
 # Android stops a guest's processes ("phantom processes") unless told not to;
 # Selkie asks a person to change the same setting.
@@ -199,6 +198,18 @@ echo "installed in $((SECONDS - start))s"
 # "Done" is also what each finished step is called while it installs.
 tap_text '^Done$'
 wait_for_text "$DESKTOP" 60 || { shot installed; fail "no way to open the desktop"; finish; }
+
+# Files to try in the guest in place of the image's: PATCHES is a directory
+# laid out like the guest's /.
+if [[ -n "${PATCHES:-}" ]]; then
+  while IFS= read -r f; do
+    adb push "$PATCHES/$f" /data/local/tmp/patch >/dev/null
+    # Written into the installed file, which keeps its owner, mode and label.
+    for t in $(adb shell "find /data/data/$PKG/files -type f -path '*/$f' 2>/dev/null" </dev/null | tr -d '\r'); do
+      echo "patched $t"; adb shell "cat /data/local/tmp/patch > '$t'" </dev/null
+    done
+  done < <(cd "$PATCHES" && find . -type f | sed 's|^\./||')
+fi
 
 echo "== Open the desktop"
 tap_text "$DESKTOP" || { shot desktop; fail "no way to open the desktop"; finish; }

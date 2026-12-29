@@ -9,11 +9,90 @@ the compositor to draw in from the same variable, so it can't hold both
 names. libwayland takes an open connection in WAYLAND_SOCKET before it looks
 at WAYLAND_DISPLAY: connect to the host here, hand the connection over, and
 WAYLAND_DISPLAY stays the compositor's own.
+
+The host's scale is taken back out as well. On a phone Selkie asks its
+clients to draw at Android's display scale, and Qt would do so on top of the
+shell's own sizes, which are in pixels already (caspian-droidc-session's grid
+unit): everything came out 2.6 times too large. CASPIAN_QT_SCALE is the
+inverse of the scale Qt will take from the host, for product.env.
 """
 
 import os
 import socket
+import struct
 import sys
+
+
+def host_scale(path):
+    """The scale Qt's wayland platform takes from the compositor at `path`."""
+    # Ids have to be used in this order.
+    display, registry, sync, output, manager, compositor, surface, fractional = range(1, 9)
+    done = manager
+    found = {}
+    scale = {}
+    with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as s:
+        s.settimeout(5)
+        s.connect(path)
+
+        def send(obj, opcode, payload=b""):
+            s.sendall(struct.pack("=IHH", obj, opcode, 8 + len(payload)) + payload)
+
+        def events():
+            buf = b""
+            while True:
+                data = s.recv(65536)
+                if not data:
+                    raise OSError("the compositor closed the connection")
+                buf += data
+                while len(buf) >= 8:
+                    obj, opcode, size = struct.unpack_from("=IHH", buf)
+                    if size < 8 or len(buf) < size:
+                        break
+                    yield obj, opcode, buf[8:size]
+                    buf = buf[size:]
+
+        def bind(interface, version, new):
+            name, offered = found[interface]
+            text = interface.encode() + b"\0"
+            send(registry, 0, struct.pack("=II", name, len(text)) + text
+                 + b"\0" * (-len(text) % 4)
+                 + struct.pack("=II", min(version, offered), new))
+
+        send(display, 1, struct.pack("=I", registry))
+        send(display, 0, struct.pack("=I", sync))
+        asked = False
+        for obj, opcode, data in events():
+            if (obj, opcode) == (display, 0):
+                raise OSError(f"the compositor refused a request: {data[12:].decode(errors='replace')}")
+            if (obj, opcode) == (registry, 0):
+                name, length = struct.unpack_from("=II", data)
+                interface = data[8:8 + length - 1].decode()
+                version, = struct.unpack_from("=I", data, 8 + (length + 3) // 4 * 4)
+                found.setdefault(interface, (name, version))
+            elif asked and (obj, opcode) == (done, 0):
+                break
+            elif (obj, opcode) == (output, 3):  # wl_output.scale
+                scale["whole"], = struct.unpack("=i", data)
+            elif (obj, opcode) == (fractional, 0):  # preferred_scale, in 120ths
+                scale["fractional"] = struct.unpack("=I", data)[0] / 120
+            elif (obj, opcode) == (sync, 0) and not asked:
+                # Every global is known now; ask each that has a say.
+                asked = True
+                if "wl_output" not in found:
+                    break
+                bind("wl_output", 2, output)
+                # Qt takes a fractional scale only where it can also scale the
+                # window's buffer.
+                if {"wl_compositor", "wp_viewporter",
+                        "wp_fractional_scale_manager_v1"} <= found.keys():
+                    bind("wp_fractional_scale_manager_v1", 1, manager)
+                    bind("wl_compositor", 1, compositor)
+                    send(compositor, 0, struct.pack("=I", surface))
+                    send(manager, 1, struct.pack("=II", fractional, surface))
+                    done = fractional + 1
+                send(display, 0, struct.pack("=I", done))
+    return max(1.0, scale.get("fractional", scale.get("whole", 1)))
+
 
 path = os.environ.get("CASPIAN_HOST_DISPLAY")
 if len(sys.argv) < 2 or not path:
@@ -23,6 +102,13 @@ try:
     host.connect(path)
 except OSError as e:
     sys.exit(f"caspian-nest: {path}: {e}")
+try:
+    scale = host_scale(path)
+except (OSError, struct.error) as e:
+    print(f"caspian-nest: no scale from {path}, taking 1: {e}", file=sys.stderr)
+    scale = 1.0
+print(f"caspian-nest: the host's scale is {scale:g}", file=sys.stderr)
+os.environ["CASPIAN_QT_SCALE"] = f"{1 / scale:.6f}"
 os.set_inheritable(host.fileno(), True)
 os.environ["WAYLAND_SOCKET"] = str(host.fileno())
 os.execvp(sys.argv[1], sys.argv[1:])

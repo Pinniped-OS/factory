@@ -41,6 +41,7 @@ jobs:
     env:
       IMAGE: ${{ matrix.image }}
       LOG_LINES: 3000
+      PATCHES: ${{ github.workspace }}/patches
       # Until Selkie ships a droidc whose user manager starts units on x86_64 Android.
       DROIDC: ${{ inputs.droidc || 'b473ceaf56010b6c347dc04add99f23434b5f73e' }}
     steps:
@@ -60,6 +61,12 @@ jobs:
           echo "droidc: $(cat apk/DROIDC_COMMIT.txt)"
 
       - run: python3 -m pip install --user --break-system-packages pillow
+
+      - name: Files of this commit to try in the image
+        run: |
+          d=build_files/caspian/droidc
+          install -D "$d/caspian-nest" patches/usr/libexec/pinniped-os/caspian-nest
+          install -D "$d/product.env" patches/etc/surface-manager.d/product.env
 
       # Only the droidc that runs in the guest (its supervisor and user manager).
       # The app is then signed again, with a key made here.
