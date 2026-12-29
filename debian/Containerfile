@@ -32,8 +32,13 @@ COPY build_files/weddell /images/weddell
 FROM ctx AS droidc-ctx
 COPY build_files/shared/30-homebrew.sh /build_files/shared/30-homebrew.sh
 COPY system_files/platforms/droidc /system_files/platforms/droidc
+COPY build_files/baikal /images/baikal
 COPY system_files/shared/etc/profile.d/pinniped-brew.sh /system_files/shared/etc/profile.d/
 COPY system_files/shared/usr/libexec/pinniped-os/brew-setup /system_files/shared/usr/libexec/pinniped-os/
+
+# Baikal's shell build, apart so only a change to it rebuilds the shell.
+FROM scratch AS baikal-ctx
+COPY build_files/baikal/shell /shell
 
 # Only what the bootc build reads, so a change elsewhere in debian/ keeps
 # the bootc build's cached layers.
@@ -62,11 +67,19 @@ RUN --mount=type=bind,from=ctx,source=/,target=/ctx \
     RELEASE="${RELEASE}" APT_SNAPSHOT="${APT_SNAPSHOT}" /ctx/debian/apt-source.sh src && \
     /ctx/images/weddell/qtmir/build.sh
 
+# Baikal's shell: AsteroidOS's asteroid-launcher and the Nemo libraries under
+# it, which Debian doesn't package, built from source (build_files/baikal/shell/).
+FROM ${BASE_IMAGE}:${RELEASE}${BASE_DIGEST} AS baikal-shell
+RUN --mount=type=bind,from=baikal-ctx,source=/,target=/ctx \
+    /ctx/shell/stage.sh
+
 # One stage per image, named packages-<image>, so that only the image being
 # built builds its packages: Monk has none.
 FROM scratch AS packages-monk
 FROM scratch AS packages-weddell
 COPY --from=qtmir-build /out /qtmir
+FROM scratch AS packages-baikal
+COPY --from=baikal-shell /out /baikal-shell
 FROM packages-${IMAGE_NAME} AS packages
 
 # --- the image ---------------------------------------------------------------

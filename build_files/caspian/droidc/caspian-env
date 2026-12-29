@@ -1,0 +1,18 @@
+#!/bin/sh
+# Run a command of Caspian's droidc session with the session's settings.
+#
+# Usage: caspian-env COMMAND [ARG...]
+#
+# caspian-droidc-session writes them where every unit of the session finds
+# them. A unit's own EnvironmentFile= would do, but the file is the user's
+# and so needs %t or %h in its path, which droidc's stand-in for
+# `systemd --user` does not expand.
+set -eu
+env=/tmp/luna-session/session.env
+if [ -r "${env}" ]; then
+    set -a
+    # shellcheck source=/dev/null
+    . "${env}"
+    set +a
+fi
+exec "$@"

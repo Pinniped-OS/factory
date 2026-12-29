@@ -10,8 +10,9 @@ Status: `monk:forky` is published for armhf only, signed with the factory
 key. amd64 and arm64 are built, installed and booted on every pull request
 but not published yet (see "Publishing" below). It is not in the image
 catalog yet. `weddell:forky` (Lomiri, amd64 and arm64) is built, installed
-and booted the same way, and not published yet either. Its tag for Selkie on
-Android, `weddell:forky-droidc`, is published.
+and booted the same way, and published from main once both have booted (see
+"Publishing" below). The tags for Selkie on Android, `weddell:forky-droidc`
+and `monk:forky-droidc`, are published.
 
 ## Why Debian
 
@@ -92,6 +93,14 @@ arm64 runners don't: Lomiri gives Mir ten seconds to start and aborts
 otherwise, and under emulation that is too few. The boot test says when it
 skipped the check.
 
+A second boot goes past the login screen (`WANT_SESSION=1`). A user is added
+to that boot only, through systemd credentials, and LightDM logs them in.
+The test passes when Lomiri's unit in that user's session is active, is still
+active a minute later with no restart, has a `lomiri` process, and the screen
+has drawn. The job's log has the session's units and its warnings, counted.
+It needs KVM too, so it runs for amd64 only. It shows the shell starts and
+stays up; it doesn't press a key, open an app or unlock anything.
+
 Weddell's qtmir also carries two commits from qtmir's merge request 197, so
 Lomiri draws on a display with no hardware GL. Without them it runs and the
 screen stays empty, which is what the boot test's VM has: a display with no
@@ -117,6 +126,57 @@ in a window of Selkie's compositor:
 
 Its rows are in `matrix.py`'s `build` list with the other `-droidc` images,
 so the droidc gate blocks merging for it as it does for them.
+
+## Monk in Selkie
+
+`[images.monk-debian-droidc]` is `monk:forky-droidc` (alias
+`monk:debian-droidc`): the shared build with `debian/droidc.sh` and nothing
+else, no kernel and no bootc, terminal only. It is for devices Fedora has no
+build for. Selkie's watch app runs on 32-bit ARM, which most Wear OS watches
+are, and the watch image (Baikal, factory#300) will be built on this.
+
+It is published for amd64 and arm64 so far, through the droidc gate. armhf
+is the reason it exists and isn't in yet: the gate has to start an armhf
+guest first. Until then a 32-bit watch takes `monk:forky`, the bootable
+armhf image, which droidc unpacks without its kernel.
+
+## Baikal, the watch image
+
+`[images.baikal-droidc]` is `baikal:forky-droidc` (factory#398): the shared
+build, `debian/droidc.sh`, and AsteroidOS's watch shell, `asteroid-launcher`,
+for Selkie on Wear OS. There is no bootable Baikal yet
+([factory#400](https://github.com/Pinniped-OS/factory/issues/400)).
+
+Debian packages neither the shell nor the Nemo libraries under it, so the
+Containerfile's `baikal-shell` stage, which only a Baikal build runs
+(`packages-baikal`), builds them from source
+(`build_files/baikal/shell/`): 25 components at the commits AsteroidOS pins
+in meta-asteroid, with the patches its recipes list. `components.tsv` is the
+list; to move a pin, change the commit there. The stage strips the result and
+leaves out headers and tests. `spikes/baikal/` runs the same stage and has
+what was learned getting it to draw.
+
+`build_files/baikal/install.sh` adds Qt's QML modules and Mesa, and
+`build_files/baikal/droidc.sh` makes the shell work in a window of Selkie's
+compositor:
+
+- The session is `/usr/libexec/pinniped-os/baikal-session`, named in
+  `/usr/share/wayland-sessions/asteroid.desktop`.
+- The shell is a compositor for its own apps. Its display is `baikal-0`,
+  since Selkie's is `wayland-0`.
+- The shell shows its window only once mce, Nemo's hardware daemon, says the
+  display is on. Android owns the display, so a stand-in
+  (`baikal-mce`, from `shell/mce-stand-in.c`) answers "on" on the system bus.
+  The session starts it, since droidc's system bus doesn't start services on
+  demand.
+- `/etc/asteroid/machine.conf` says the screen is round.
+- The shell's first-run setup is marked done: Android has the language, the
+  time and pairing.
+
+It is built for amd64 and arm64 so far. Most Wear OS watches are 32-bit ARM;
+armv7 joins with the Debian line's armv7 overlays
+([factory#397](https://github.com/Pinniped-OS/factory/issues/397)). Selkie's
+watch app shows only a terminal until it has a graphical session.
 
 ## The CI gates
 
@@ -168,13 +228,24 @@ it pushes the armhf image by digest, tags it `forky`, `forky-YYYYMMDD` and
 `cosign verify --key keys/cosign.pub`, and pulls it back through the
 image's own signature policy the way bootc will.
 
-`build.yml` doesn't publish the lane's bootable images yet, and `matrix.py`
-refuses one with `publish = true`. (`weddell:forky-droidc` is published with
-the other `-droidc` tags.) Two workflows tagging the same
-`monk:forky` would overwrite each other's index, so publishing moves in
-one step: a job that puts the armhf, amd64 and arm64 digests into one
-index, signs it, and adds the entry to the catalog marked `experimental`
-(`catalog.py` already writes that field).
+`build.yml` publishes a bootable image of the lane that has `publish = true`
+in `images.toml`, which today is `weddell:forky` (amd64 and arm64), marked
+`experimental` in the catalog. On main, the `debian` job exports each
+architecture's image once it has installed and booted, and pushes it by
+digest with no tag. `publish-debian` then signs each digest, tags the index
+`forky`, `forky-YYYYMMDD` and `debian`, signs the index and checks every
+signature. If either architecture didn't boot, nothing is tagged and the tags
+stay on the last image that did. On pull requests and in the merge queue the
+export runs and nothing is pushed.
+
+Not yet done for these images: an SBOM and build provenance (the `sbom` and
+`index-provenance` jobs read the Fedora lists), the vulnerability scan and
+the release notes. What "booted" proves is what the boot test checks, no
+more. No Weddell image has run on a physical device.
+
+`matrix.py` still refuses `publish = true` for Monk: two workflows tagging
+the same `monk:forky` would overwrite each other's index, so that moves in
+one step, a job that puts the armhf, amd64 and arm64 digests into one index.
 
 ## Building locally
 

@@ -13,7 +13,7 @@
 #            none        no graphical session (Monk)
 #            screencast  headless compositor shown through droidc's bridge (Harbor)
 #            wayland     nested in Selkie's compositor (Hooded, Harp, Ringed, Elephant,
-#                        Weddell)
+#                        Leopard, Weddell)
 #
 # Env: GATE_UNSIGNED=1 passes --insecure-allow-unsigned (images in a local
 # registry before signing). GATE_WORK picks the work directory.
@@ -157,6 +157,8 @@ fail() { echo "FAIL: $*"; exit 1; }
 [ "$(id -u)" != 0 ] || fail "running as root"
 command -v brew >/dev/null || fail "brew is not on PATH after the first login"
 brew --version | head -n1
+# brew downloads with curl and can't install its own without one.
+curl --version >/dev/null || fail "curl doesn't run, so brew can't download anything"
 # droidc clears the write bits under /usr (its stand-in for bootc's read-only
 # /usr), so the prefix copied from the seed must get them back: brew takes
 # its locks in var/homebrew and installs into Cellar.
@@ -241,11 +243,33 @@ case "${XDG_CURRENT_DESKTOP:-}" in
   Phosh:GNOME) shell=phosh ;;
   KDE) shell=plasmashell ;;
   Lomiri) shell=lomiri ;;
+  LuneOS) shell=surface-manager ;;
+  gamescope) shell=gamescope-wl ;;
+  Asteroid) shell=asteroid-launch ;; # pgrep sees 15 characters of asteroid-launcher
   *) echo "wrong desktop identity: ${XDG_CURRENT_DESKTOP:-unset}"; exit 1 ;;
 esac
+# Lomiri keeps its per-user settings in AccountsService, which droidc's system
+# bus doesn't start: the image's session has to (factory#179).
+accounts_probe() {
+  call() { gdbus call --system --timeout 10 --dest org.freedesktop.Accounts "$@" 2>&1; }
+  user=$(call --object-path /org/freedesktop/Accounts --method org.freedesktop.Accounts.FindUserById "$(id -u)") \
+    || { echo "accounts: no user: $user"; return; }
+  path=$(printf '%s' "$user" | sed -n "s/.*objectpath '\([^']*\)'.*/\1/p")
+  [ -n "$path" ] || { echo "accounts: no user: $user"; return; }
+  for iface in org.freedesktop.Accounts.User com.lomiri.shell.AccountsService; do
+    out=$(call --object-path "$path" --method org.freedesktop.DBus.Properties.GetAll "$iface") \
+      || { echo "accounts: no $iface: $out"; return; }
+    echo "accounts $iface: $(printf '%s' "$out" | cut -c1-300)"
+  done
+  # Saving a choice, as the wizard does. Reported, not required: root owns
+  # the daemon's /var/lib here, where in Selkie the app's user owns the guest.
+  echo "accounts SetLanguage: $(call --object-path "$path" --method org.freedesktop.Accounts.User.SetLanguage en_US.UTF-8 | cut -c1-200)"
+  echo "accounts: $path"
+}
 for i in $(seq 120); do
   if pgrep -x "$shell" >/dev/null; then
     sleep 20
+    [ "$shell" != lomiri ] || accounts_probe
     pgrep -x "$shell" >/dev/null && { printf '\nshell up: %s\n' "$shell"; exit 0; }
     echo "$shell exited"; exit 1
   fi
@@ -259,8 +283,9 @@ if command -v phosh-session >/dev/null; then
 fi
 # CI has no journal to read later: print what reaches droidc's journal
 # stand-in and the units' own output.
-WAYLAND_DISPLAY=wayland-host WLR_RENDERER=pixman DROIDC_JOURNAL=stderr DROIDC_SYSTEMD_STDIO=inherit \
-  timeout 300 droidc supervise --session --systemd auto -- /bin/bash /home/gate/.gate-wait
+# Leopard's session draws a cube in place of Steam, which would fetch itself from Valve.
+WAYLAND_DISPLAY=wayland-host WLR_RENDERER=pixman PINNIPED_GAMESCOPE_CLIENT=vkcube DROIDC_JOURNAL=stderr DROIDC_SYSTEMD_STDIO=inherit \
+  timeout 300 droidc supervise --session --systemd "${GATE_SYSTEMD:-auto}" -- /bin/bash /home/gate/.gate-wait
 rc=$?
 # On a line of its own: a journal line cut off without a newline would otherwise run into it.
 printf '\nsupervise exited %s\n' "$rc"
@@ -315,11 +340,41 @@ GUEST
     echo "::warning::droidc gate ($REF): $unit crashed during the session"
   done < <(grep -oE 'systemd \[[^]]*\]: [A-Za-z0-9@_.-]+\.service: Main process exited, code=dumped' <<<"$OUT" \
     | grep -oE '[A-Za-z0-9@_.-]+\.service' | sort -u)
+  # Lomiri's wizard and settings save through AccountsService, which the
+  # image's session starts itself under droidc.
+  if [[ "$shell_unit" == lomiri.service ]]; then
+    grep -E '^accounts( |:)' <<<"$OUT" || true
+    grep -q '^accounts: /org/freedesktop/Accounts/User' <<<"$OUT" \
+      || fail "AccountsService doesn't answer for the guest's user on the system bus"
+  fi
   # A desktop is more than a flat colour, and fills the phone's screen.
   grep '^{' "$WORK/compositor.log" \
     | jq -es 'any(.[]; .frame != null and .frame.width == 1080 and .frame.height == 2340 and .frame.sampled_colors > 16)' >/dev/null \
     || { echo "== compositor.log (tail)"; tail -n 5 "$WORK/compositor.log"; fail "the session drew no desktop at the output's size"; }
   echo "Session drew: $(grep '^{' "$WORK/compositor.log" | jq -c 'select(.frame) | .frame' | tail -n 1)"
+  # Where Selkie can't run the image's systemd --user, droidc's own user
+  # manager starts the session's units. An image whose session is made for
+  # both has to come up under it too.
+  if grep -qs '^DesktopNames=LuneOS$' "$RF"/usr/share/wayland-sessions/*.desktop; then
+    section "start the session again, under droidc's user manager (--systemd off)"
+    # The compositor keeps showing the last frame: only commits made from
+    # here on count as this session's.
+    commits=$(grep '^{' "$WORK/compositor.log" | jq -s 'map(.commits // 0) | max // 0')
+    OUT=$(guest "$WORK/session.sh" GATE_SYSTEMD=off) || true
+    printf '%s\n' "$OUT" >"$WORK/session-user-manager.log"
+    echo "$OUT" | tail -n 80
+    grep -q '^shell up: ' <<<"$OUT" || fail "the session did not start under droidc's user manager"
+    grep -q '^supervise exited 0$' <<<"$OUT" || fail "supervise did not exit cleanly under droidc's user manager"
+    # The compositor comes up without the services behind it: a unit the
+    # manager could not start is a session that does not work.
+    if grep -E '^user manager: .*(dependency failed: |\}: (Failed|Dependency)$)' <<<"$OUT"; then
+      fail "droidc's user manager could not start all of the session's units"
+    fi
+    grep '^{' "$WORK/compositor.log" \
+      | jq -es --argjson commits "$commits" 'any(.[]; (.commits // 0) > $commits and .frame != null and .frame.width == 1080 and .frame.height == 2340 and .frame.sampled_colors > 16)' >/dev/null \
+      || fail "the session drew no desktop under droidc's user manager"
+    echo "Session drew: $(grep '^{' "$WORK/compositor.log" | jq -c 'select(.frame) | .frame' | tail -n 1)"
+  fi
   ;;
 esac
 
