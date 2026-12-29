@@ -41,9 +41,11 @@ jobs:
     env:
       IMAGE: ${{ matrix.image }}
       LOG_LINES: 3000
+      # Caspian's launcher button.
+      TAP: ${{ contains(matrix.image, '/caspian:') && '540 2168' || '' }}
       PATCHES: ${{ github.workspace }}/patches
       # Until Selkie ships a droidc whose user manager starts units on x86_64 Android.
-      DROIDC: ${{ inputs.droidc || 'cd246c7f901de1965b68da11f87cffe2106b6ecf' }}
+      DROIDC: ${{ inputs.droidc || '7df0daba17eb7c93d278d46cc35b4b2a5074f1f7' }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:

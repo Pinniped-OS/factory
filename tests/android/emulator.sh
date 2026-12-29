@@ -103,7 +103,7 @@ fail() { echo "FAIL: $*"; rc=1; }
 
 finish() {
   local f
-  for f in home installed desktop desktop-later; do [[ ! -s "$OUT/$f.png" ]] || print_shot "$f"; done
+  for f in home installed desktop desktop-later tapped; do [[ ! -s "$OUT/$f.png" ]] || print_shot "$f"; done
   for f in desktop user-services; do
     adb shell cat "/data/data/$PKG/cache/$f.log" >"$OUT/$f.log" 2>&1
   done
@@ -143,6 +143,8 @@ for _ in $(seq 30); do [[ "$(adb shell id -u 2>/dev/null | tr -d '\r')" == 0 ]] 
 # Selkie asks a person to change the same setting.
 adb shell settings put global settings_enable_monitor_phantom_procs false
 adb shell device_config put activity_manager max_phantom_processes 2147483647 || true
+# Another app's "isn't responding" dialog would cover Selkie.
+adb shell settings put global hide_error_dialogs 1
 adb shell settings put system accelerometer_rotation 0
 adb shell settings put system screen_off_timeout 1800000
 adb shell svc power stayon true
@@ -237,5 +239,23 @@ screen_text >/dev/null
 n=$(colours desktop-later); echo "$n colours"
 ((n > 200)) || fail "the desktop went blank ($n colours)"
 adb shell dumpsys meminfo "$PKG" | grep -E 'TOTAL PSS|TOTAL:' | head -2 | tee "$OUT/memory.txt"
+
+# TAP: a place on the screen that does something in this image's shell.
+if [[ -n "${TAP:-}" && "$rc" == 0 ]]; then
+  echo "== Tap at $TAP"
+  # shellcheck disable=SC2086 # two numbers
+  adb shell input tap $TAP
+  sleep 8
+  shot tapped
+  python3 - "$OUT/desktop-later.png" "$OUT/tapped.png" <<'PY' || fail "nothing happened on a tap"
+import sys
+from PIL import Image, ImageChops
+# Below the status bar, whose clock changes by itself.
+a, b = (Image.open(f).convert("RGB").crop((0, 200, 1080, 2340)) for f in sys.argv[1:])
+changed = sum(ImageChops.difference(a, b).convert("L").point(lambda v: v > 16 and 1).histogram()[1:])
+print(f"{changed * 100 // (a.width * a.height)}% of the screen changed")
+sys.exit(changed * 100 < a.width * a.height * 5)
+PY
+fi
 
 finish
