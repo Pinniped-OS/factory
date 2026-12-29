@@ -587,6 +587,12 @@ if [[ "$SESSION" != none ]]; then
     on_bus gdbus call --session --timeout 10 --dest org.freedesktop.portal.Desktop \
       --object-path /org/freedesktop/portal/desktop --method org.freedesktop.portal.Settings.ReadOne \
       org.freedesktop.appearance color-scheme 2>&1 | sed 's/^/color-scheme: /' || true
+  elif [[ $((SECONDS - t0)) -lt 30 ]]; then
+    # droidc tells the bus at once when the portal can't start (droidc #305),
+    # so apps get an error and don't wait: they open, without the portal.
+    echo "$out" | tail -n 5
+    diagnose
+    problem "xdg-desktop-portal can't start for apps on their own ($(tail -n 1 <<<"$out" | cut -c1-160)): they open without waiting, but without the portal's settings, file chooser or link opening"
   else
     echo "$out" | tail -n 5
     diagnose

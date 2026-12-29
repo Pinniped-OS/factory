@@ -52,7 +52,9 @@ the guest's logs, the screenshots (`*.png`) and what droidc listed
    web apps and whose web app manager isn't packaged.
    Before them, xdg-desktop-portal must answer on the session bus, and no app
    may give up on a portal call as it starts: GTK waits 25 seconds for each
-   one, so an unanswered portal makes every app slow to open. When an app or
+   one, so an unanswered portal makes every app slow to open. A portal that
+   can't start at all is reported on its own: apps then open at once, but
+   without the portal's settings, file chooser or link opening. When an app or
    the session shows nothing, the gate prints the guest's processes, the
    session bus names, the session compositor's own log lines and the
    keeper's log, and for an app launched in the session what the bus and
