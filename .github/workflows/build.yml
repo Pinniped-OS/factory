@@ -332,9 +332,23 @@ jobs:
           cargo build --release --locked --bin selkie-compositor-headless
           cp target/release/selkie-compositor-headless ../../../bin/selkie-compositor
 
-      - run: |
-          bin/droidc --version
-          file bin/*.so
+      # Not every ubuntu-24.04-arm machine runs AArch32 programs: on one that
+      # doesn't, the armv7 binary fails with "Exec format error". Check it
+      # under qemu-user there instead of failing the build.
+      - env:
+          ARCH: ${{ matrix.arch }}
+        run: |
+          file bin/droidc bin/*.so
+          if bin/droidc --version; then
+            exit 0
+          fi
+          if [ "${ARCH}" != armv7 ]; then
+            exit 1
+          fi
+          echo "::warning::This runner can't run 32-bit ARM programs natively; checking droidc under qemu-user"
+          sudo apt-get update -q
+          sudo apt-get install -y -q --no-install-recommends qemu-user-static
+          qemu-arm-static bin/droidc --version
 
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
