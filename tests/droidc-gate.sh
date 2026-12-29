@@ -1022,8 +1022,15 @@ if grep -qs '^DesktopNames=LuneOS$' "$RF"/usr/share/wayland-sessions/*.desktop; 
   if [[ -n "$up" ]]; then
     echo "under droidc's user manager the session showed its first frame after ${up}s: $(comp_stats)"
     sleep 10
-    alive session-um || problem "the $SID session exited under droidc's user manager after its first frame"
-    pgrep -u "$U" -x "$SHELL_PROC" >/dev/null || problem "no $SHELL_PROC process in the session under droidc's user manager"
+    um_ok=1
+    alive session-um || { um_ok=; problem "the $SID session exited under droidc's user manager after its first frame"; }
+    pgrep -u "$U" -x "$SHELL_PROC" >/dev/null || { um_ok=; problem "no $SHELL_PROC process in the session under droidc's user manager"; }
+    if [[ -z "$um_ok" ]]; then
+      # Why: the manager's own lines about the units, and the session's last words.
+      echo "== the user manager's lines"
+      grep -a '^user manager: ' "$WORK/session-um.log" | cut -c1-240 | tail -n 60 || true
+      tail_log session-um 150
+    fi
   else
     tail_log session-um 150
     problem "in 300s the $SID session showed nothing under droidc's user manager$(alive session-um || echo ' (it exited)')"
