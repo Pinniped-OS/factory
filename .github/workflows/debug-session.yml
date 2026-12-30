@@ -52,7 +52,8 @@ jobs:
           esac
       - name: Whole session log
         if: always()
-        run: grep -v 'TypeError: Cannot read property' "$GATE_WORK/session.log" | cut -c1-400 | tail -n 700
+        run: |
+          grep -v 'TypeError: Cannot read property' "$GATE_WORK/session.log" | cut -c1-400 | tail -n 700
       - name: Backtraces
         if: always()
         run: |
