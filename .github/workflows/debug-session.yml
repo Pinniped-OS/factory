@@ -47,7 +47,7 @@ jobs:
         run: |
           chmod +x bin/droidc bin/selkie-compositor
           case '${{ matrix.image }}' in
-            weddell*) tests/debug/session-cores.sh "$PWD/bin/droidc" "$REF" '${{ matrix.size }}' 130 2560x1495 1080x2000 1596x996 1080x2340 ;;
+            weddell*) tests/debug/session-cores.sh "$PWD/bin/droidc" "$REF" '${{ matrix.size }}' 170 2560x1495 1080x2000 1596x996 1080x2340 ;;
             *) tests/debug/session-cores.sh "$PWD/bin/droidc" "$REF" '${{ matrix.size }}' 110 ;;
           esac
       - name: Whole session log

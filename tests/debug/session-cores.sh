@@ -50,6 +50,17 @@ if ((${#shift_args[@]})); then
     sleep 6
     printf 'save\nstats\n' >&7
   done
+  # Two sizes in quick succession, as Android sends them when the control bar
+  # or the keyboard goes and the window comes back.
+  for gap in 0.002 0.01 0.03 0.06 0.12; do
+    for n in 1 2 3; do
+      kill -0 "$HPID" || break
+      echo "$(date -u +%T.%3N) burst $gap #$n" | tee -a "$WORK/resizes.log"
+      for size in "${shift_args[@]}"; do printf 'size %s\n' "${size/x/ }" >&7; sleep "$gap"; done
+      sleep 2
+    done
+  done
+  printf 'save\nstats\n' >&7
 fi
 wait "$GPID" || true
 printf 'save\nstats\n' >&7; sleep 1
