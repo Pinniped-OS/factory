@@ -339,6 +339,23 @@ merge queue batch. A shebang script elsewhere with no extension is still
 linted, but only when one of those paths also changes. It is not a required check. Merge order still
 waits for it, like any other check on a pull request.
 
+## Containers on a watch
+
+Baikal runs as a container in Selkie's watch app, not as a boot, so it has
+no detection level and no ledger record. What has been seen
+([factory#399](https://github.com/Pinniped-OS/factory/issues/399)):
+
+| Date | Watch | Image | Result |
+| --- | --- | --- | --- |
+| 2026-12-30 | Wear OS emulator, API 34, x86_64, 454x454 round | `ghcr.io/pinniped-os/baikal:forky-droidc` | Installed in 38 s and shown as signed. AsteroidOS's watch face drew with the right time. The terminal opened. |
+
+In that run the download and install took about 2.8 GB of disk. With the
+shell up, `asteroid-launcher` had 302 MB resident and everything Selkie ran
+had 478 MB, counting shared pages once per process.
+
+Not tested yet: a real watch, the 32-bit ARM image, touch and the crown.
+`.github/workflows/wear-emulator.yml` repeats the emulator run.
+
 ## Not in this contract yet
 
 - Making the QEMU boot gate (#29, #183) write these records.
