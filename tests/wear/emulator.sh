@@ -69,6 +69,35 @@ PY
 
 shot() { adb exec-out screencap -p > "$OUT/$1.png" || true; }
 
+# Prints a small copy of a screenshot into the log, as base64: the log can be
+# read in places the run's artifacts can't. To see one, decode what is between
+# its two markers.
+log_shot() {
+  python3 - "$OUT/$1.png" "$1" <<'PY'
+import base64, io, sys
+from PIL import Image
+im = Image.open(sys.argv[1]).convert("RGB")
+im.thumbnail((240, 240))
+out = io.BytesIO()
+im.save(out, "JPEG", quality=70)
+print(f"screenshot {sys.argv[2]} begin")
+print(base64.b64encode(out.getvalue()).decode())
+print(f"screenshot {sys.argv[2]} end")
+PY
+}
+
+# The memory of everything Selkie runs, the container's processes included
+# (they run as the app's user), and what the watch has left.
+memory() {
+  local user
+  user=$(adb shell ps -A -o USER,NAME | tr -d '\r' | awk -v p="$PKG" '$2 == p { print $1; exit }')
+  {
+    echo "$1: $(adb shell cat /proc/meminfo | tr -d '\r' | grep MemAvailable)"
+    adb shell ps -A -o USER,RSS,NAME | tr -d '\r' \
+      | awk -v u="$user" '$1 == u { n++; t += $2; print "  " $2 " kB " $3 } END { print "  " n " processes, " t " kB resident (shared pages counted in each)" }'
+  } | tee -a "$OUT/memory.txt"
+}
+
 # How many different colours a screenshot has: a screen that drew has many.
 colours() {
   python3 - "$OUT/$1.png" <<'PY'
@@ -162,7 +191,8 @@ if grep -qx 'Terminal' "$OUT/detail.txt"; then
   n=$(colours screen)
   echo "the screen has $n colours"
   [ "${n:-0}" -ge 16 ] || fail "the image's screen is blank or nearly so ($n colours)"
-  adb shell dumpsys meminfo "$PKG" | grep -E 'TOTAL PSS|TOTAL:' | head -2 | tee "$OUT/memory.txt"
+  log_shot screen
+  memory screen
   adb shell input keyevent KEYCODE_BACK
   wait_for_text '^Terminal$' 30 back || { fail "Back didn't return from the screen"; shot back; finish; }
   echo "== Open its terminal"
@@ -182,6 +212,7 @@ fi
 n=$(colours terminal)
 echo "the terminal has $n colours"
 [ "${n:-0}" -ge 3 ] || fail "the terminal is blank ($n colours)"
-adb shell dumpsys meminfo "$PKG" | grep -E 'TOTAL PSS|TOTAL:' | head -2 | tee -a "$OUT/memory.txt"
+log_shot terminal
+memory terminal
 
 finish

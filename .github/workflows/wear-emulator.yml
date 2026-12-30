@@ -18,7 +18,7 @@ on:
     inputs:
       image:
         description: Image to install, by its address
-        default: ghcr.io/pinniped-os/monk:fedora-droidc
+        default: ghcr.io/pinniped-os/baikal:forky-droidc
 
 permissions:
   contents: read
@@ -37,8 +37,7 @@ jobs:
       matrix:
         api: [34]
     env:
-      # Monk until baikal:forky-droidc is published (factory#398).
-      IMAGE: ${{ inputs.image || 'ghcr.io/pinniped-os/monk:fedora-droidc' }}
+      IMAGE: ${{ inputs.image || 'ghcr.io/pinniped-os/baikal:forky-droidc' }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
