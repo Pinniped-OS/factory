@@ -15,18 +15,11 @@ set -- "$1" "$2" wayland
 source "$setup"
 
 chmod 0777 "$GH"
-echo '/home/gate/core.%e.%p.%s' | sudo tee /proc/sys/kernel/core_pattern
+sudo install -m 0755 "$here/core-pipe.sh" /usr/local/bin/core-pipe
+echo '|/usr/local/bin/core-pipe %P %e' | sudo tee /proc/sys/kernel/core_pattern
 ulimit -c unlimited
 
-HOST=$(dirname "$D")/selkie-compositor
-mkfifo "$WORK/comp.in"
-"$HOST" "$RUN/wayland-host" "$SIZE" "$WORK/frame.ppm" <"$WORK/comp.in" >"$WORK/compositor.log" 2>&1 &
-HPID=$!
-exec 7>"$WORK/comp.in"
-trap 'kill $HPID 2>/dev/null || true' EXIT
-for _ in $(seq 50); do [[ -S "$RUN/wayland-host" ]] && break; sleep 0.2; done
 LINK=${LINK:-none}
-
 cat >"$WORK/session.sh" <<GUEST
 ulimit -c unlimited
 cat >/home/gate/.hold <<'WAIT'
@@ -58,43 +51,57 @@ if [ "$LINK" != none ]; then
 fi
 for i in \$(seq $HOLD); do
   sleep 1
+  [ ! -e /home/gate/.stop ] || break
   [ \$((i % 10)) = 0 ] && echo "hold \${i}s: \$(pgrep -l 'plasmashell|^lomiri\$|kwin_wayland|asteroid' | tr '\n' ' ')"
 done
 systemctl --user --failed --no-legend || true
 WAIT
 echo "session-start" >/home/gate/.started
-WAYLAND_DISPLAY=wayland-host WLR_RENDERER=pixman LIBGL_ALWAYS_SOFTWARE=1 DROIDC_JOURNAL=stderr DROIDC_SYSTEMD_STDIO=inherit \
+${WLDEBUG:+WAYLAND_DEBUG=$WLDEBUG }WAYLAND_DISPLAY=wayland-host WLR_RENDERER=pixman LIBGL_ALWAYS_SOFTWARE=1 DROIDC_JOURNAL=stderr DROIDC_SYSTEMD_STDIO=inherit \
   timeout $((HOLD + 60)) droidc supervise --session --systemd auto -- /bin/bash /home/gate/.hold
 echo; echo "supervise exited \$?"
 GUEST
-guest "$WORK/session.sh" >"$WORK/session.log" 2>&1 &
-GPID=$!
-if ((${#shift_args[@]})); then
-  sleep 60
-  for size in "${shift_args[@]}"; do
-    echo "$(date -u +%T.%3N) size $size" | tee -a "$WORK/resizes.log"
-    printf 'stats\nsize %s\n' "${size/x/ }" >&7
-    sleep 6
-    printf 'save\nstats\n' >&7
-  done
-  # Two sizes in quick succession, as Android sends them when the control bar
-  # or the keyboard goes and the window comes back.
-  for gap in 0.002 0.01 0.03 0.06 0.12; do
-    for n in 1 2 3; do
-      kill -0 "$HPID" || break
-      echo "$(date -u +%T.%3N) burst $gap #$n" | tee -a "$WORK/resizes.log"
-      for size in "${shift_args[@]}"; do printf 'size %s\n' "${size/x/ }" >&7; sleep "$gap"; done
-      sleep 2
+
+HOST=$(dirname "$D")/selkie-compositor
+stats() { echo stats >&7 || true; sleep 0.3; tail -n 1 "$WORK/compositor.log"; }
+one() {
+  echo "::group::attempt $1"
+  rm -f "$WORK/comp.in" "$RUN/wayland-host"; mkfifo "$WORK/comp.in"
+  "$HOST" "$RUN/wayland-host" "$SIZE" "$WORK/frame.ppm" <"$WORK/comp.in" >"$WORK/compositor.log" 2>&1 &
+  HPID=$!
+  exec 7>"$WORK/comp.in"
+  for _ in $(seq 50); do [[ -S "$RUN/wayland-host" ]] && break; sleep 0.2; done
+  guest "$WORK/session.sh" >"$WORK/session.$1.log" 2>&1 &
+  GPID=$!
+  if ((${#shift_args[@]})); then
+    for _ in $(seq 90); do stats | grep -qE '"sampled_colors":([5-9][0-9]|[0-9]{3})' && break; sleep 1; done
+    sleep 8
+    echo "drawn: $(stats)"
+    for size in "${shift_args[@]}"; do echo "size ${size/x/ }" >&7; sleep 2; done
+    echo "after resizes one at a time: $(stats)"
+    for gap in 0.001 0.003 0.006 0.01 0.02 0.03 0.05 0.08; do
+      for n in 1 2 3 4; do
+        for size in "${shift_args[@]}"; do echo "size ${size/x/ }" >&7; sleep "$gap"; done
+        sleep 0.7
+        s=$(stats)
+        if grep -q '"clients":0' <<<"$s"; then echo "$(date -u +%T.%3N) GONE after burst $gap #$n: $s"; break 2; fi
+      done
+      echo "$(date -u +%T.%3N) alive after bursts of $gap: $s"
     done
-  done
-  printf 'save\nstats\n' >&7
-fi
-wait "$GPID" || true
-printf 'save\nstats\n' >&7; sleep 1
+    touch "$GH/.stop"
+  fi
+  wait "$GPID" || true
+  echo "end: $(stats)"
+  exec 7>&-; kill "$HPID" 2>/dev/null || true; wait "$HPID" 2>/dev/null || true
+  rm -f "$GH/.stop"
+  echo "::endgroup::"
+}
+trap 'kill $HPID 2>/dev/null || true' EXIT
+for n in $(seq "${ATTEMPTS:-1}"); do one "$n"; done
 section "host-link"; tail -n 20 "$GH/link.log" 2>/dev/null || true
-section "compositor"; tail -n 12 "$WORK/compositor.log"
 section "units and holds"
-grep -nE 'hold [0-9]+s|supervise exited|(plasma-plasmashell|lomiri|lomiri-keyboard)\.service.*(Start|Stop|exited|Failed|Scheduled)|● |terminate called|what\(\)|Fatal signal|setGeometry|QtCompositor' "$WORK/session.log" | cut -c1-300 | tail -n 120 || true
+grep -nE 'hold [0-9]+s|supervise exited|Main process exited|terminate called|what\(\)|std::exception::what|fatal|Fatal|wl_display.*error' "$WORK"/session.*.log | sed "s|$WORK/||" | cut -c1-300 | tail -n 150 || true
 mkdir -p "$WORK/cores"
-sudo sh -c "mv $GH/core.* $WORK/cores/ 2>/dev/null; chmod -R a+rX $WORK/cores" || true
+sleep 3
+sudo sh -c "mv /var/tmp/cores/core.* $WORK/cores/ 2>/dev/null; chmod -R a+rX $WORK/cores" || true
 ls -la "$WORK/cores"

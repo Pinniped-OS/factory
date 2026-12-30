@@ -8,16 +8,22 @@ permissions:
   packages: read
 jobs:
   cores:
-    name: ${{ matrix.image }} ${{ matrix.size }} ${{ matrix.link }} (${{ matrix.arch }})
+    name: ${{ matrix.image }} ${{ matrix.link }}${{ matrix.fix }} (${{ matrix.arch }})
     runs-on: ${{ matrix.arch == 'aarch64' && 'ubuntu-24.04-arm' || 'ubuntu-24.04' }}
-    timeout-minutes: 45
+    timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
-        arch: [x86_64, aarch64]
-        size: [2560x1440]
-        image: ["harp:45-droidc"]
-        link: [none, tablet, phone]
+        include:
+          - { arch: aarch64, image: "harp:45-droidc", link: tablet, size: 2560x1440 }
+          - { arch: x86_64, image: "harp:45-droidc", link: tablet, size: 2560x1440 }
+          - { arch: x86_64, image: "harp:45-droidc", link: phone, size: 2560x1440 }
+          - { arch: x86_64, image: "harp:45-droidc", link: none, size: 2560x1440 }
+          - { arch: aarch64, image: "weddell:forky-droidc", fix: "as published", size: 2560x1440 }
+          - { arch: x86_64, image: "weddell:forky-droidc", fix: "as published, Wayland log", wldebug: client, size: 2560x1440 }
+          - { arch: x86_64, image: "weddell:forky-droidc", fix: "as published", size: 2560x1440 }
+          - { arch: aarch64, image: "weddell:forky-droidc", fix: "patched Mir", size: 2560x1440 }
+          - { arch: x86_64, image: "weddell:forky-droidc", fix: "patched Mir", size: 2560x1440 }
     env:
       REF: localhost:5000/debug:latest
       GATE_UNSIGNED: "1"
@@ -43,19 +49,40 @@ jobs:
           mkdir ctx
           printf '[Manager]\nDefaultLimitCORE=infinity:infinity\n' > ctx/core.conf
           printf 'FROM ghcr.io/pinniped-os/%s\nCOPY core.conf /etc/systemd/user.conf.d/50-core.conf\n' '${{ matrix.image }}' > ctx/Containerfile
-          docker build -q --provenance=false -t "$REF" -f ctx/Containerfile ctx
+          if [[ '${{ matrix.fix }}' == 'patched Mir' ]]; then
+            cp -r build_files/weddell/mir debian/apt-source.sh ctx/
+            cat > ctx/Containerfile <<'C'
+          FROM docker.io/library/debian:forky AS mir
+          COPY . /ctx
+          RUN RELEASE=forky APT_SNAPSHOT=20261203T000000Z /ctx/apt-source.sh src && /ctx/mir/build.sh
+          FROM ghcr.io/pinniped-os/weddell:forky-droidc
+          COPY core.conf /etc/systemd/user.conf.d/50-core.conf
+          COPY --from=mir /out /tmp/mir
+          RUN dpkg -i /tmp/mir/*.deb && rm -r /tmp/mir && dpkg -l | grep mir-platform
+          C
+            docker build --provenance=false --progress=plain -t "$REF" -f ctx/Containerfile ctx 2>&1 | tail -n 60
+          fi
+          if [[ -n '${{ matrix.wldebug }}' ]]; then
+            printf '[Service]\nEnvironment=WAYLAND_DEBUG=client\n' > ctx/wl.conf
+            echo 'COPY wl.conf /etc/systemd/user/lomiri.service.d/50-wl.conf' >> ctx/Containerfile
+          fi
+          docker image inspect "$REF" >/dev/null 2>&1 || docker build -q --provenance=false -t "$REF" -f ctx/Containerfile ctx
           docker push -q "$REF"
       - name: Run the session
         run: |
           chmod +x bin/droidc bin/selkie-compositor
           case '${{ matrix.image }}' in
-            weddell*) tests/debug/session-cores.sh "$PWD/bin/droidc" "$REF" '${{ matrix.size }}' 170 2560x1495 1080x2000 1596x996 1080x2340 ;;
+            weddell*) export ATTEMPTS=4; tests/debug/session-cores.sh "$PWD/bin/droidc" "$REF" '${{ matrix.size }}' 240 2560x1495 2560x1440 ;;
             *) tests/debug/session-cores.sh "$PWD/bin/droidc" "$REF" '${{ matrix.size }}' 110 ;;
           esac
+      - name: What the Wayland connection said before it broke
+        if: matrix.wldebug
+        run: |
+          for f in "$GATE_WORK"/session.*.log; do echo "=== $f"; grep -nE -B60 -A3 'wl_display.*error|Failed to read Wayland events|Fatal signal' "$f" | cut -c1-260 | head -n 150; done
       - name: Whole session log
         if: always()
         run: |
-          grep -v 'TypeError: Cannot read property' "$GATE_WORK/session.log" | cut -c1-400 | tail -n 700
+          for f in "$GATE_WORK"/session.*.log; do echo "=== $f"; grep -v 'TypeError: Cannot read property' "$f" | cut -c1-400 | tail -n 450; done
       - name: Backtraces
         if: always()
         run: |
@@ -71,7 +98,7 @@ jobs:
           export DEBUGINFOD_URLS=$url DEBUGINFOD_TIMEOUT=120
           n=0
           for c in /cores/core.*; do
-            n=\$((n+1)); [ \$n -le 3 ] || break
+            n=\$((n+1)); [ \$n -le 6 ] || break
             exe=\$(gdb -batch -ex 'info auxv' -c \$c 2>/dev/null | sed -n 's/.*AT_EXECFN.*"\(.*\)"/\1/p')
             echo "=== \$c (\$exe)"
             gdb -batch -iex 'set debuginfod enabled on' -ex 'set pagination off' -ex 'set print frame-arguments scalars' \

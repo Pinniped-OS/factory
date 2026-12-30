@@ -1,0 +1,49 @@
+Description: Keep the allocator the compositor is using alive across a resize
+ Two resizes close together crash a nested server that renders on another
+ thread than the one reading Wayland events, as qtmir does.
+ .
+ DisplaySink::maybe_create_allocator() returns a bare pointer that has to stay
+ valid as long as the sink. Output::surface_configure() replaces the allocator
+ on the Wayland thread for each new size, so the next configure freed the one
+ surface_for_sink() was still using: SIGSEGV.
+ .
+ An allocator also makes one EGL surface and gives it to every framebuffer,
+ but each framebuffer destroyed it as well as the allocator. A size read
+ before a configure and a surface made after it leaves the caller asking the
+ same allocator twice, and the second time it got the destroyed surface:
+ "eglMakeCurrent failed: EGL_BAD_SURFACE".
+Author: Pinniped OS (factory#403)
+Forwarded: no
+--- a/src/platforms/wayland/displayclient.cpp
++++ b/src/platforms/wayland/displayclient.cpp
+@@ -103,6 +103,7 @@ private:
+     std::mutex mutex;
+     std::unique_ptr<WlDisplayAllocator::Framebuffer> next_frame;
+     std::shared_ptr<WlDisplayAllocator> provider;
++    std::shared_ptr<WlDisplayAllocator> provider_in_use;
+ };
+ 
+ mgw::DisplayClient::Output::Output(
+@@ -417,7 +418,10 @@ auto mgw::DisplayClient::Output::maybe_create_allocator(DisplayAllocator::Tag co
+         }
+ 
+         std::lock_guard lock{mutex};
+-        return provider.get();
++        // The caller uses a bare pointer on its own thread, while the next
++        // configure can replace provider on ours. Keep the one it has alive.
++        provider_in_use = provider;
++        return provider_in_use.get();
+     }
+     return nullptr;
+ }
+--- a/src/platforms/wayland/wl_egl_display_provider.cpp
++++ b/src/platforms/wayland/wl_egl_display_provider.cpp
+@@ -74,7 +74,7 @@ public:
+         {
+             eglMakeCurrent(dpy, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT);
+         }
+-        eglDestroySurface(dpy, surf);
++        // surf is ss's to destroy: the allocator hands it out again.
+         eglDestroyContext(dpy, ctx);
+     }
+ 
