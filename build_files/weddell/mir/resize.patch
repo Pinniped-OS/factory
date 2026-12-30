@@ -1,0 +1,65 @@
+Description: Keep an output's state still while the compositor uses it
+ Two resizes close together crash a nested server that sets up its rendering
+ on another thread than the one reading Wayland events, as qtmir does.
+ .
+ for_each_display_sync_group() and display_configuration() hold outputs_mutex,
+ but Wayland events changed the outputs without it. So a second configure
+ could free the allocator that surface_for_sink() was using, or change the
+ mode list while the configuration was being copied: SIGSEGV. It could also
+ come between the compositor reading the size and asking for a surface.
+ .
+ That last case has the compositor ask one allocator for two surfaces. The
+ allocator makes one EGL surface and hands it out each time, but every
+ framebuffer destroyed it as well as the allocator, so the second got a dead
+ one: "eglMakeCurrent failed: EGL_BAD_SURFACE". Only the allocator's state
+ destroys it now.
+Author: Pinniped OS (factory#403)
+Forwarded: no
+--- a/src/platforms/wayland/displayclient.cpp
++++ b/src/platforms/wayland/displayclient.cpp
+@@ -168,6 +168,7 @@ void mgw::DisplayClient::Output::geometry(
+     const char *model,
+     int32_t transform)
+ {
++    std::lock_guard lock{owner_->outputs_mutex};
+     dcout.top_left = {x, y};
+     dcout.physical_size_mm = {physical_width, physical_height};
+     dcout.display_info.vendor = make;
+@@ -226,6 +227,7 @@ void mgw::DisplayClient::Output::geometry(
+ 
+ void mgw::DisplayClient::Output::mode(uint32_t flags, int32_t width, int32_t height, int32_t refresh)
+ {
++    std::lock_guard lock{owner_->outputs_mutex};
+     auto& modes = dcout.modes;
+ 
+     auto const mode = DisplayConfigurationMode{{width, height}, refresh/1000.0};
+@@ -298,6 +300,10 @@ void mgw::DisplayClient::Output::surface_configure(uint32_t serial)
+ 
+     if (pending_toplevel_size)
+     {
++        // The compositor's thread holds this lock while it goes through the
++        // outputs, so the size it sees and the allocator it's given match, and
++        // both last until it's done.
++        std::unique_lock outputs_lock{owner_->outputs_mutex};
+         bool const size_is_changed = !dcout.custom_logical_size ||
+             dcout.custom_logical_size.value() != pending_toplevel_size.value();
+         dcout.custom_logical_size = pending_toplevel_size.value();
+@@ -313,6 +319,7 @@ void mgw::DisplayClient::Output::surface_configure(uint32_t serial)
+                     surface,
+                     output_size);
+             }
++            outputs_lock.unlock();
+             owner_->on_display_config_changed();
+         }
+     }
+--- a/src/platforms/wayland/wl_egl_display_provider.cpp
++++ b/src/platforms/wayland/wl_egl_display_provider.cpp
+@@ -74,7 +74,7 @@ public:
+         {
+             eglMakeCurrent(dpy, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT);
+         }
+-        eglDestroySurface(dpy, surf);
++        // surf is ss's to destroy: the allocator can hand it out again.
+         eglDestroyContext(dpy, ctx);
+     }
+ 

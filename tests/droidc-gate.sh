@@ -220,7 +220,19 @@ wayland)
   HOST=$(dirname "$D")/selkie-compositor
   [[ -x "$HOST" ]] || fail "no selkie-compositor next to $D"
   # Its stats, every few seconds, say what the session drew.
-  while sleep 3; do echo stats; done \
+  # Once the shell is up it asks for resizes: Selkie's control bar and
+  # Android's keyboard change the size two or three times within a few
+  # milliseconds, and a shell has to live through it (factory#403).
+  while sleep 3; do
+    echo stats
+    [[ -e "$GH/.resize" ]] || continue
+    rm -f "$GH/.resize"
+    for gap in 0.002 0.01 0.03 0.06 0.12; do
+      for size in "1080 2200" "1080 1400" "2340 1080" "1080 2340"; do echo "size $size"; sleep "$gap"; done
+      sleep 2
+    done
+    : >"$GH/.resized"
+  done \
     | "$HOST" "$RUN/wayland-host" 1080x2340 "$WORK/frame.ppm" >"$WORK/compositor.log" 2>&1 &
   HPID=$!
   trap 'kill $HPID 2>/dev/null || true' EXIT
@@ -261,8 +273,15 @@ for i in $(seq 120); do
   if pgrep -x "$shell" >/dev/null; then
     sleep 20
     [ "$shell" != lomiri ] || accounts_probe
-    pgrep -x "$shell" >/dev/null && { printf '\nshell up: %s\n' "$shell"; exit 0; }
-    echo "$shell exited"; exit 1
+    pid=$(pgrep -o -x "$shell") || { echo "$shell exited"; exit 1; }
+    # systemd starts a crashed shell again, so look for the same process.
+    touch /home/gate/.resize
+    for j in $(seq 60); do [ -e /home/gate/.resized ] && break; sleep 1; done
+    [ -e /home/gate/.resized ] || { echo "the gate never resized the window"; exit 1; }
+    sleep 5
+    [ "$(pgrep -o -x "$shell")" = "$pid" ] || { echo "$shell didn't survive a resize"; exit 1; }
+    echo "$shell survived the resizes"
+    printf '\nshell up: %s\n' "$shell"; exit 0
   fi
   sleep 1
 done
