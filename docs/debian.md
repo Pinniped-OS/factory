@@ -189,6 +189,10 @@ differs on armhf:
   Most of their CPUs still run 32-bit ARM programs; on one that doesn't, the
   job does both under qemu-user, which is slower. droidc and its shims are
   built for armv7; Selkie's compositor, the gate's host, stays arm64.
+- Baikal's shell took 96 minutes to compile under qemu-user, too long for the
+  job. So its stage hands each compile to Debian's armhf cross compiler, which
+  runs without emulation; the objects come out the same
+  (`build_files/baikal/shell/fast-cc.sh`).
 
 ## The CI gates
 

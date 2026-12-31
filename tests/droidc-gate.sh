@@ -16,7 +16,9 @@
 #                        Leopard, Weddell)
 #
 # Env: GATE_UNSIGNED=1 passes --insecure-allow-unsigned (images in a local
-# registry before signing). GATE_WORK picks the work directory.
+# registry before signing). GATE_WORK picks the work directory. GATE_SETTLE is
+# how many seconds a wayland session's shell must stay up, and has to draw in
+# (default 20): more where its programs are emulated.
 #
 # The guest runs under `droidc enter` (namespaces + chroot, as root), then drops
 # to an unprivileged user, as Selkie does with `proot -i uid:gid`. droidc's own
@@ -27,6 +29,7 @@ set -euo pipefail
 D=$(readlink -f "$1")
 REF=$2
 SESSION=$3
+SETTLE=${GATE_SETTLE:-20}
 WORK=$(readlink -f "${GATE_WORK:-$(mktemp -d)}")
 ROOT=$WORK/root
 LOG=$WORK/droidc.log
@@ -269,7 +272,7 @@ accounts_probe() {
 }
 for i in $(seq 120); do
   if pgrep -x "$shell" >/dev/null; then
-    sleep 20
+    sleep "${GATE_SETTLE:-20}"
     [ "$shell" != lomiri ] || accounts_probe
     pgrep -x "$shell" >/dev/null && { printf '\nshell up: %s\n' "$shell"; exit 0; }
     echo "$shell exited"; exit 1
@@ -291,7 +294,7 @@ rc=$?
 # On a line of its own: a journal line cut off without a newline would otherwise run into it.
 printf '\nsupervise exited %s\n' "$rc"
 GUEST
-  OUT=$(guest "$WORK/session.sh") || true
+  OUT=$(guest "$WORK/session.sh" GATE_SETTLE="$SETTLE") || true
   # The whole output, for the uploaded artifact.
   printf '%s\n' "$OUT" >"$WORK/session.log"
   # What systemd did with the units, from the whole output: the tail below
@@ -361,7 +364,7 @@ GUEST
     # The compositor keeps showing the last frame: only commits made from
     # here on count as this session's.
     commits=$(grep '^{' "$WORK/compositor.log" | jq -s 'map(.commits // 0) | max // 0')
-    OUT=$(guest "$WORK/session.sh" GATE_SYSTEMD=off) || true
+    OUT=$(guest "$WORK/session.sh" GATE_SETTLE="$SETTLE" GATE_SYSTEMD=off) || true
     printf '%s\n' "$OUT" >"$WORK/session-user-manager.log"
     echo "$OUT" | tail -n 80
     grep -q '^shell up: ' <<<"$OUT" || fail "the session did not start under droidc's user manager"

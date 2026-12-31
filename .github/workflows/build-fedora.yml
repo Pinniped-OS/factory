@@ -175,6 +175,8 @@ jobs:
           SESSION: ${{ matrix.session }}
           GATE_UNSIGNED: "1"
           GATE_WORK: ${{ runner.temp }}/gate
+          # Emulated, Baikal's shell takes about 25 s to draw its first frame.
+          GATE_SETTLE: ${{ steps.arm32.outputs.emulate == 'true' && '120' || '20' }}
         run: |
           chmod +x "${RUNNER_TEMP}/droidc/droidc" "${RUNNER_TEMP}/droidc/selkie-compositor"
           tests/droidc-gate.sh "${RUNNER_TEMP}/droidc/droidc" "${REF}" "${SESSION}"
