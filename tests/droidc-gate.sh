@@ -884,6 +884,31 @@ echo "accounts: $path"' 2>&1) || true
     problem "AccountsService doesn't answer for Selkie's user on the system bus, so Lomiri can't keep its settings (factory#179)"
 fi
 
+# Selkie's control bar and Android's keyboard change the window's size two or
+# three times within a few milliseconds, and the shell has to live through it
+# (factory#403). systemd starts a crashed shell again, so it must be the same
+# process afterwards.
+section "the session lives through quick resizes"
+shell_pid=$(pgrep -o -u "$U" -x "${SHELL_PROC:0:15}" 2>/dev/null) || shell_pid=
+for gap in 0.002 0.01 0.03 0.06 0.12; do
+  for size in "$W $((H * 94 / 100))" "$W $((H * 60 / 100))" "$H $W" "$W $H"; do
+    comp_cmd size "$size" || break
+    sleep "$gap"
+  done
+  sleep 2
+done
+sleep 5
+if ! alive session; then
+  tail_log session 150
+  fatal "the $SID session exited when Selkie resized its window"
+fi
+now_pid=$(pgrep -o -u "$U" -x "${SHELL_PROC:0:15}" 2>/dev/null) || now_pid=
+if [[ -n "$shell_pid" && "$now_pid" != "$shell_pid" ]]; then
+  problem "$SHELL_PROC didn't survive quick resizes (it was process $shell_pid, now ${now_pid:-none})"
+else
+  echo "$SHELL_PROC survived the resizes: $(comp_stats)"
+fi
+
 # The session's own compositor socket, for its apps: a Wayland server's socket
 # has a .lock beside it (wayland-1 for phoc and KWin, lomiri-0 for Lomiri).
 # Caspian's compositor keeps LuneOS's runtime directory, /tmp/luna-session,

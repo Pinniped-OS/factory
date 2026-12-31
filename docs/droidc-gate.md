@@ -75,6 +75,9 @@ the guest's logs, the screenshots (`*.png`) and what droidc listed
    guest user has no password to unlock it) or turn its screen off when idle
    (Android owns the screen, and Selkie loses the window); the gate reads
    both from the clients' Wayland calls.
+   The shell must also live through bursts of resizes a few milliseconds
+   apart, as Selkie's control bar and Android's keyboard cause, as the same
+   process (factory#403).
    A session made to run under droidc's own user manager too, where Selkie
    can't run the image's systemd --user (Caspian's, `DesktopNames=LuneOS`),
    is then started again on its own with `--systemd off`: it must show a
