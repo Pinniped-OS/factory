@@ -185,10 +185,10 @@ differs on armhf:
   only says so. Nothing can be added to the image on the device.
 - GitHub's `gh` has no armhf package and Debian testing dropped its own, so
   there is no `gh`.
-- CI builds the image and runs the droidc gate on GitHub's arm64 runners,
-  whose CPUs still run 32-bit ARM programs, so neither is emulated. droidc
-  and its shims are built for armv7; Selkie's compositor, the gate's host,
-  stays arm64.
+- CI builds the image and runs the droidc gate on GitHub's arm64 runners.
+  Most of their CPUs still run 32-bit ARM programs; on one that doesn't, the
+  job does both under qemu-user, which is slower. droidc and its shims are
+  built for armv7; Selkie's compositor, the gate's host, stays arm64.
 
 ## The CI gates
 
