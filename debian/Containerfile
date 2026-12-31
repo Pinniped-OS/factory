@@ -25,6 +25,9 @@ FROM scratch AS ctx
 COPY debian /debian
 COPY keys /keys
 COPY build_files/signing.sh /build_files/signing.sh
+COPY build_files/shared/40-flathub.sh /build_files/shared/40-flathub.sh
+COPY system_files/shared/usr/libexec/pinniped-os/flathub-setup /system_files/shared/usr/libexec/pinniped-os/
+COPY system_files/shared/usr/lib/systemd/system/pinniped-flathub-setup.service /system_files/shared/usr/lib/systemd/system/
 COPY build_files/weddell /images/weddell
 
 # What the droidc overlay shares with the Fedora images, apart so a change

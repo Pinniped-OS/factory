@@ -44,6 +44,8 @@ case "${FAKE_RESULT:-ok}" in
 Welcome to Pinniped OS ${FAKE_NAME:-Monk} forky!
 pinniped login:
 LOG
+        flathub="${FAKE_FLATHUB-Finished}"
+        [[ -z "${flathub}" ]] || printf '[  OK  ] %s pinniped-flathub-setup.service - Add Flathub as a system Flatpak remote.\n' "${flathub}" >> "${log}"
         [[ -z "${FAKE_UNIT:-}" ]] || printf '[  OK  ] Started %s - Light Display Manager.\n' "${FAKE_UNIT}" >> "${log}"
         # What the session's report ends with (WANT_SESSION).
         case "${FAKE_SESSION:-}" in
@@ -120,6 +122,13 @@ grep -qx 'virt' "${work}/args" || { echo "FAIL: arm64 isn't on the virt machine"
 run "amd64 with the armhf kernel fails" fail pflash ARCH=amd64
 run "arm64 without EDK2 fails, no U-Boot fallback" fail none ARCH=arm64 EFI_CODE="${work}/missing.fd"
 run "U-Boot asked for on amd64 fails" fail none ARCH=amd64 FIRMWARE=uboot
+
+# Flathub, which the first boot adds everywhere but on armhf.
+run "amd64 without Flathub fails" fail pflash ARCH=amd64 FAKE_FLAVOUR=amd64 FAKE_FLATHUB= BOOT_TIMEOUT=3
+grep -q "didn't add Flathub" "${work}/out" || { echo "FAIL: no failure message for a missing Flathub"; failures=$((failures + 1)); }
+run "arm64 whose Flathub setup failed fails" fail pflash ARCH=arm64 FAKE_FLAVOUR=arm64 FAKE_FLATHUB='Failed to start'
+grep -q "Flathub couldn't be added" "${work}/out" || { echo "FAIL: no failure message for a failed Flathub setup"; failures=$((failures + 1)); }
+run "armhf needs no Flathub" pass pflash FAKE_FLATHUB=
 
 # Images other than Monk: their own name, and the login screen they must start.
 run "another image passes with its own name" pass pflash PRETTY_NAME=Weddell FAKE_NAME=Weddell

@@ -60,8 +60,12 @@ Debian.
    filesystem layout.
 3. `bootc container lint` runs last.
 
-Left out on purpose for now: Homebrew (no 32-bit ARM support), Flatpak and
-Flathub (no armv7 apps), distrobox, fwupd and podman. bootc v1.17.6 and
+Flatpak and [Flathub](../README.md#flathub) are on amd64 and arm64, set up
+as on the Fedora images, and not on armhf, because Flathub has no apps for
+32-bit ARM.
+
+Left out on purpose for now: Homebrew (no 32-bit ARM support; the `-droidc`
+images have it), distrobox, fwupd and podman. bootc v1.17.6 and
 later run podman only for logically bound images and unified storage, which
 these images don't use, so updates work without it. bootc v1.17.5 ran it on
 every `bootc upgrade` and `bootc switch`, so a disk installed from a v1.17.5

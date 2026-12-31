@@ -39,8 +39,9 @@ esac
 
 # Boot and bootc's own needs, then Monk's shared CLI tools as far as Debian
 # has them for this arch (build_files/shared/10-packages.sh). Left out on
-# purpose, for now on every arch: Homebrew (no 32-bit ARM support), Flatpak
-# and Flathub (no armv7 apps), distrobox (needs podman; later) and fwupd.
+# purpose, for now on every arch: Homebrew (no 32-bit ARM support; the droidc
+# overlay adds it), distrobox (needs podman; later) and fwupd. Flatpak and
+# Flathub, below, are left out on armhf only.
 #
 # podman is left out too. bootc (v1.17.6 and later, debian/Containerfile)
 # runs it only for logically bound images and unified storage, and this
@@ -81,6 +82,22 @@ done
 apt-get install -y --no-install-recommends "${have[@]}"
 if ((${#missing[@]})); then
     echo "Not built for ${arch}, left out: ${missing[*]}"
+fi
+
+# Flatpak and Flathub, by the script and first-boot service the Fedora images
+# use. Not on armhf: Flathub has no apps for 32-bit ARM, so there they would
+# only be download size. By name, since recommendations are off: gpg, which
+# checks the remote's signatures, and on an image that boots, polkit, without
+# which only root can install an app (droidc answers polkit itself).
+if [[ "${arch}" != armhf ]]; then
+    flatpak=(flatpak gpg curl)
+    [[ -n "${platform}" ]] || flatpak+=(polkitd)
+    apt-get install -y --no-install-recommends "${flatpak[@]}"
+    install -D -m 0755 -t /usr/libexec/pinniped-os \
+        /ctx/system_files/shared/usr/libexec/pinniped-os/flathub-setup
+    install -D -m 0644 -t /usr/lib/systemd/system \
+        /ctx/system_files/shared/usr/lib/systemd/system/pinniped-flathub-setup.service
+    bash /ctx/build_files/shared/40-flathub.sh
 fi
 
 if [[ -z "${platform}" ]]; then
