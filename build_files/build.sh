@@ -26,6 +26,15 @@ apply_files() {
     shopt -u nullglob
 }
 
+# rpm, useradd and fontconfig write this into the package database, /etc/shadow
+# and the font caches in place of the current time, so that a day with no
+# updates makes the same files, and the same layers, as the day before
+# (.github/scripts/rechunk.sh). Any fixed day does. Not for "packages", where
+# rpmbuild takes the date from the changelog.
+if [[ "${1:-}" != packages ]]; then
+    export SOURCE_DATE_EPOCH=1767225600 # 2026-01-01
+fi
+
 case "${1:-}" in
     shared) apply_files shared ;;
     variant)

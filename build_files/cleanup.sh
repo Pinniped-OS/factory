@@ -25,6 +25,20 @@ db.execute("VACUUM")
 db.close()
 EOF
 
+# What package scripts made for this one machine, the build's. Every install of
+# the image would have the same, and every update would change it. An empty
+# machine-id is how an image leaves it to the first boot, or to droidc.
+: > /etc/machine-id
+rm -f /var/lib/systemd/random-seed /var/lib/dbus/machine-id
+# Made at boot instead, by pinniped-brlapi-key.service.
+if rpm -q brlapi > /dev/null; then
+    rm -f /etc/brlapi.key
+    systemctl enable pinniped-brlapi-key.service
+fi
+
+# Caches that programs run by the build left in root's home.
+rm -rf /var/roothome/.cache
+
 rm -rf /var/log/dnf5.log* /var/lib/dnf
 find /var/cache -mindepth 1 -maxdepth 1 ! -name libdnf5 -exec rm -rf {} +
 find /tmp -mindepth 1 -maxdepth 1 -exec rm -rf {} + 2>/dev/null || true
