@@ -1,0 +1,51 @@
+name: Reproducible build spike (temporary)
+on:
+  push:
+    branches: [claude/reproducible-spike]
+permissions:
+  contents: read
+jobs:
+  twice:
+    runs-on: ubuntu-24.04-arm
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { image: harbor, file: Containerfile, target: droidc, overlay: droidc, tag: 45-droidc }
+          - { image: harbor, file: Containerfile, target: bootc, overlay: '', tag: '45' }
+    steps:
+      - run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/share/boost /opt/hostedtoolcache || true
+          df -h /
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3.12.0
+      - name: Build and rechunk twice
+        env:
+          CHUNKAH: quay.io/coreos/chunkah:v0.7.1@sha256:71e593421c5de7dcc7c8c5c50e98d3bac572055a76f399f61a491d123c20a523
+          PREVIOUS: ghcr.io/pinniped-os/${{ matrix.image }}:${{ matrix.tag }}
+          PLATFORM: linux/arm64
+          OVERLAY: ${{ matrix.overlay }}
+          DEST: localhost:5000/${{ matrix.image }}
+          FEDORA: ${{ matrix.file == 'Containerfile' && '1' || '' }}
+        run: |
+          python3 - > args <<'P'
+          import tomllib,os
+          d=tomllib.load(open('images.toml','rb')); d=d['defaults'] if os.environ['FEDORA'] else d['bases']['debian']
+          print('BASE_IMAGE='+(d.get('base_mirror') or d['base_image'])); print('RELEASE='+str(d['release']))
+          if d.get('base_digest'): print('BASE_DIGEST=@'+d['base_digest'])
+          P
+          cat args
+          for n in 1 2; do
+            a=(); while read -r l; do a+=(--build-arg "$l"); done < args
+            docker buildx build --no-cache --progress plain -f ${{ matrix.file }} --target ${{ matrix.target }} "${a[@]}" \
+              --build-arg IMAGE_NAME=${{ matrix.image }} --build-arg IMAGE_PLATFORM=${{ matrix.overlay }} --build-arg IMAGE_PRETTY_NAME=Spike \
+              --build-arg IMAGE_VERSION=${{ matrix.tag }}.2026123$n --label containers.bootc=1 \
+              --output type=oci,dest=$RUNNER_TEMP/build.tar . > build.$n.log 2>&1 || { tail -80 build.$n.log; exit 1; }
+            docker buildx prune --all --force > /dev/null
+            GITHUB_OUTPUT=$RUNNER_TEMP/out.$n .github/scripts/rechunk.sh $RUNNER_TEMP/build.tar
+          done
+      - run: |
+          a=$(sed -n 's/^digest=//p' $RUNNER_TEMP/out.1); b=$(sed -n 's/^digest=//p' $RUNNER_TEMP/out.2)
+          python3 spike/layerdiff.py localhost:5000/${{ matrix.image }} $a localhost:5000/${{ matrix.image }} $b arm64
+          skopeo copy -q --src-tls-verify=false docker://localhost:5000/${{ matrix.image }}@$b docker-daemon:t:1
+          docker run --rm t:1 sh -c 'ls -l /etc/machine-id /etc/shadow; head -3 /etc/shadow; id root; command -v rpm >/dev/null && rpm -qa --last | sed -n "1,3p;$ p"; command -v rpm > /dev/null && rpm -V setup systemd | head; true'
