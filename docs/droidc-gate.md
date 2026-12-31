@@ -75,6 +75,9 @@ the guest's logs, the screenshots (`*.png`) and what droidc listed
    guest user has no password to unlock it) or turn its screen off when idle
    (Android owns the screen, and Selkie loses the window); the gate reads
    both from the clients' Wayland calls.
+   On Lomiri, its terminal and browser must also start and keep running
+   without a QML load error, since a missing module shows only then
+   (factory#402).
    The shell must stay up, as the same process, once droidc's link to
    Android runs beside it with a phone on Wi-Fi with a SIM, as in Selkie,
    since droidc's NetworkManager, ModemManager and UPower answer only with

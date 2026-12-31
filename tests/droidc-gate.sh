@@ -978,6 +978,38 @@ done
 echo "session socket: ${SOCK:-none}"
 pgrep -u "$U" -x "$SHELL_PROC" >/dev/null || problem "no $SHELL_PROC process in the session"
 
+# Lomiri's terminal and browser load their windows from QML, and a module the
+# image lacks shows only when they start: one then stays up with no window,
+# the other exits 0 (factory#402). So start both on Lomiri's display, and want
+# each still running after 20 seconds with no load error.
+if [[ "$SHELL_PROC" == lomiri && -n "$SOCK" ]]; then
+  section "Lomiri's terminal and browser load their QML"
+  for app in lomiri-terminal-app morph-browser; do
+    gbg "qml-$app" "${SESSION_DEFAULTS[@]}" "${JOIN[@]}" WAYLAND_DISPLAY="$SOCK" QT_QPA_PLATFORM=wayland \
+      /usr/bin/droidc supervise -- timeout -k 5 20 "$app"
+  done
+  sleep 15
+  declare -A qml_up=()
+  for app in lomiri-terminal-app morph-browser; do
+    pgrep -u "$U" -x "${app:0:15}" >/dev/null && qml_up[$app]=1
+  done
+  sleep 7
+  for app in lomiri-terminal-app morph-browser; do
+    log=$WORK/qml-$app.log
+    err=$(grep -m1 -E 'is not installed|failed to load component|Type [A-Za-z]+ unavailable' "$log" | cut -c1-160 || true)
+    if [[ -n "$err" ]]; then
+      tail_log "qml-$app" 20
+      problem "$app didn't load its QML ($err)"
+    elif [[ -z "${qml_up[$app]:-}" ]]; then
+      tail_log "qml-$app" 20
+      problem "$app exited within 15s of starting in Lomiri"
+    else
+      echo "$app: running after 15s with no load error"
+    fi
+  done
+  for app in lomiri-terminal-app morph-browser; do gstop "qml-$app" quiet; done
+fi
+
 # Proof that the app runs: its app id on the session bus (a GApplication owns
 # it while it runs), else a process of its own. (GNOME Shell's own window
 # list, org.gnome.Shell.Introspect, only answers in unsafe mode.)
