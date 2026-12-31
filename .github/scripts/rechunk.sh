@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
-# factory#36: rechunk a bootc image into content-based layers, check it, and
-# push it by digest. Called by the build job in .github/workflows/build.yml.
+# factory#36: rechunk an image into content-based layers, check it, and push it
+# by digest. Called by the build job in .github/workflows/build-fedora.yml, for
+# the images that boot and for the -droidc ones Selkie downloads.
 #
 # A Containerfile build puts everything it installs into one big layer, so a
 # one-package change used to make every installed system download that whole
@@ -19,7 +20,9 @@
 #   PREVIOUS    the published release tag (ghcr.io/pinniped-os/monk:45), only
 #               to report how much of it this build shares. Its manifest for
 #               this arch is read, never the image.
-#   PLATFORM    linux/amd64 or linux/arm64
+#   PLATFORM    linux/amd64, linux/arm64 or linux/arm/v7
+#   OVERLAY     optional: droidc for a -droidc image. It has no kernel, so
+#               bootc's lint doesn't apply to it.
 #   DEST        repository to push to by digest (no tag). A localhost:5000
 #               repository starts a throwaway registry, so pull requests run
 #               the same push without publishing anything.
@@ -45,11 +48,13 @@ vm_image="${VM_IMAGE:-}"
 work="${RUNNER_TEMP:-/tmp}/rechunk"
 output="${GITHUB_OUTPUT:-/dev/null}"
 summary="${GITHUB_STEP_SUMMARY:-/dev/null}"
-arch="${PLATFORM#*/}"
+IFS=/ read -r _ arch variant <<< "${PLATFORM}"
+overlay="${OVERLAY:-}"
 chunkah="${CHUNKAH/:*@/@}"
 # Every file chunkah doesn't know a build time for gets this as its newest
-# mtime, and the image's created time is this. Fixed, not the commit's, so
-# those files can't change a layer by themselves.
+# mtime. Fixed, not the commit's, so those files can't change a layer by
+# themselves. chunkah also makes it the image's created time; finish() below
+# puts the real one back.
 epoch=0
 
 phase_timings=()
@@ -77,10 +82,18 @@ log "Loading the build"
 sudo skopeo copy --quiet "oci-archive:${work}/build.tar" containers-storage:localhost/rechunk-src:latest
 record_timing "OCI archive import into Podman"
 rm -f "${work}/build.tar"
-rpms_source="$(sudo podman run --rm --network none --security-opt label=disable \
-    --entrypoint rpm localhost/rechunk-src:latest -qa | wc -l)"
+# The package list, from whichever package manager the image has.
+list_packages='if [ -e /var/lib/dpkg/status ]; then dpkg-query -W; else rpm -qa; fi'
+packages_source="$(sudo podman run --rm --network none --security-opt label=disable \
+    --entrypoint sh localhost/rechunk-src:latest -c "${list_packages}" | wc -l)"
+created="$(sudo podman image inspect --format '{{.Created.UTC.Format "2006-01-02T15:04:05Z"}}' localhost/rechunk-src:latest)"
 sudo podman image inspect --format '{{json .Config}}' localhost/rechunk-src:latest | tee "${work}/config.json" > /dev/null
 sudo podman pull --quiet "${chunkah}" > /dev/null
+# chunkah reads a container's filesystem, never started, so that
+# layer_components.py can mark files in it and leave the build alone.
+source_container="$(sudo podman create --network none localhost/rechunk-src:latest true)"
+source_root="$(sudo podman mount "${source_container}")"
+sudo python3 "$(dirname "$0")/layer_components.py" "${source_root}"
 record_timing "Source checks and chunkah setup"
 
 # chunkah's --prune /sysroot/ drops the ostree repository the image build
@@ -88,7 +101,7 @@ record_timing "Source checks and chunkah setup"
 # rechunked image doesn't have.
 chunk() {
     sudo podman run --rm --security-opt label=disable \
-        --mount "type=image,src=localhost/rechunk-src:latest,dst=/chunkah" \
+        -v "${source_root}:/chunkah:ro" \
         -v "${work}:/out" \
         "${chunkah}" build \
         --config /out/config.json \
@@ -99,6 +112,46 @@ chunk() {
         --source-date-epoch "${epoch}" \
         --compressed \
         --output "oci:/out/$1"
+    finish "${work}/$1"
+}
+
+# Replace what chunkah left in the config: its created time, which Selkie and
+# bootc show as the version's date, and the variant of a 32-bit ARM image,
+# which droidc picks its image by. The layers stay as they are.
+finish() {
+    sudo python3 - "$1" "${created}" "${variant}" << 'EOF'
+import hashlib
+import json
+import sys
+from pathlib import Path
+
+layout, created, variant = Path(sys.argv[1]), sys.argv[2], sys.argv[3]
+index = json.loads((layout / "index.json").read_text())
+
+
+def replace(descriptor, change):
+    old = layout / "blobs/sha256" / descriptor["digest"].removeprefix("sha256:")
+    document = json.loads(old.read_text())
+    change(document)
+    data = json.dumps(document, separators=(",", ":")).encode()
+    digest = hashlib.sha256(data).hexdigest()
+    old.unlink()
+    (layout / "blobs/sha256" / digest).write_bytes(data)
+    descriptor.update(digest=f"sha256:{digest}", size=len(data))
+
+
+def config(document):
+    document["created"] = created
+    if variant:
+        document["variant"] = variant
+
+
+(manifest,) = index["manifests"]
+replace(manifest, lambda document: replace(document["config"], config))
+if variant and "platform" in manifest:
+    manifest["platform"]["variant"] = variant
+(layout / "index.json").write_text(json.dumps(index))
+EOF
 }
 
 log "Rechunking into at most ${max_layers} layers"
@@ -124,6 +177,7 @@ fi
 
 # The rechunked image is all that's needed from here.
 labels_source="$(jq -S '.Labels // {}' "${work}/config.json")"
+sudo podman rm --force "${source_container}" > /dev/null
 sudo podman rmi --force localhost/rechunk-src:latest "${chunkah}" > /dev/null
 sudo chown -R "$(id -u):$(id -g)" "${work}/chunked"
 record_timing "Local storage cleanup"
@@ -161,17 +215,20 @@ if [[ "$(jq -c '.config.Cmd' "${config}")" != "$(jq -c '.Cmd' "${work}/config.js
 fi
 
 # The image itself, under docker as the release notes read it: it must
-# load (docker's layer limit), pass bootc's lint, and list every package.
+# load (docker's layer limit), list every package and, unless it's a -droidc
+# image, pass bootc's lint.
 skopeo copy --quiet "oci:${chunked}" docker-daemon:localhost/rechunked:latest
 record_timing "Manifest checks and Docker import"
-docker run --rm localhost/rechunked:latest bootc container lint
-rpms="$(docker run --rm --network none --entrypoint rpm localhost/rechunked:latest -qa | wc -l)"
+if [[ "${overlay}" != droidc ]]; then
+    docker run --rm localhost/rechunked:latest bootc container lint
+fi
+packages="$(docker run --rm --network none --entrypoint sh localhost/rechunked:latest -c "${list_packages}" | wc -l)"
 docker rmi localhost/rechunked:latest > /dev/null
-if [[ "${rpms}" != "${rpms_source}" || "${rpms}" -lt 100 ]]; then
-    echo "::error::rpm -qa lists ${rpms} packages in the rechunked image, ${rpms_source} in the build"
+if [[ "${packages}" != "${packages_source}" || "${packages}" -lt 100 ]]; then
+    echo "::error::${packages} packages in the rechunked image, ${packages_source} in the build"
     exit 1
 fi
-echo "${layers} layers, ${rpms} packages, bootc container lint passed"
+echo "${layers} layers, ${packages} packages"
 record_timing "Docker bootc and package checks"
 
 # What a client updating from the published image would download. The first
@@ -220,8 +277,10 @@ fi
 tls=()
 if [[ "${DEST}" == localhost:5000/* ]]; then
     tls=(--dest-tls-verify=false)
-    docker run -d --name rechunk-registry -p 5000:5000 registry:2 > /dev/null
-    sleep 2
+    if ! curl -fsS http://localhost:5000/v2/ > /dev/null 2>&1; then
+        docker run -d --name rechunk-registry -p 5000:5000 registry:2 > /dev/null
+        sleep 2
+    fi
 fi
 log "Pushing ${DEST}@${digest}"
 skopeo copy --quiet --retry-times 3 "${tls[@]}" "oci:${chunked}" "docker://${DEST}@${digest}"

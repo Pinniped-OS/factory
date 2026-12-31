@@ -15,7 +15,7 @@
     {
       "customType": "regex",
       "description": "The chunkah image that rechunks the bootc images: tag plus pinned digest",
-      "managerFilePatterns": ["/^\\.github/workflows/build\\.yml$/"],
+      "managerFilePatterns": ["/^\\.github/workflows/build-fedora\\.yml$/"],
       "matchStrings": [
         "CHUNKAH: (?<depName>quay\\.io/coreos/chunkah):(?<currentValue>v[0-9.]+)@(?<currentDigest>sha256:[a-f0-9]+)"
       ],

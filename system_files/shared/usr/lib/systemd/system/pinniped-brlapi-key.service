@@ -1,0 +1,16 @@
+[Unit]
+Description=Make this machine's key for braille display clients
+Documentation=https://github.com/pinniped-os/factory
+After=local-fs.target
+Before=display-manager.service
+ConditionPathExists=!/etc/brlapi.key
+
+[Service]
+Type=oneshot
+UMask=0027
+# As brltty's package does when it is installed, which for an image is on
+# the build machine (build_files/cleanup.sh).
+ExecStart=/usr/bin/sh -ec 'mcookie > /etc/.brlapi.key.new; chgrp brlapi /etc/.brlapi.key.new; mv /etc/.brlapi.key.new /etc/brlapi.key'
+
+[Install]
+WantedBy=multi-user.target

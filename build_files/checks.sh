@@ -17,6 +17,14 @@ done
 history=/usr/lib/sysimage/libdnf5/transaction_history.sqlite
 [[ -f "${history}" ]] || fail "no dnf history database, so dnf history would fail"
 [[ ! -e "${history}-wal" && ! -e "${history}-shm" ]] || fail "the dnf history wasn't reset"
+# Secrets and IDs of the build machine, which every install would share.
+[[ -f /etc/machine-id && ! -s /etc/machine-id ]] || fail "/etc/machine-id should be there and empty"
+for path in /var/lib/systemd/random-seed /var/lib/dbus/machine-id /etc/brlapi.key; do
+    [[ ! -e "${path}" ]] || fail "the build left ${path}"
+done
+if rpm -q brlapi > /dev/null; then
+    systemctl is-enabled --quiet pinniped-brlapi-key.service || fail "nothing makes /etc/brlapi.key at boot"
+fi
 systemctl is-enabled --quiet pinniped-brew-setup.service || fail "pinniped-brew-setup.service is not enabled"
 command -v flatpak >/dev/null || fail "flatpak is missing from the shared base"
 [[ -r /usr/share/flatpak/remotes.d/flathub.flatpakrepo ]] || fail "no Flathub remote file"
