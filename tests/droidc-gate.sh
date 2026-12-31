@@ -884,6 +884,55 @@ echo "accounts: $path"' 2>&1) || true
     problem "AccountsService doesn't answer for Selkie's user on the system bus, so Lomiri can't keep its settings (factory#179)"
 fi
 
+# Selkie runs droidc's link to Android beside every desktop, and droidc's
+# stand-ins for NetworkManager, ModemManager, UPower and the sensors answer only
+# with it. A shell that starts fine without them can crash on what they say
+# (factory#393), so give this one a phone on Wi-Fi with a SIM, as Selkie's
+# files under /run/android would, and look for the same process after.
+section "the session with droidc's link to Android (a phone on Wi-Fi with a SIM)"
+shell_pid=$(pgrep -o -u "$U" -x "${SHELL_PROC:0:15}" 2>/dev/null) || shell_pid=
+sudo mkdir -p "$GUEST/run/android/wifi" "$GUEST/run/android/telephony"
+echo 'Gate Wi-Fi' | sudo tee "$GUEST/run/android/wifi/ssid" >/dev/null
+echo 'Gate Mobile' | sudo tee "$GUEST/run/android/telephony/operator" >/dev/null
+echo 3 | sudo tee "$GUEST/run/android/telephony/signal" >/dev/null
+echo idle | sudo tee "$GUEST/run/android/telephony/call_state" >/dev/null
+# Its input is JSON lines from Android, and it ends when that input closes.
+rm -f "$WORK/host-link.in" && mkfifo "$WORK/host-link.in"
+guest_cmd "${SESSION_DEFAULTS[@]}" "${JOIN[@]}" /usr/bin/droidc supervise -- /usr/bin/droidc host-link
+"${GUEST_CMD[@]}" <"$WORK/host-link.in" >"$WORK/host-link.log" 2>&1 &
+BG[host-link]=$!
+exec {LINK_FD}>"$WORK/host-link.in"
+# In a subshell that ignores SIGPIPE, so a link that died fails the write
+# instead of killing the gate.
+(trap '' PIPE; printf '%s\n' >&"$LINK_FD" \
+  '{"kind":"lock-state","locked":false,"screen_on":true}' \
+  '{"kind":"battery","present":true,"percent":80,"status":"discharging","plugged":false}' \
+  '{"kind":"power-save","on":false}' \
+  '{"kind":"network","connected":true,"validated":true,"portal":false,"metered":false,"transport":"wifi","interface":"wlan0"}' \
+  '{"kind":"sensors","has_accelerometer":true,"orientation":"normal","has_light":true,"light":120.0,"has_proximity":false}' \
+  '{"kind":"appearance","dark":true,"accent":"#6750A4","text_scale":1.0}') 2>/dev/null || true
+nm_up=
+for _ in $(seq 30); do
+  gx busctl --system status org.freedesktop.NetworkManager >/dev/null 2>&1 && { nm_up=1; break; }
+  sleep 1
+done
+if [[ -z "$nm_up" ]]; then
+  tail_log host-link 20
+  problem "droidc's NetworkManager never came up with its link to Android"
+else
+  sleep 15
+  now_pid=$(pgrep -o -u "$U" -x "${SHELL_PROC:0:15}" 2>/dev/null) || now_pid=
+  if ! alive session; then
+    tail_log session 150
+    fatal "the $SID session exited once droidc's link to Android was up"
+  elif [[ -n "$shell_pid" && "$now_pid" != "$shell_pid" ]]; then
+    tail_log host-link 20
+    problem "$SHELL_PROC crashed once droidc's link to Android was up (it was process $shell_pid, now ${now_pid:-none})"
+  else
+    echo "$SHELL_PROC stayed up with droidc's link to Android"
+  fi
+fi
+
 # Selkie's control bar and Android's keyboard change the window's size two or
 # three times within a few milliseconds, and the shell has to live through it
 # (factory#403). systemd starts a crashed shell again, so it must be the same
@@ -1028,6 +1077,7 @@ unit_checks
 # as supervise starts it then.
 if grep -qs '^DesktopNames=LuneOS$' "$RF"/usr/share/wayland-sessions/*.desktop; then
   section "the $SID session again, under droidc's user manager (supervise --session --systemd off)"
+  gstop host-link
   gstop session
   gstop keeper
   for _ in $(seq 30); do pgrep -u "$U" -x "$SHELL_PROC" >/dev/null || break; sleep 0.5; done

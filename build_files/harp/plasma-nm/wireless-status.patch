@@ -1,0 +1,46 @@
+Don't crash on a Wi-Fi connection that has no profile
+
+WirelessStatus::stateChanged() reads the mode of the active Wi-Fi
+connection's wireless setting without checking that there is one. An active
+connection can have none: its profile may be one this user can't read, and
+droidc's stand-in for NetworkManager has no saved profile to point at. The
+mobile shell's status bar uses this class, so the whole shell crashed.
+
+Factory issue 393.
+
+diff --git a/libs/wirelessstatus.cpp b/libs/wirelessstatus.cpp
+index abd00e0..5f43311 100644
+--- a/libs/wirelessstatus.cpp
++++ b/libs/wirelessstatus.cpp
+@@ -41,14 +41,18 @@ void WirelessStatus::stateChanged()
+     auto connection = qobject_cast<NetworkManager::ActiveConnection *>(QObject::sender());
+ 
+     if (connection->type() == NetworkManager::ConnectionSettings::ConnectionType::Wireless) {
+-        NetworkManager::WirelessSetting::Ptr wifiSetting =
+-            connection->connection()->settings()->setting(NetworkManager::Setting::Wireless).dynamicCast<NetworkManager::WirelessSetting>();
++        // NetworkManager can have an active connection with no profile this user
++        // can read ("/"), so there may be no settings or no name to read.
++        const NetworkManager::Connection::Ptr profile = connection->connection();
++        const NetworkManager::WirelessSetting::Ptr wifiSetting =
++            profile ? profile->settings()->setting(NetworkManager::Setting::Wireless).dynamicCast<NetworkManager::WirelessSetting>() : nullptr;
++        const QString name = profile && !profile->name().isEmpty() ? profile->name() : connection->id();
+ 
+         bool connected = connection->state() == NetworkManager::ActiveConnection::Activated;
+ 
+-        if (wifiSetting->mode() == NetworkManager::WirelessSetting::Ap || wifiSetting->mode() == NetworkManager::WirelessSetting::Adhoc) {
++        if (wifiSetting && (wifiSetting->mode() == NetworkManager::WirelessSetting::Ap || wifiSetting->mode() == NetworkManager::WirelessSetting::Adhoc)) {
+             if (connected) {
+-                m_hotspotSSID = connection->connection()->name();
++                m_hotspotSSID = name;
+             } else {
+                 m_hotspotSSID = "";
+             }
+@@ -56,7 +60,7 @@ void WirelessStatus::stateChanged()
+             Q_EMIT hotspotSSIDChanged(m_hotspotSSID);
+         } else {
+             if (connected) {
+-                m_wifiSSID = connection->connection()->name();
++                m_wifiSSID = name;
+             } else {
+                 m_wifiSSID = "";
+             }

@@ -75,6 +75,10 @@ the guest's logs, the screenshots (`*.png`) and what droidc listed
    guest user has no password to unlock it) or turn its screen off when idle
    (Android owns the screen, and Selkie loses the window); the gate reads
    both from the clients' Wayland calls.
+   The shell must stay up, as the same process, once droidc's link to
+   Android runs beside it with a phone on Wi-Fi with a SIM, as in Selkie,
+   since droidc's NetworkManager, ModemManager and UPower answer only with
+   it (factory#393).
    The shell must also live through bursts of resizes a few milliseconds
    apart, as Selkie's control bar and Android's keyboard cause, as the same
    process (factory#403).

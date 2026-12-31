@@ -89,7 +89,12 @@ says which overlay, if any, a device needs.
 - **Harp** installs `plasma-mobile`, the modem and sensor stack shared with
   Hooded, and the Kirigami phone apps Fedora packages. The build fails
   without an on-screen keyboard or a Plasma Mobile session. The Plasma
-  desktop session is removed so SDDM always starts Plasma Mobile.
+  desktop session is removed so SDDM always starts Plasma Mobile. Its
+  plasma-nm is Fedora's, rebuilt with one fix
+  (`build_files/harp/plasma-nm/`): without it the shell crashes under droidc
+  whenever Android is on Wi-Fi
+  ([#393](https://github.com/Pinniped-OS/factory/issues/393)). Drop it once
+  Fedora's has the fix.
 - **Elephant** installs `plasma-bigscreen` and, where Fedora has them, the
   remote control and media apps. The build fails without a Bigscreen
   session, and the Plasma desktop session is removed so SDDM always starts
