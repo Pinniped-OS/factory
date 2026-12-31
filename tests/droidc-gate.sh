@@ -16,7 +16,9 @@
 #                        Leopard, Weddell)
 #
 # Env: GATE_UNSIGNED=1 passes --insecure-allow-unsigned (images in a local
-# registry before signing). GATE_WORK picks the work directory.
+# registry before signing). GATE_WORK picks the work directory. GATE_SETTLE is
+# how many seconds a wayland session's shell must stay up, and has to draw in
+# (default 20): more where its programs are emulated.
 #
 # The guest runs under `droidc enter` (namespaces + chroot, as root), then drops
 # to an unprivileged user, as Selkie does with `proot -i uid:gid`. droidc's own
@@ -27,6 +29,7 @@ set -euo pipefail
 D=$(readlink -f "$1")
 REF=$2
 SESSION=$3
+SETTLE=${GATE_SETTLE:-20}
 WORK=$(readlink -f "${GATE_WORK:-$(mktemp -d)}")
 ROOT=$WORK/root
 LOG=$WORK/droidc.log
@@ -155,7 +158,15 @@ cat >"$WORK/basics.sh" <<'GUEST'
 set -u
 fail() { echo "FAIL: $*"; exit 1; }
 [ "$(id -u)" != 0 ] || fail "running as root"
+# 32-bit ARM (Debian armhf): Homebrew and GitHub's gh have no build, so the
+# image has a brew that says so and no gh (debian/droidc.sh).
+armhf=0
+[ "$(dpkg --print-architecture 2>/dev/null)" = armhf ] && armhf=1
 command -v brew >/dev/null || fail "brew is not on PATH after the first login"
+if [ "$armhf" = 1 ]; then
+  brew --version 2>&1 | grep -q 'no build for 32-bit ARM' || fail "brew doesn't say it has no 32-bit ARM build"
+  echo "armhf: no Homebrew, and brew says so"
+else
 brew --version | head -n1
 # brew downloads with curl and can't install its own without one.
 curl --version >/dev/null || fail "curl doesn't run, so brew can't download anything"
@@ -166,6 +177,7 @@ prefix=$(brew --prefix)
 mkdir -p "$prefix/var/homebrew/locks" || fail "brew can't write $prefix/var/homebrew"
 ro=$(find "$prefix" ! -type l ! -perm -u+w -print -quit 2>/dev/null)
 [ -z "$ro" ] || fail "the Homebrew prefix isn't writable: $ro"
+fi
 # brew keeps its cache and portable Ruby under ~, so HOME has to be a
 # directory the user can write. (A real brew install needs the guest's DNS,
 # which the gate doesn't set up yet: #66 adds both.)
@@ -186,6 +198,7 @@ grep -Fxq 'Could not reach Android; open the link above.' "$browser_log" || fail
 cat "$browser_log"
 rm -f "$browser_log"
 for t in git gh rg jq make gcc node python3 ssh adb xdg-open; do
+  [ "$armhf" = 1 ] && [ "$t" = gh ] && continue
   command -v "$t" >/dev/null || fail "$t is missing"
 done
 echo "basics OK"
@@ -330,7 +343,7 @@ android_link() {
 }
 for i in $(seq 120); do
   if pgrep -x "$shell" >/dev/null; then
-    sleep 20
+    sleep "${GATE_SETTLE:-20}"
     android_link || exit 1
     [ "$shell" != lomiri ] || apps_probe
     [ "$shell" != lomiri ] || accounts_probe
@@ -361,7 +374,7 @@ rc=$?
 # On a line of its own: a journal line cut off without a newline would otherwise run into it.
 printf '\nsupervise exited %s\n' "$rc"
 GUEST
-  OUT=$(guest "$WORK/session.sh") || true
+  OUT=$(guest "$WORK/session.sh" GATE_SETTLE="$SETTLE") || true
   # The whole output, for the uploaded artifact.
   printf '%s\n' "$OUT" >"$WORK/session.log"
   # What systemd did with the units, from the whole output: the tail below
@@ -435,7 +448,7 @@ GUEST
     # The compositor keeps showing the last frame: only commits made from
     # here on count as this session's.
     commits=$(grep '^{' "$WORK/compositor.log" | jq -s 'map(.commits // 0) | max // 0')
-    OUT=$(guest "$WORK/session.sh" GATE_SYSTEMD=off) || true
+    OUT=$(guest "$WORK/session.sh" GATE_SETTLE="$SETTLE" GATE_SYSTEMD=off) || true
     printf '%s\n' "$OUT" >"$WORK/session-user-manager.log"
     echo "$OUT" | tail -n 80
     grep -q '^shell up: ' <<<"$OUT" || fail "the session did not start under droidc's user manager"
