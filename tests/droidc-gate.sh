@@ -220,7 +220,19 @@ wayland)
   HOST=$(dirname "$D")/selkie-compositor
   [[ -x "$HOST" ]] || fail "no selkie-compositor next to $D"
   # Its stats, every few seconds, say what the session drew.
-  while sleep 3; do echo stats; done \
+  # Once the shell is up it asks for resizes: Selkie's control bar and
+  # Android's keyboard change the size two or three times within a few
+  # milliseconds, and a shell has to live through it (factory#403).
+  while sleep 3; do
+    echo stats
+    [[ -e "$GH/.resize" ]] || continue
+    rm -f "$GH/.resize"
+    for gap in 0.002 0.01 0.03 0.06 0.12; do
+      for size in "1080 2200" "1080 1400" "2340 1080" "1080 2340"; do echo "size $size"; sleep "$gap"; done
+      sleep 2
+    done
+    : >"$GH/.resized"
+  done \
     | "$HOST" "$RUN/wayland-host" 1080x2340 "$WORK/frame.ppm" >"$WORK/compositor.log" 2>&1 &
   HPID=$!
   trap 'kill $HPID 2>/dev/null || true' EXIT
@@ -262,6 +274,7 @@ accounts_probe() {
 # the other exits 0 (factory#402). So start both in Lomiri, and want each
 # still running after 20 seconds with no load error.
 apps_probe() {
+  pids=
   for app in lomiri-terminal-app morph-browser; do
     (
       WAYLAND_DISPLAY=lomiri-0 QT_QPA_PLATFORM=wayland timeout -k 5 20 "$app" >"/home/gate/$app.log" 2>&1
@@ -275,16 +288,61 @@ apps_probe() {
         echo "app $app: running"
       fi
     ) &
+    pids="$pids $!"
   done
-  wait
+  # Only these: the link to Android stays up in the background.
+  wait $pids
+}
+# Selkie runs droidc's link to Android beside every desktop, and droidc's
+# stand-ins for NetworkManager, ModemManager, UPower and the sensors answer only
+# with it. A shell that starts fine without them can crash on what they say
+# (factory#393), so give this one a phone on Wi-Fi with a SIM, and look for
+# the same process after: systemd starts a crashed shell again.
+android_link() {
+  local before after
+  before=$(pgrep -o -x "$shell") || { echo "$shell exited"; return 1; }
+  mkdir -p /run/android/wifi /run/android/telephony
+  echo 'Gate Wi-Fi' >/run/android/wifi/ssid
+  echo 'Gate Mobile' >/run/android/telephony/operator
+  echo 3 >/run/android/telephony/signal
+  echo idle >/run/android/telephony/call_state
+  # The link ends with its input, which this script holds open until it exits.
+  rm -f /home/gate/.link && mkfifo /home/gate/.link
+  droidc host-link </home/gate/.link >/home/gate/host-link.log 2>&1 &
+  exec 9>/home/gate/.link
+  printf '%s\n' >&9 \
+    '{"kind":"lock-state","locked":false,"screen_on":true}' \
+    '{"kind":"battery","present":true,"percent":80,"status":"discharging","plugged":false}' \
+    '{"kind":"power-save","on":false}' \
+    '{"kind":"network","connected":true,"validated":true,"portal":false,"metered":false,"transport":"wifi","interface":"wlan0"}' \
+    '{"kind":"sensors","has_accelerometer":true,"orientation":"normal","has_light":true,"light":120.0,"has_proximity":false}' \
+    '{"kind":"appearance","dark":true,"accent":"#6750A4","text_scale":1.0}'
+  for _ in $(seq 30); do
+    busctl --system status org.freedesktop.NetworkManager >/dev/null 2>&1 && break
+    sleep 1
+  done
+  busctl --system status org.freedesktop.NetworkManager >/dev/null 2>&1 \
+    || { echo "droidc's NetworkManager never came up"; tail -n 20 /home/gate/host-link.log; return 1; }
+  sleep 15
+  after=$(pgrep -o -x "$shell") || after=
+  [ "$after" = "$before" ] || { echo "$shell crashed once droidc's link to Android was up"; return 1; }
+  echo "$shell stayed up with droidc's link to Android"
 }
 for i in $(seq 120); do
   if pgrep -x "$shell" >/dev/null; then
     sleep 20
+    android_link || exit 1
     [ "$shell" != lomiri ] || apps_probe
     [ "$shell" != lomiri ] || accounts_probe
-    pgrep -x "$shell" >/dev/null && { printf '\nshell up: %s\n' "$shell"; exit 0; }
-    echo "$shell exited"; exit 1
+    pid=$(pgrep -o -x "$shell") || { echo "$shell exited"; exit 1; }
+    # systemd starts a crashed shell again, so look for the same process.
+    touch /home/gate/.resize
+    for j in $(seq 60); do [ -e /home/gate/.resized ] && break; sleep 1; done
+    [ -e /home/gate/.resized ] || { echo "the gate never resized the window"; exit 1; }
+    sleep 5
+    [ "$(pgrep -o -x "$shell")" = "$pid" ] || { echo "$shell didn't survive a resize"; exit 1; }
+    echo "$shell survived the resizes"
+    printf '\nshell up: %s\n' "$shell"; exit 0
   fi
   sleep 1
 done

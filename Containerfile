@@ -69,6 +69,16 @@ RUN --mount=type=bind,from=ctx,source=/,target=/ctx \
     --mount=type=tmpfs,dst=/tmp \
     /ctx/build_files/build.sh variant
 
+# Fedora packages a variant needs a fix in before Fedora has it, rebuilt here
+# (build_files/<IMAGE_NAME>/<package>/build.sh) so that no build tools reach
+# the image. Empty for a variant with none.
+FROM fedora-variant AS variant-packages
+ARG IMAGE_NAME
+RUN --mount=type=bind,from=ctx,source=/,target=/ctx \
+    --mount=type=cache,dst=/var/cache/libdnf5 \
+    --mount=type=tmpfs,dst=/tmp \
+    /ctx/build_files/build.sh packages
+
 FROM fedora-variant AS bootc
 ARG IMAGE_NAME
 ARG RELEASE
@@ -80,6 +90,7 @@ ARG SDM845_KERNEL=copr
 ARG SDM845_DEVICETREE=""
 RUN --mount=type=bind,from=ctx,source=/,target=/ctx \
     --mount=type=bind,from=pinniped-packages,source=/repo,target=/var/cache/pinniped-packages \
+    --mount=type=bind,from=variant-packages,source=/out,target=/var/cache/pinniped-rebuilt \
     --mount=type=cache,dst=/var/cache/libdnf5 \
     --mount=type=tmpfs,dst=/tmp \
     /ctx/build_files/build.sh overlay
