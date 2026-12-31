@@ -12,7 +12,8 @@
 #
 # The bootc target is the bootable image. The droidc target takes the
 # linted bootc image, strips the kernel and firmware droidc never uses,
-# and flattens it into one layer so Selkie doesn't download them.
+# and flattens it so Selkie doesn't download them. CI then splits either
+# into layers by package (.github/scripts/rechunk.sh).
 
 ARG BASE_IMAGE=quay.io/fedora/fedora-bootc
 ARG RELEASE=45

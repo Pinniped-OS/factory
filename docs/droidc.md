@@ -144,19 +144,27 @@ builds and lints the full bootable image first (target `bootc`), then the
 `droidc` target removes the kernel and firmware packages, empties `/boot`,
 drops the ostree repo under `/sysroot` (droidc never reads it, and its
 objects are the other half of every hardlinked file in `/usr`), and
-flattens the result into one layer. Flattening is what saves the
+flattens the result. Flattening is what saves the
 download: deleting files in a later layer would leave them in the base
 image's layers. Starting from scratch also discards inherited image labels:
 the flattened image restores `containers.bootc=1`, but not the `ostree.*`
 labels, since its ostree repository and boot files have been removed.
 
-What that costs:
+What that costs: a `-droidc` tag can't be booted on hardware or switched
+to with `bootc switch`. Use the tag without the suffix for that.
 
-- A `-droidc` tag can't be booted on hardware or switched to with
-  `bootc switch`. Use the tag without the suffix for that.
-- One layer means an update downloads the whole image again, where a
-  layered image would share unchanged base layers. Rechunking (factory#36)
-  is the way to get that back.
+## Layers and updates
+
+A flat image is one layer, and one changed byte makes an update download all
+of it. So CI rechunks a `-droidc` image like the ones that boot
+(`.github/scripts/rechunk.sh`): up to 100 layers, grouped by package, that
+come out the same when their files did. droidc keeps the layers of the
+version it runs and the one before it, by digest, and downloads only those it
+lacks.
+
+The gate starts the rechunked image, and the digest it started is the one
+that is pushed. To see what an update costs, read the build job's summary:
+"an update downloads" compares the new image with the published one.
 
 
 ## Loading it in Selkie
