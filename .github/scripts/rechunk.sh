@@ -233,7 +233,9 @@ record_timing "Docker bootc and package checks"
 
 # What a client updating from the published image would download. The first
 # rechunked build shares little with today's buildx images, so this only
-# means something from the second one on.
+# means something from the second one on. It's only a report: the registry can
+# list a manifest and then say it doesn't have it, and that must not fail a
+# build that is itself fine.
 previous=""
 reused=0
 reused_bytes=0
@@ -244,23 +246,28 @@ if index="$(skopeo inspect --no-creds --raw "docker://${PREVIOUS}" 2> /dev/null)
     else
         pdigest="sha256:$(printf '%s' "${index}" | sha256sum | cut -d' ' -f1)"
     fi
-    if [[ -n "${pdigest}" ]]; then
+    if [[ -z "${pdigest}" ]]; then
+        echo "${PREVIOUS} has no ${arch} image yet"
+    elif previous_manifest="$(skopeo inspect --no-creds --raw "docker://${PREVIOUS%:*}@${pdigest}")" &&
+        jq -e '.layers' <<< "${previous_manifest}" > /dev/null; then
         previous="${PREVIOUS%:*}@${pdigest}"
-        previous_manifest="$(skopeo inspect --no-creds --raw "docker://${previous}")"
         read -r reused reused_bytes < <(jq -r --argjson prev "${previous_manifest}" '
             [$prev.layers[].digest] as $old
             | [.layers[] | select(.digest | IN($old[]))]
             | "\(length) \(map(.size) | add // 0)"' "${manifest}")
+    else
+        echo "::warning::Couldn't read ${PREVIOUS%:*}@${pdigest}, so there's no report of what an update downloads"
     fi
 fi
 {
     echo "### Rechunked ${DEST##*/} (${arch})"
     echo
-    jq -r --arg reused "${reused}" --arg reused_bytes "${reused_bytes}" --arg previous "${previous:-none}" '
+    jq -r --arg reused "${reused}" --arg reused_bytes "${reused_bytes}" --arg previous "${previous}" '
         def gb: . / 1e9 * 100 | round / 100 | tostring + " GB";
         (.layers | map(.size) | add) as $total
         | "- \(.layers | length) layers, \($total | gb) compressed, largest \(.layers | map(.size) | max | gb)",
-          "- Same as \($previous): \($reused) layers, \($reused_bytes | tonumber | gb); an update downloads \(($total - ($reused_bytes | tonumber)) | gb)"
+          if $previous == "" then "- No published image could be read to compare with"
+          else "- Same as \($previous): \($reused) layers, \($reused_bytes | tonumber | gb); an update downloads \(($total - ($reused_bytes | tonumber)) | gb)" end
     ' "${manifest}"
     echo
 } | tee -a "${summary}"
