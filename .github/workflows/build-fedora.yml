@@ -110,22 +110,11 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
-      # -droidc tags are built into a registry on the runner first, so the
-      # gate can start them before anything reaches ghcr.io.
-      - name: Start a local registry
-        if: env.GATE == 'true'
-        run: docker run -d --name registry -p 5000:5000 registry:2
-
       - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3.12.0
-        with:
-          driver-opts: ${{ matrix.overlay == 'droidc' && 'network=host' || '' }}
-          buildkitd-config-inline: |
-            [registry."localhost:5000"]
-              http = true
-              insecure = true
 
-      - name: Build for the droidc gate
-        if: env.GATE == 'true'
+      # To an OCI archive for the rechunk step below, which makes the image
+      # that is tested and pushed.
+      - name: Build
         uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6.19.2
         with:
           context: .
@@ -136,7 +125,59 @@ jobs:
           sbom: false
           build-args: ${{ env.BUILD_ARGS }}
           labels: ${{ env.BUILD_LABELS }}
-          outputs: type=image,name=localhost:5000/${{ matrix.image }}:${{ matrix.tag }},push=true,registry.insecure=true
+          outputs: type=oci,dest=${{ runner.temp }}/build.tar
+
+      # Leopard's package list (factory#117), from the build above's cache,
+      # so third-party packages and their signers show up in a diff.
+      - name: Write the package list
+        if: matrix.image == 'leopard'
+        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6.19.2
+        with:
+          context: .
+          file: Containerfile
+          target: package-list
+          platforms: ${{ matrix.platform }}
+          provenance: false
+          sbom: false
+          build-args: ${{ env.BUILD_ARGS }}
+          outputs: type=local,dest=${{ runner.temp }}/package-list
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: matrix.image == 'leopard'
+        with:
+          name: packages-${{ matrix.id }}--${{ matrix.arch }}
+          path: ${{ runner.temp }}/package-list/*.txt
+          if-no-files-found: error
+
+      # factory#36: content-based layers, so an update downloads only the
+      # layers whose packages changed (.github/scripts/rechunk.sh). Runs on
+      # pull requests too, pushing to a registry on the runner, and writes
+      # the VM boot gate's image, so what is tested is what is published. A
+      # -droidc image always goes to the runner's registry first: it reaches
+      # ghcr.io only after the droidc gate below.
+      - name: Rechunk${{ env.PUSH == 'true' && env.GATE != 'true' && ' and push by digest' || '' }}
+        id: rechunk
+        env:
+          CHUNKAH: quay.io/coreos/chunkah:v0.7.1@sha256:71e593421c5de7dcc7c8c5c50e98d3bac572055a76f399f61a491d123c20a523
+          PREVIOUS: ${{ matrix.registry }}/${{ matrix.image }}:${{ matrix.tag }}
+          PLATFORM: ${{ matrix.platform }}
+          OVERLAY: ${{ matrix.overlay }}
+          DEST: ${{ env.PUSH == 'true' && env.GATE != 'true' && format('{0}/{1}', matrix.registry, matrix.image) || format('localhost:5000/{0}', matrix.image) }}
+          VM_IMAGE: ${{ inputs.vm-image && format('{0}/vm-image.tar', runner.temp) || '' }}
+          CHECK_REPEAT: ${{ (inputs.vm-image || matrix.image == 'monk' && matrix.overlay == 'droidc') && '1' || '' }}
+        run: |
+          docker buildx prune --all --force > /dev/null
+          .github/scripts/rechunk.sh "${RUNNER_TEMP}/build.tar"
+
+      - name: Tag the image for the droidc gate
+        if: env.GATE == 'true'
+        env:
+          REPO: localhost:5000/${{ matrix.image }}
+          TAG: ${{ matrix.tag }}
+          DIGEST: ${{ steps.rechunk.outputs.digest }}
+        run: |
+          skopeo copy --quiet --preserve-digests --src-tls-verify=false --dest-tls-verify=false \
+            "docker://${REPO}@${DIGEST}" "docker://${REPO}:${TAG}"
 
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         if: env.GATE == 'true'
@@ -171,61 +212,16 @@ jobs:
           sudo rm -rf "${RUNNER_TEMP}/gate"
           df -h /
 
-      # bootc images go to an OCI archive for the rechunk step below, which
-      # pushes them; droidc tags are flattened on purpose and push from here.
-      - name: Build${{ env.PUSH == 'true' && env.BUILD_TARGET == 'droidc' && ' and push by digest' || '' }}
-        id: build
-        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6.19.2
-        with:
-          context: .
-          file: ${{ matrix.containerfile || 'Containerfile' }}
-          target: ${{ env.BUILD_TARGET }}
-          platforms: ${{ matrix.platform }}
-          provenance: false
-          sbom: false
-          build-args: ${{ env.BUILD_ARGS }}
-          labels: ${{ env.BUILD_LABELS }}
-          outputs: ${{ env.BUILD_TARGET == 'bootc' && format('type=oci,dest={0}/build.tar', runner.temp) || env.PUSH == 'true' && format('type=image,name={0}/{1},push-by-digest=true,name-canonical=true,push=true', matrix.registry, matrix.image) || 'type=cacheonly' }}
-
-      # Leopard's package list (factory#117), from the build above's cache,
-      # so third-party packages and their signers show up in a diff.
-      - name: Write the package list
-        if: matrix.image == 'leopard'
-        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6.19.2
-        with:
-          context: .
-          file: Containerfile
-          target: package-list
-          platforms: ${{ matrix.platform }}
-          provenance: false
-          sbom: false
-          build-args: ${{ env.BUILD_ARGS }}
-          outputs: type=local,dest=${{ runner.temp }}/package-list
-
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
-        if: matrix.image == 'leopard'
-        with:
-          name: packages-${{ matrix.id }}--${{ matrix.arch }}
-          path: ${{ runner.temp }}/package-list/*.txt
-          if-no-files-found: error
-
-      # factory#36: content-based layers, so an update downloads only the
-      # layers whose packages changed (.github/scripts/rechunk.sh). Runs on
-      # pull requests too, pushing to a registry on the runner, and writes
-      # the VM boot gate's image, so what is tested is what is published.
-      - name: Rechunk${{ env.PUSH == 'true' && ' and push by digest' || '' }}
-        id: rechunk
-        if: env.BUILD_TARGET == 'bootc'
+      # The image the gate just started, under the same digest.
+      - name: Push the gated image by digest
+        if: env.GATE == 'true' && env.PUSH == 'true'
         env:
-          CHUNKAH: quay.io/coreos/chunkah:v0.7.1@sha256:71e593421c5de7dcc7c8c5c50e98d3bac572055a76f399f61a491d123c20a523
-          PREVIOUS: ${{ matrix.registry }}/${{ matrix.image }}:${{ matrix.tag }}
-          PLATFORM: ${{ matrix.platform }}
-          DEST: ${{ env.PUSH == 'true' && format('{0}/{1}', matrix.registry, matrix.image) || format('localhost:5000/{0}', matrix.image) }}
-          VM_IMAGE: ${{ inputs.vm-image && format('{0}/vm-image.tar', runner.temp) || '' }}
-          CHECK_REPEAT: ${{ inputs.vm-image && '1' || '' }}
+          SOURCE: localhost:5000/${{ matrix.image }}
+          REPO: ${{ matrix.registry }}/${{ matrix.image }}
+          DIGEST: ${{ steps.rechunk.outputs.digest }}
         run: |
-          docker buildx prune --all --force > /dev/null
-          .github/scripts/rechunk.sh "${RUNNER_TEMP}/build.tar"
+          skopeo copy --quiet --preserve-digests --retry-times 3 --src-tls-verify=false \
+            "docker://${SOURCE}@${DIGEST}" "docker://${REPO}@${DIGEST}"
 
       # The VM boot gate (vm-boot below) boots the generic x86_64 Monk.
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
@@ -240,7 +236,7 @@ jobs:
       - name: Save digest
         if: env.PUSH == 'true'
         env:
-          DIGEST: ${{ steps.rechunk.outputs.digest || steps.build.outputs.digest }}
+          DIGEST: ${{ steps.rechunk.outputs.digest }}
         run: |
           mkdir -p "${RUNNER_TEMP}/digests"
           touch "${RUNNER_TEMP}/digests/${DIGEST#sha256:}"

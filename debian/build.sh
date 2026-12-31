@@ -214,3 +214,23 @@ CONF
 printf 'L+ /etc/resolv.conf - - - - ../run/systemd/resolve/stub-resolv.conf\n' \
     > /usr/lib/tmpfiles.d/pinniped-resolv.conf
 printf '[composefs]\nenabled = yes\n[sysroot]\nreadonly = true\n' > /usr/lib/ostree/prepare-root.conf
+
+# What package scripts made for this one machine, the build's, as
+# build_files/cleanup.sh does on Fedora: every install would have the same,
+# and every update would change it. An empty machine-id is how an image leaves
+# it to the first boot, or to droidc, and D-Bus's is a link to it.
+: > /etc/machine-id
+rm -f /var/lib/systemd/random-seed /var/lib/dbus/machine-id
+if [[ -d /var/lib/dbus ]]; then
+    ln -s /etc/machine-id /var/lib/dbus/machine-id
+fi
+# With no machine-id, systemd's first boot also enables every unit that a
+# preset doesn't rule out, and Debian's rules out none. What this build
+# enabled is what should run.
+mkdir -p /usr/lib/systemd/system-preset
+echo 'disable *' > /usr/lib/systemd/system-preset/00-pinniped.preset
+# The day an account's password was last changed is the day of the build.
+# 2026-01-01, as SOURCE_DATE_EPOCH in build_files/build.sh.
+for f in /etc/shadow /etc/shadow-; do
+    [[ ! -f "${f}" ]] || sed -E -i 's/^([^:]*:[^:]*:)[0-9]+:/\120454:/' "${f}"
+done
