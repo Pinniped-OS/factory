@@ -897,6 +897,8 @@ echo 'Gate Mobile' | sudo tee "$GUEST/run/android/telephony/operator" >/dev/null
 echo 3 | sudo tee "$GUEST/run/android/telephony/signal" >/dev/null
 echo idle | sudo tee "$GUEST/run/android/telephony/call_state" >/dev/null
 # Its input is JSON lines from Android, and it ends when that input closes.
+# A light theme: in a dark one, a dark app window over another changes too
+# little of the screen for the checks below to see it open.
 rm -f "$WORK/host-link.in" && mkfifo "$WORK/host-link.in"
 guest_cmd "${SESSION_DEFAULTS[@]}" "${JOIN[@]}" /usr/bin/droidc supervise -- /usr/bin/droidc host-link
 "${GUEST_CMD[@]}" <"$WORK/host-link.in" >"$WORK/host-link.log" 2>&1 &
@@ -910,15 +912,16 @@ exec {LINK_FD}>"$WORK/host-link.in"
   '{"kind":"power-save","on":false}' \
   '{"kind":"network","connected":true,"validated":true,"portal":false,"metered":false,"transport":"wifi","interface":"wlan0"}' \
   '{"kind":"sensors","has_accelerometer":true,"orientation":"normal","has_light":true,"light":120.0,"has_proximity":false}' \
-  '{"kind":"appearance","dark":true,"accent":"#6750A4","text_scale":1.0}') 2>/dev/null || true
-nm_up=
+  '{"kind":"appearance","dark":false,"accent":"#6750A4","text_scale":1.0}') 2>/dev/null || true
+nm_up= nm_out=
 for _ in $(seq 30); do
-  gx busctl --system status org.freedesktop.NetworkManager >/dev/null 2>&1 && { nm_up=1; break; }
+  nm_out=$(gx busctl --system get-property org.freedesktop.NetworkManager /org/freedesktop/NetworkManager \
+    org.freedesktop.NetworkManager State 2>&1) && grep -q '^u ' <<<"$(tail -n1 <<<"$nm_out")" && { nm_up=1; break; }
   sleep 1
 done
 if [[ -z "$nm_up" ]]; then
   tail_log host-link 20
-  problem "droidc's NetworkManager never came up with its link to Android"
+  problem "droidc's NetworkManager never answered with its link to Android ($(tail -n1 <<<"$nm_out" | cut -c1-160))"
 else
   sleep 15
   now_pid=$(pgrep -o -u "$U" -x "${SHELL_PROC:0:15}" 2>/dev/null) || now_pid=
