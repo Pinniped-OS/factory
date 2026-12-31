@@ -269,6 +269,30 @@ accounts_probe() {
   echo "accounts SetLanguage: $(call --object-path "$path" --method org.freedesktop.Accounts.User.SetLanguage en_US.UTF-8 | cut -c1-200)"
   echo "accounts: $path"
 }
+# The terminal and the browser load their windows from QML, and a module the
+# image lacks shows only when they start: one then stays up with no window,
+# the other exits 0 (factory#402). So start both in Lomiri, and want each
+# still running after 20 seconds with no load error.
+apps_probe() {
+  pids=
+  for app in lomiri-terminal-app morph-browser; do
+    (
+      WAYLAND_DISPLAY=lomiri-0 QT_QPA_PLATFORM=wayland timeout -k 5 20 "$app" >"/home/gate/$app.log" 2>&1
+      rc=$?
+      sed "s/^/app $app| /" "/home/gate/$app.log" | tail -n 40
+      if grep -qE 'is not installed|failed to load component|Type [A-Za-z]+ unavailable' "/home/gate/$app.log"; then
+        echo "app $app: didn't load"
+      elif [ "$rc" != 124 ]; then
+        echo "app $app: exited $rc"
+      else
+        echo "app $app: running"
+      fi
+    ) &
+    pids="$pids $!"
+  done
+  # Only these: the link to Android stays up in the background.
+  wait $pids
+}
 # Selkie runs droidc's link to Android beside every desktop, and droidc's
 # stand-ins for NetworkManager, ModemManager, UPower and the sensors answer only
 # with it. A shell that starts fine without them can crash on what they say
@@ -308,6 +332,7 @@ for i in $(seq 120); do
   if pgrep -x "$shell" >/dev/null; then
     sleep 20
     android_link || exit 1
+    [ "$shell" != lomiri ] || apps_probe
     [ "$shell" != lomiri ] || accounts_probe
     pid=$(pgrep -o -x "$shell") || { echo "$shell exited"; exit 1; }
     # systemd starts a crashed shell again, so look for the same process.
@@ -392,6 +417,10 @@ GUEST
     grep -E '^accounts( |:)' <<<"$OUT" || true
     grep -q '^accounts: /org/freedesktop/Accounts/User' <<<"$OUT" \
       || fail "AccountsService doesn't answer for the guest's user on the system bus"
+    for app in lomiri-terminal-app morph-browser; do
+      grep -qxF "app $app: running" <<<"$OUT" \
+        || fail "$app didn't open: $(grep "^app $app: " <<<"$OUT" || echo 'no result')"
+    done
   fi
   # A desktop is more than a flat colour, and fills the phone's screen.
   grep '^{' "$WORK/compositor.log" \
