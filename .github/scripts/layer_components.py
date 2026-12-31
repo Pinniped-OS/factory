@@ -19,7 +19,9 @@ Byte-compiled Python files are written at install time, by no package. They
 get a group of their own per source package, and their module's time in place
 of the build's.
 
-Does nothing on an image without a dpkg database.
+On every image, the files that name the build's version get a group of their
+own, so that a day with no package updates doesn't change the layer of
+whichever packages they would otherwise share one with.
 """
 
 import hashlib
@@ -30,6 +32,10 @@ import sys
 from pathlib import Path
 
 ATTR = "user.component"
+# How often a group changes, for chunkah's packing: a different figure from
+# every other group's keeps the version files in a layer apart.
+INTERVAL = "user.update-interval"
+VERSION_FILES = ("/usr/lib/os-release", "/usr/share/pinniped-os/image-info.json")
 PYC = re.compile(r"^(?P<dir>.*)/__pycache__/(?P<module>[^/]+)\.cpython-[^/]+\.pyc$")
 
 
@@ -114,11 +120,19 @@ def md5sum(path: str) -> str:
 
 def mark(root_path: str) -> dict[str, int]:
     root = Root(root_path)
-    counts = {"marked": 0, "changed": 0, "bytecode": 0}
+    counts = {"marked": 0, "changed": 0, "bytecode": 0, "version": 0}
+    for path in VERSION_FILES:
+        real = root.root + path
+        if os.path.isfile(real) and not os.path.islink(real):
+            os.setxattr(real, ATTR, b"pinniped-version")
+            os.setxattr(real, INTERVAL, b"daily")
+            counts["version"] += 1
     if not Path(root.root + "/var/lib/dpkg/status").is_file():
         return counts
     owners = shipped(root)
     for path, (source, md5) in owners.items():
+        if path in VERSION_FILES:
+            continue
         real = root.root + path
         try:
             info = os.lstat(real)
@@ -155,4 +169,5 @@ if __name__ == "__main__":
     done = mark(sys.argv[1])
     print(f"{done['marked']} files marked with their Debian package, "
           f"{done['changed']} left out because the build changed them, "
-          f"{done['bytecode']} byte-compiled Python files")
+          f"{done['bytecode']} byte-compiled Python files, "
+          f"{done['version']} that name the version")

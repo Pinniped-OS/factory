@@ -89,9 +89,12 @@ class LayerComponents(unittest.TestCase):
         self.assertEqual((self.root / compiled).stat().st_mtime, 1000)
         self.assertIsNone(self.component("usr/lib/python3/__pycache__/b.cpython-314.pyc"))
 
-    def test_an_image_without_dpkg_is_left_alone(self):
+    def test_the_version_is_apart_on_any_image(self):
         self.write("usr/bin/bash", "bash")
-        self.assertEqual(sum(layer_components.mark(str(self.root)).values()), 0)
+        self.write("usr/lib/os-release", "IMAGE_VERSION=45.20261231")
+        counts = layer_components.mark(str(self.root))
+        self.assertEqual((counts["version"], counts["marked"]), (1, 0))
+        self.assertEqual(self.component("usr/lib/os-release"), "pinniped-version")
         self.assertIsNone(self.component("usr/bin/bash"))
 
 
