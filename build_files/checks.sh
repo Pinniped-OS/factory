@@ -189,6 +189,14 @@ PY
     done <<< "${backends}"
 fi
 
+# Fedora's plasma-nm crashes Plasma Mobile's shell on a Wi-Fi connection with
+# no profile, which is all droidc has (#393, build_files/harp/plasma-nm).
+if [[ "${IMAGE_NAME}" == harp ]]; then
+    [[ "$(rpm -q --qf '%{RELEASE}' plasma-nm)" == *.pinniped1 ]] || fail "plasma-nm isn't Harp's rebuild"
+    owner=$(rpm -qf --qf '%{RELEASE}' /usr/lib64/libplasmanm_internal.so) || fail "libplasmanm_internal.so is missing"
+    [[ "${owner}" == *.pinniped1 ]] || fail "libplasmanm_internal.so isn't from Harp's rebuild"
+fi
+
 if [[ "${IMAGE_NAME}" == caspian ]]; then
     # The shell and what it waits for on the bus. Without the boot manager
     # (luna-appmanager), the compositor's name or the web app manager's the

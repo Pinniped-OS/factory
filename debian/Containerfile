@@ -67,6 +67,15 @@ RUN --mount=type=bind,from=ctx,source=/,target=/ctx \
     RELEASE="${RELEASE}" APT_SNAPSHOT="${APT_SNAPSHOT}" /ctx/debian/apt-source.sh src && \
     /ctx/images/weddell/qtmir/build.sh
 
+# Its Mir's Wayland platform, patched (build_files/weddell/mir/), which only
+# the -droidc image draws through.
+FROM ${BASE_IMAGE}:${RELEASE}${BASE_DIGEST} AS mir-build
+ARG RELEASE
+ARG APT_SNAPSHOT=""
+RUN --mount=type=bind,from=ctx,source=/,target=/ctx \
+    RELEASE="${RELEASE}" APT_SNAPSHOT="${APT_SNAPSHOT}" /ctx/debian/apt-source.sh src && \
+    /ctx/images/weddell/mir/build.sh
+
 # Baikal's shell: AsteroidOS's asteroid-launcher and the Nemo libraries under
 # it, which Debian doesn't package, built from source (build_files/baikal/shell/).
 # For 32-bit ARM it compiles with the build machine's own arch, because not
@@ -88,6 +97,7 @@ RUN --mount=type=bind,from=baikal-ctx,source=/,target=/ctx \
 FROM scratch AS packages-monk
 FROM scratch AS packages-weddell
 COPY --from=qtmir-build /out /qtmir
+COPY --from=mir-build /out /mir
 FROM scratch AS packages-baikal
 COPY --from=baikal-shell /out /baikal-shell
 FROM packages-${IMAGE_NAME} AS packages

@@ -4,8 +4,10 @@
 set -euo pipefail
 
 # Mir's Wayland platform draws in the host's compositor. Weddell's own qtmir
-# (install.sh) follows that window's size.
-apt-get install -y --no-install-recommends mir-platform-graphics-wayland
+# (install.sh) follows that window's size, and its own build of that platform
+# (mir/build.sh) survives two size changes close together.
+apt-get install -y --no-install-recommends mir-platform-graphics-wayland /pkgs/mir/*.deb
+dpkg-query -W -f='${Package} ${Version}\n' 'mir-platform-graphics-wayland*' | grep '+pinniped1$'
 
 # What droidc runs: name the host's display to Mir, and size Lomiri's grid
 # unit (8 pixels at scale 1) from Android's scale.

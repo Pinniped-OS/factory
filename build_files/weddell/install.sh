@@ -76,6 +76,9 @@ extra=(
     lomiri-terminal-app
     lomiri-weather-app
     morph-browser
+    # The terminal and the browser import it, but Debian's packages don't
+    # depend on it, and without it neither opens a window (factory#402).
+    qml6-module-qt5compat-graphicaleffects
 )
 apt-get install -y --no-install-recommends "${lomiri[@]}" "${extra[@]}"
 

@@ -123,6 +123,13 @@ in a window of Selkie's compositor:
   patch so Lomiri redraws at the new size when the window turns, folds or
   splits. Without it half the screen stays black. Drop it once Debian's
   qtmir has the fix.
+- Mir's Wayland platform is Weddell's own build too
+  (`build_files/weddell/mir/`, in this image only). Debian's crashes Lomiri
+  when the window changes size twice in quick succession, which it does each
+  time Selkie's control bar or the keyboard comes and goes
+  ([#403](https://github.com/Pinniped-OS/factory/issues/403)). Only that
+  module is rebuilt, and put in Debian's package. Drop it once Debian's Mir
+  has the fix.
 
 Its rows are in `matrix.py`'s `build` list with the other `-droidc` images,
 so the droidc gate blocks merging for it as it does for them.
