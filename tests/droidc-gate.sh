@@ -269,9 +269,45 @@ accounts_probe() {
   echo "accounts SetLanguage: $(call --object-path "$path" --method org.freedesktop.Accounts.User.SetLanguage en_US.UTF-8 | cut -c1-200)"
   echo "accounts: $path"
 }
+# Selkie runs droidc's link to Android beside every desktop, and droidc's
+# stand-ins for NetworkManager, ModemManager, UPower and the sensors answer only
+# with it. A shell that starts fine without them can crash on what they say
+# (factory#393), so give this one a phone on Wi-Fi with a SIM, and look for
+# the same process after: systemd starts a crashed shell again.
+android_link() {
+  local before after
+  before=$(pgrep -o -x "$shell") || { echo "$shell exited"; return 1; }
+  mkdir -p /run/android/wifi /run/android/telephony
+  echo 'Gate Wi-Fi' >/run/android/wifi/ssid
+  echo 'Gate Mobile' >/run/android/telephony/operator
+  echo 3 >/run/android/telephony/signal
+  echo idle >/run/android/telephony/call_state
+  # The link ends with its input, which this script holds open until it exits.
+  rm -f /home/gate/.link && mkfifo /home/gate/.link
+  droidc host-link </home/gate/.link >/home/gate/host-link.log 2>&1 &
+  exec 9>/home/gate/.link
+  printf '%s\n' >&9 \
+    '{"kind":"lock-state","locked":false,"screen_on":true}' \
+    '{"kind":"battery","present":true,"percent":80,"status":"discharging","plugged":false}' \
+    '{"kind":"power-save","on":false}' \
+    '{"kind":"network","connected":true,"validated":true,"portal":false,"metered":false,"transport":"wifi","interface":"wlan0"}' \
+    '{"kind":"sensors","has_accelerometer":true,"orientation":"normal","has_light":true,"light":120.0,"has_proximity":false}' \
+    '{"kind":"appearance","dark":true,"accent":"#6750A4","text_scale":1.0}'
+  for _ in $(seq 30); do
+    busctl --system status org.freedesktop.NetworkManager >/dev/null 2>&1 && break
+    sleep 1
+  done
+  busctl --system status org.freedesktop.NetworkManager >/dev/null 2>&1 \
+    || { echo "droidc's NetworkManager never came up"; tail -n 20 /home/gate/host-link.log; return 1; }
+  sleep 15
+  after=$(pgrep -o -x "$shell") || after=
+  [ "$after" = "$before" ] || { echo "$shell crashed once droidc's link to Android was up"; return 1; }
+  echo "$shell stayed up with droidc's link to Android"
+}
 for i in $(seq 120); do
   if pgrep -x "$shell" >/dev/null; then
     sleep 20
+    android_link || exit 1
     [ "$shell" != lomiri ] || accounts_probe
     pid=$(pgrep -o -x "$shell") || { echo "$shell exited"; exit 1; }
     # systemd starts a crashed shell again, so look for the same process.
