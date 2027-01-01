@@ -57,9 +57,20 @@ fi
 RC
 
 # Under droidc /usr is read-only, so apt can't add anything: Homebrew can.
-cp -a /ctx/system_files/shared/etc/profile.d/pinniped-brew.sh /etc/profile.d/
-cp -a /ctx/system_files/shared/usr/libexec/pinniped-os/brew-setup /usr/libexec/pinniped-os/
-BREW_SEED_ONLY=1 bash /ctx/build_files/shared/30-homebrew.sh
+# Homebrew has no 32-bit ARM build, so armhf gets a brew that says so
+# instead of a seed that could never install anything (factory#397).
+if [[ "$(dpkg --print-architecture)" == armhf ]]; then
+    cat > /usr/bin/brew <<'BREW'
+#!/bin/sh
+echo "Homebrew has no build for 32-bit ARM, so this image can't add software with brew." >&2
+exit 1
+BREW
+    chmod 0755 /usr/bin/brew
+else
+    cp -a /ctx/system_files/shared/etc/profile.d/pinniped-brew.sh /etc/profile.d/
+    cp -a /ctx/system_files/shared/usr/libexec/pinniped-os/brew-setup /usr/libexec/pinniped-os/
+    BREW_SEED_ONLY=1 bash /ctx/build_files/shared/30-homebrew.sh
+fi
 
 # Android owns locking and screen-off, and the guest has no password.
 mkdir -p /etc/dconf/db/pinniped-droidc.d /etc/dconf/profile

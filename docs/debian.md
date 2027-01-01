@@ -146,10 +146,8 @@ else, no kernel and no bootc, terminal only. It is for devices Fedora has no
 build for. Selkie's watch app runs on 32-bit ARM, which most Wear OS watches
 are, and the watch image (Baikal, factory#300) will be built on this.
 
-It is published for amd64 and arm64 so far, through the droidc gate. armhf
-is the reason it exists and isn't in yet: the gate has to start an armhf
-guest first. Until then a 32-bit watch takes `monk:forky`, the bootable
-armhf image, which droidc unpacks without its kernel.
+It is published for armhf, arm64 and amd64, through the droidc gate
+([32-bit ARM under droidc](#32-bit-arm-under-droidc)).
 
 ## Baikal, the watch image
 
@@ -184,10 +182,28 @@ compositor:
 - The shell's first-run setup is marked done: Android has the language, the
   time and pairing.
 
-It is built for amd64 and arm64 so far. Most Wear OS watches are 32-bit ARM;
-armv7 joins with the Debian line's armv7 overlays
-([factory#397](https://github.com/Pinniped-OS/factory/issues/397)). Selkie's
-watch app shows only a terminal until it has a graphical session.
+It is built for armhf (32-bit ARM, which most Wear OS watches are), arm64
+and amd64. Selkie's watch app shows only a terminal until it has a graphical
+session.
+
+### 32-bit ARM under droidc
+
+A Debian `platform = "droidc"` entry may list `armv7`
+([factory#397](https://github.com/Pinniped-OS/factory/issues/397)). What
+differs on armhf:
+
+- Homebrew has no 32-bit ARM build, so the image has no seed and `brew`
+  only says so. Nothing can be added to the image on the device.
+- GitHub's `gh` has no armhf package and Debian testing dropped its own, so
+  there is no `gh`.
+- CI builds the image and runs the droidc gate on GitHub's arm64 runners.
+  Most of their CPUs still run 32-bit ARM programs; on one that doesn't, the
+  job does both under qemu-user, which is slower. droidc and its shims are
+  built for armv7; Selkie's compositor, the gate's host, stays arm64.
+- Baikal's shell took 96 minutes to compile under qemu-user, too long for the
+  job. So its stage hands each compile to Debian's armhf cross compiler, which
+  runs without emulation; the objects come out the same
+  (`build_files/baikal/shell/fast-cc.sh`).
 
 ## The CI gates
 

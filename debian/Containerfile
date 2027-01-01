@@ -81,8 +81,18 @@ RUN --mount=type=bind,from=ctx,source=/,target=/ctx \
 
 # Baikal's shell: AsteroidOS's asteroid-launcher and the Nemo libraries under
 # it, which Debian doesn't package, built from source (build_files/baikal/shell/).
+# For 32-bit ARM it compiles with the build machine's own arch, because not
+# every arm64 runner can run 32-bit programs (build_files/baikal/shell/fast-cc.sh).
+FROM scratch AS baikal-cross-amd64
+FROM scratch AS baikal-cross-arm64
+FROM --platform=$BUILDPLATFORM ${BASE_IMAGE}:${RELEASE}${BASE_DIGEST} AS baikal-cross-arm
+RUN apt-get update && \
+    apt-get install -y --no-install-recommends g++-arm-linux-gnueabihf
+FROM baikal-cross-${TARGETARCH} AS baikal-cross
+
 FROM ${BASE_IMAGE}:${RELEASE}${BASE_DIGEST} AS baikal-shell
 RUN --mount=type=bind,from=baikal-ctx,source=/,target=/ctx \
+    --mount=type=bind,from=baikal-cross,source=/,target=/cross \
     /ctx/shell/stage.sh
 
 # One stage per image, named packages-<image>, so that only the image being
