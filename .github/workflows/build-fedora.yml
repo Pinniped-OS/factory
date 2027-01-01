@@ -110,6 +110,34 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        if: env.GATE == 'true'
+        with:
+          name: droidc-${{ matrix.arch }}
+          path: ${{ runner.temp }}/droidc
+
+      # Not every ubuntu-24.04-arm machine runs 32-bit ARM programs. On one that
+      # doesn't, build and gate the armv7 image under qemu-user. Only there: once
+      # registered, qemu-user also takes over on machines that don't need it.
+      # Before Buildx, which looks up what it can run when it starts.
+      - name: Check for 32-bit ARM support
+        id: arm32
+        if: matrix.arch == 'armv7'
+        run: |
+          chmod +x "${RUNNER_TEMP}/droidc/droidc"
+          if "${RUNNER_TEMP}/droidc/droidc" --version; then
+            echo "emulate=false" >> "${GITHUB_OUTPUT}"
+          else
+            echo "::warning::This runner can't run 32-bit ARM programs; using qemu-user"
+            echo "emulate=true" >> "${GITHUB_OUTPUT}"
+          fi
+
+      - name: Emulate 32-bit ARM
+        if: steps.arm32.outputs.emulate == 'true'
+        uses: docker/setup-qemu-action@c7c53464625b32c7a7e944ae62b3e17d2b600130 # v3.7.0
+        with:
+          platforms: arm
+
       - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3.12.0
 
       # To an OCI archive for the rechunk step below, which makes the image
@@ -179,12 +207,6 @@ jobs:
           skopeo copy --quiet --preserve-digests --src-tls-verify=false --dest-tls-verify=false \
             "docker://${REPO}@${DIGEST}" "docker://${REPO}:${TAG}"
 
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
-        if: env.GATE == 'true'
-        with:
-          name: droidc-${{ matrix.arch }}
-          path: ${{ runner.temp }}/droidc
-
       # factory#45: start the tag the way Selkie does (docs/droidc-gate.md):
       # its user and guest files, a terminal with a real brew install, each app
       # on its own and in the session Selkie picks, shown by Selkie's own
@@ -197,6 +219,8 @@ jobs:
           IMAGE: ${{ matrix.id }}
           GATE_UNSIGNED: "1"
           GATE_WORK: ${{ runner.temp }}/gate
+          # Emulated, Baikal's shell takes about 25 s to draw its first frame.
+          GATE_SETTLE: ${{ steps.arm32.outputs.emulate == 'true' && '120' || '20' }}
         run: |
           chmod +x "${RUNNER_TEMP}/droidc/droidc" "${RUNNER_TEMP}/droidc/selkie-compositor"
           tests/droidc-gate.sh "${RUNNER_TEMP}/droidc/droidc" "${REF}" "${SESSION}" "${IMAGE}"

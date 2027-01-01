@@ -60,6 +60,9 @@ published and signed, so a failed build leaves the last good catalog in place.
   the floating tags that point at the same index ([tags.md](tags.md)). A
   picker that wants the current release of a base can pull
   `<repo>:<alias>`. The top-level `release` is the default base's release.
+- `arches` lists what the index holds, by these names: `x86_64`, `aarch64`
+  and, on some Debian images, `armv7` (32-bit ARM, `linux/arm/v7`). A 32-bit
+  device can only pull an image that lists `armv7`.
 - `platform` is `null` for bootc tags and `"droidc"` for tags made to run
   under droidc. Only droidc tags carry `session`: `none`, `screencast` or
   `wayland`, the session the droidc gate started before the tag published.

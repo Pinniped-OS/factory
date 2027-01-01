@@ -36,7 +36,9 @@ the guest's logs, the screenshots (`*.png`) and what droidc listed
    `/etc/localtime`), its hostname resolving, a runtime dir, a
    session bus and DNS. Homebrew's prefix is writable and a real
    `brew install hello` works and runs. `$BROWSER` hands links on, the dev
-   tools and Flatpak are there, and Flathub is a remote.
+   tools and Flatpak are there, and Flathub is a remote. On 32-bit ARM
+   (Debian armhf), which Homebrew and gh don't build for, brew must say so
+   and gh isn't wanted.
 6. **Apps on their own**, as Selkie's Apps tab opens them
    (`supervise --systemd auto -- argv`, with Selkie's environment), each in a
    compositor of its own in app mode, as Selkie shows one: up to three of the

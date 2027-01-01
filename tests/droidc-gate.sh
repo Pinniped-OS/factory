@@ -19,7 +19,8 @@
 # Env: GATE_UNSIGNED=1 passes --insecure-allow-unsigned (images in a local
 # registry before signing). GATE_WORK picks the work directory, where the logs
 # and screenshots end up. Graphical images need selkie-compositor beside DROIDC
-# and jq on the host.
+# and jq on the host. GATE_SETTLE is how many seconds a session's shell gets to
+# settle after its first frame (default 20): more where its programs are emulated.
 #
 # How it stands in for Selkie (proot mode, the one most phones use):
 #   - the guest runs as the app's uid (the runner's), named selkie in a
@@ -47,6 +48,7 @@ D=$(readlink -f "$1")
 REF=$2
 SESSION=$3
 IMAGE=$4
+SETTLE=${GATE_SETTLE:-20}
 HERE=$(cd "$(dirname "$0")" && pwd)
 REPO=$(dirname "$HERE")
 WORK=$(readlink -f "${GATE_WORK:-$(mktemp -d)}")
@@ -371,7 +373,19 @@ getent hosts selkie >/dev/null || P "the hostname selkie doesn't resolve (/etc/h
 [ -n "${DBUS_SESSION_BUS_ADDRESS:-}" ] || P "the terminal has no session bus"
 getent hosts formulae.brew.sh >/dev/null || P "DNS doesn't resolve formulae.brew.sh"
 
-if command -v brew >/dev/null; then
+# 32-bit ARM (Debian armhf): Homebrew and GitHub's gh have no build, so the
+# image has a brew that says so and no gh (debian/droidc.sh).
+armhf=0
+[ "$(dpkg --print-architecture 2>/dev/null)" = armhf ] && armhf=1
+if [ "$armhf" = 1 ]; then
+  if ! command -v brew >/dev/null; then
+    P "brew is not on PATH after the first login"
+  elif brew --version 2>&1 | grep -q 'no build for 32-bit ARM'; then
+    echo "armhf: no Homebrew, and brew says so"
+  else
+    P "brew doesn't say it has no 32-bit ARM build: $(brew --version 2>&1 | head -n1)"
+  fi
+elif command -v brew >/dev/null; then
   brew --version | head -n1
   # brew downloads with curl and can't install its own without one.
   curl --version >/dev/null 2>&1 || P "curl doesn't run, so brew can't download anything"
@@ -412,6 +426,7 @@ fi
 cat "$browser_log"
 rm -f "$browser_log"
 for t in git gh rg jq make gcc node python3 ssh adb xdg-open flatpak; do
+  [ "$armhf" = 1 ] && [ "$t" = gh ] && continue
   command -v "$t" >/dev/null || P "$t is missing"
 done
 if command -v flatpak >/dev/null; then
@@ -853,7 +868,7 @@ if [[ -z "$up" ]]; then
   finish
 fi
 echo "the session showed its first frame after ${up}s: $(comp_stats)"
-sleep 20 # the shell settles: animations, the overview, first-run dialogs
+sleep "$SETTLE" # the shell settles: animations, the overview, first-run dialogs
 shot session || problem "the session showed no frame"
 if blank session; then problem "the session's screen went blank ($(cat "$WORK/session.json"))"; fi
 alive session || { tail_log session 150; unit_checks; fatal "the $SID session exited after its first frame"; }

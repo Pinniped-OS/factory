@@ -10,6 +10,7 @@ set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
 
 "${here}/packages.sh"
+"${here}/fast-cc.sh" /cross
 touch /marker
 sleep 1
 "${here}/build.sh"

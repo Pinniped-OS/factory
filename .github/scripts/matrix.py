@@ -176,7 +176,11 @@ def main(path: str = "images.toml") -> None:
         # the same gate, signing and publishing, from Debian's Containerfile.
         if overlay == "droidc":
             for arch in arches:
-                build.append({**common, "arch": arch, **ARCHES[arch],
+                # 32-bit ARM runs natively on GitHub's arm64 runners (their
+                # CPUs still run AArch32 programs), so armv7 builds and the
+                # gate's guest need no emulation there (factory#397).
+                runner = {"runner": ARCHES["aarch64"]["runner"]} if arch == "armv7" else {}
+                build.append({**common, "arch": arch, **ARCHES[arch], **runner,
                               "containerfile": cfg["containerfile"], "apt_snapshot": apt_snapshot})
             if common["publish"]:
                 merge.append({**common, "arches": " ".join(arches)})
