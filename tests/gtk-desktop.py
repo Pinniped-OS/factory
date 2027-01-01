@@ -111,14 +111,15 @@ with tempfile.TemporaryDirectory(prefix="gtk-desktop-test-") as tmp:
     fails("harbor", "GNOME Software is a favorite")
     fails("ribbon", "GNOME Software is a favorite")
 
-    # Acrophoca's Xfce has no favorites: only the launcher and the handlers.
-    setup()
-    set_favorites("[]", "[]")
-    ok("acrophoca")
-    (applications / bazaar).unlink()
-    fails("acrophoca", "Bazaar's desktop file is missing")
-    setup()
-    set_handlers(**{"x-scheme-handler/appstream": other})
-    fails("acrophoca", "Bazaar is not the appstream: handler")
+    # The retro seals have no favorites: only the launcher and the handlers.
+    for image in ("acrophoca", "enaliarctos"):
+        setup()
+        set_favorites("[]", "[]")
+        ok(image)
+        (applications / bazaar).unlink()
+        fails(image, "Bazaar's desktop file is missing")
+        setup()
+        set_handlers(**{"x-scheme-handler/appstream": other})
+        fails(image, "Bazaar is not the appstream: handler")
 
     print("GTK desktop checks passed")

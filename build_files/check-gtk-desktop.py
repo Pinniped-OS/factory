@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Check Bazaar as the software center on the GTK desktops (factory#194).
 
-Usage: check-gtk-desktop.py harbor|hooded|ribbon|acrophoca [applications-dir]
+Usage: check-gtk-desktop.py harbor|hooded|ribbon|acrophoca|enaliarctos [applications-dir]
 """
 import ast
 import configparser
@@ -31,6 +31,7 @@ schema, key, desktop_name = {
     "ribbon": ("org.gnome.shell", "favorite-apps", "GNOME"),
     "hooded": ("sm.puri.phosh", "favorites", "Phosh:GNOME"),
     "acrophoca": (None, None, "XFCE"),
+    "enaliarctos": (None, None, "Enaliarctos:wlroots"),
 }[image]
 with tempfile.TemporaryDirectory(prefix="gtk-desktop-check-") as tmp:
     # No user settings, no session bus: only what the image ships, as the

@@ -1,4 +1,4 @@
-"""Acrophoca's theme generator: it writes what the themes and desktop files
+"""The retro seals' theme generators: each writes what the themes and desktop files
 name, the same every time, and nothing malformed."""
 
 import re
@@ -7,6 +7,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+import xml.etree.ElementTree as ET
 import zlib
 from pathlib import Path
 
@@ -83,6 +84,52 @@ class Theme(unittest.TestCase):
         panel = (FILES / "etc/xdg/xfce4/panel/default.xml").read_text()
         icon = re.search(r'name="button-icon" type="string" value="([^"]+)"', panel)[1]
         self.assertTrue((self.icons / f"16x16/places/{icon}.png").is_file())
+
+
+class Enaliarctos(unittest.TestCase):
+    """Its generator without the pictures that need GdkPixbuf."""
+
+    @classmethod
+    def setUpClass(cls):
+        tmp = tempfile.TemporaryDirectory()
+        cls.addClassCleanup(tmp.cleanup)
+        cls.root = Path(tmp.name)
+        cls.files = ROOT / "system_files/enaliarctos"
+        code = ("import make, sys, pathlib; r = pathlib.Path(sys.argv[1]); make.icons(r / 'icons'); "
+                "make.cursors(r / 'icons'); make.pictures(r / 'theme'); (r / 'wallpaper.svg').write_bytes(make.wallpaper()); "
+                "(r / 'dock').write_text('\\n'.join(make.DOCK))")
+        subprocess.run([sys.executable, "-B", "-c", code, str(cls.root)], check=True,
+                       cwd=ROOT / "build_files/enaliarctos/theme")
+
+    def test_pictures_are_whole(self):
+        for path in self.root.rglob("*.svg"):
+            self.assertTrue(path.exists(), f"{path} is a broken link")
+            ET.fromstring(path.read_bytes())
+            self.assertNotIn(b"nan", path.read_bytes())
+
+    def test_same_icons_as_acrophoca(self):
+        """What one seal draws, the other does too, so no icon falls back in only one."""
+        def names(root):
+            return {p.name.split(".")[0] for p in root.rglob("*") if p.suffix in (".png", ".svg")}
+        with tempfile.TemporaryDirectory() as tmp:
+            make(tmp)
+            other = names(Path(tmp, "usr/share/icons/Acrophoca/16x16"))
+        own = names(self.root / "icons")
+        # Plain glyphs on buttons come from Adwaita here, and Xfce's own parts aren't used.
+        missing = {n for n in other - own if not n.endswith("-symbolic") and not re.search("acrophoca|panel|powermanager|power-manager|xfce4-battery|xfwm4|publicshare-open", n)}
+        self.assertEqual(missing, set())
+
+    def test_themes_name_pictures_that_exist(self):
+        css = (self.files / "usr/share/themes/Enaliarctos/gtk-3.0/gtk.css").read_text()
+        for picture in set(re.findall(r'url\("([^"]+)"\)', css)):
+            self.assertTrue((self.root / "theme/gtk-3.0" / picture).is_file(), picture)
+
+    def test_dock_pictures_are_drawn(self):
+        state = (self.files / "etc/xdg/wlmaker/State.plist").read_text()
+        drawn = {f"enaliarctos-{name}-56x56.png" for name in (self.root / "dock").read_text().split()}
+        named = set(re.findall(r'Icon = "([^"]+)"', state))
+        self.assertTrue(named)
+        self.assertLessEqual(named, drawn)
 
 
 if __name__ == "__main__":

@@ -1,0 +1,19 @@
+// Enaliarctos's bar: a short row of tiles at the bottom.
+{
+  "layer": "top",
+  "position": "bottom",
+  "exclusive": true,
+  "width": 10,
+  "height": 34,
+  "margin-left": 0,
+  "modules-left": ["clock", "network", "wireplumber", "battery", "tray"],
+  "clock": { "format": "{:%a %d %b  %H:%M}", "tooltip-format": "<tt>{calendar}</tt>" },
+  "network": {
+    "format-wifi": "{essid}", "format-ethernet": "Wired", "format-disconnected": "Offline",
+    "tooltip-format": "{ifname}: {ipaddr}", "on-click": "nm-connection-editor"
+  },
+  "wireplumber": { "format": "Volume {volume}", "format-muted": "Muted", "on-click": "pavucontrol",
+                   "on-click-right": "wpctl set-mute @DEFAULT_AUDIO_SINK@ toggle" },
+  "battery": { "format": "Battery {capacity}", "format-charging": "Charging {capacity}", "states": { "low": 15 } },
+  "tray": { "icon-size": 20, "spacing": 6 }
+}

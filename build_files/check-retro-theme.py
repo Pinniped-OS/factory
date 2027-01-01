@@ -32,10 +32,16 @@ for picture in set(re.findall(r'url\("([^":]+)"\)', sheet.read_text())):
     if not (sheet.parent / picture).is_file():
         problems.append(f"{sheet} names {picture}, which isn't there")
 
-for path in (theme / "labwc/themerc", theme / "labwc/close-active.png", icons / "index.theme",
-             icons / "cursors/default", icons / "32x32/places/folder.png"):
+for path in (theme / "labwc/themerc", icons / "index.theme", icons / "cursors/default"):
     if not path.is_file():
         problems.append(f"{path} is missing")
+found = Gtk.IconTheme()
+found.set_search_path([str(share / "icons")])
+found.set_custom_theme(name)
+for icon in ("folder", "user-trash", "utilities-terminal", "audio-volume-high-symbolic"):
+    picture = found.lookup_icon(icon, 32, 0)
+    if not picture or f"/icons/{name}/" not in (picture.get_filename() or ""):
+        problems.append(f"{name} doesn't draw {icon}")
 for path in icons.rglob("*"):
     if path.is_symlink() and not path.exists():
         problems.append(f"{path} is a broken link")

@@ -1,0 +1,282 @@
+/* Enaliarctos: a late-80s workstation style GTK 3 theme for Pinniped OS.
+ *
+ * Square greys lit from the top left, a thin black line round whatever can be
+ * pressed, and garnet for what is chosen. The pictures in assets/ are drawn
+ * by build_files/enaliarctos/theme/make.py.
+ */
+
+@define-color face #aaa6ac;
+@define-color light #d2cfd4;
+@define-color high #ffffff;
+@define-color shade #6b656e;
+@define-color mid #8d878f;
+@define-color ink #17131a;
+@define-color paper #ffffff;
+@define-color select #8f3f54;
+@define-color wine #6e2a3c;
+
+@define-color theme_bg_color @face;
+@define-color theme_fg_color @ink;
+@define-color theme_base_color @paper;
+@define-color theme_text_color @ink;
+@define-color theme_selected_bg_color @select;
+@define-color theme_selected_fg_color #ffffff;
+@define-color insensitive_bg_color @face;
+@define-color insensitive_fg_color @shade;
+@define-color insensitive_base_color @face;
+@define-color theme_unfocused_bg_color @face;
+@define-color theme_unfocused_fg_color @ink;
+@define-color theme_unfocused_base_color @paper;
+@define-color theme_unfocused_text_color @ink;
+@define-color theme_unfocused_selected_bg_color @mid;
+@define-color theme_unfocused_selected_fg_color #ffffff;
+@define-color borders @shade;
+@define-color unfocused_borders @shade;
+@define-color warning_color #8a5200;
+@define-color error_color #a01f2c;
+@define-color success_color #2f6b3f;
+
+* {
+  padding: 0;
+  outline: 1px dotted @shade;
+  outline-offset: -4px;
+  -gtk-outline-radius: 0;
+  -gtk-secondary-caret-color: @select;
+  -GtkTextView-error-underline-color: @error_color;
+  /* Both arrows sit together, at the end of the bar. */
+  -GtkScrollbar-has-backward-stepper: false;
+  -GtkScrollbar-has-secondary-backward-stepper: true;
+  -GtkScrollbar-has-forward-stepper: true;
+}
+
+.background, window, dialog, .dialog-action-area { background: @face; color: @ink; }
+window, .background.csd { box-shadow: none; }
+*:disabled, label:disabled { color: @shade; -gtk-icon-effect: dim; }
+.view, iconview, textview text, .content-view { background-color: @paper; color: @ink; }
+.view:selected, .view:selected:focus, iconview:selected, treeview.view:selected,
+row:selected, flowboxchild:selected, text selection, entry selection, label selection,
+.view text selection { background-color: @select; color: #ffffff; }
+row:selected label { color: #ffffff; }
+.dim-label { opacity: 1; color: @shade; }
+
+/* Buttons: a black line, lit inside it. Pressed, they turn light. */
+button, button.flat:hover, toolbar button:hover, .toolbar button:hover, combobox button.combo, spinbutton button,
+button.suggested-action, button.destructive-action {
+  background: linear-gradient(to bottom, #b9b5bb, #9d98a0); color: @ink; border: 1px solid @ink; border-image: none;
+  min-height: 16px; min-width: 16px; padding: 3px 9px;
+  box-shadow: inset -1px -1px @shade, inset 1px 1px @high;
+}
+button.image-button, button.toggle.image-button { padding: 3px; }
+button:active, button:checked, button.flat:active, button.flat:checked, toolbar button:active, toolbar button:checked {
+  background: @light; color: @ink; border: 1px solid @ink; box-shadow: inset 1px 1px @shade;
+}
+button:checked:not(:active) { background: @high; }
+button.default, button.suggested-action { box-shadow: inset -1px -1px @shade, inset 1px 1px @high, 0 0 0 1px @ink; margin: 1px; }
+button.destructive-action label { color: @error_color; }
+button.flat, toolbar button, .toolbar button, button.titlebutton, button.link, modelbutton.flat {
+  background: none; box-shadow: none; border: 1px solid transparent;
+}
+button.flat { padding: 3px 5px; }
+button.link label { color: @wine; text-decoration: underline; }
+buttonbox button { min-width: 68px; }
+.linked > button:not(:last-child) { border-right-width: 0; }
+
+/* Fields are cut into the face. */
+entry, spinbutton:not(.vertical), .frame, frame > border, scrolledwindow.frame, textview.frame, treeview.frame,
+progressbar trough, levelbar trough, scale trough {
+  border: none; background-image: none;
+  box-shadow: inset -1px -1px @high, inset 1px 1px @shade, inset 0 0 0 2px @ink;
+}
+entry, spinbutton:not(.vertical) { background-color: @paper; color: @ink; padding: 3px 6px; min-height: 18px; }
+entry:focus, spinbutton:focus { box-shadow: inset -1px -1px @high, inset 1px 1px @shade, inset 0 0 0 2px @ink, inset 0 -3px @select; }
+entry:disabled { background-color: @face; }
+entry image { color: @shade; }
+.frame, scrolledwindow.frame { padding: 2px; }
+frame > border { box-shadow: inset 1px 1px @high, inset 0 0 0 1px @shade; }
+frame.flat > border, .frame.flat { box-shadow: none; padding: 0; }
+spinbutton:not(.vertical) { padding: 2px; }
+spinbutton:not(.vertical) entry { box-shadow: none; padding: 1px 3px; min-height: 16px; }
+spinbutton:not(.vertical) button { padding: 0 2px; min-height: 14px; min-width: 12px; }
+
+combobox arrow, button.combo arrow {
+  background-image: -gtk-scaled(url("assets/down.svg"), url("assets/down@2.svg")); background-repeat: no-repeat;
+  background-position: center; -gtk-icon-source: none; min-width: 9px; min-height: 9px;
+}
+combobox button.combo { padding: 2px 7px; }
+
+/* Check boxes are raised, and ticked in black. */
+check {
+  min-width: 14px; min-height: 14px; margin: 0 5px 0 0; background-color: @face; color: @ink; border: 1px solid @ink;
+  -gtk-icon-source: none; box-shadow: inset -1px -1px @shade, inset 1px 1px @high;
+  background-repeat: no-repeat; background-position: center;
+}
+check:checked { background-image: -gtk-scaled(url("assets/check.svg"), url("assets/check@2.svg")); }
+check:checked:disabled { background-image: -gtk-scaled(url("assets/check-off.svg"), url("assets/check-off@2.svg")); }
+check:indeterminate { background-image: -gtk-scaled(url("assets/dash.svg"), url("assets/dash@2.svg")); }
+radio {
+  min-width: 14px; min-height: 14px; margin: 0 5px 0 0; border: none; box-shadow: none; -gtk-icon-source: none;
+  background: none; background-image: -gtk-scaled(url("assets/radio-off.svg"), url("assets/radio-off@2.svg"));
+  background-repeat: no-repeat; background-position: center;
+}
+radio:checked { background-image: -gtk-scaled(url("assets/radio-on.svg"), url("assets/radio-on@2.svg")); }
+checkbutton, radiobutton { padding: 2px; }
+switch {
+  background: @mid; border: 1px solid @ink; color: @ink; font-size: 0.9em; outline-offset: -1px;
+  box-shadow: inset 1px 1px @shade;
+}
+switch:checked { background: @select; color: #ffffff; }
+switch slider {
+  min-width: 22px; min-height: 16px; background: @face; border: 1px solid @ink; margin: -1px;
+  box-shadow: inset -1px -1px @shade, inset 1px 1px @high;
+}
+
+/* Menus: a stack of raised cells. The one under the pointer lights up. */
+menubar, .menubar { background: @face; color: @ink; border: none; box-shadow: inset 0 -1px @shade, inset 0 1px @high; padding: 0; }
+menubar > menuitem { padding: 3px 8px; min-height: 14px; color: @ink; }
+menubar > menuitem:hover { background: @paper; color: @wine; }
+menu, .menu, .context-menu, popover.background { background: @face; color: @ink; border: 1px solid @ink; margin: 0; padding: 0; }
+popover.background { padding: 6px; box-shadow: inset 1px 1px @high, inset -1px -1px @shade; }
+popover > * { background: none; }
+menu menuitem, .menu menuitem {
+  padding: 3px 9px; min-height: 16px; min-width: 40px; color: @ink; box-shadow: inset -1px -1px @shade, inset 1px 1px @light;
+}
+menu menuitem:hover, .menu menuitem:hover, modelbutton.flat:hover { background: @paper; color: @wine; }
+menu menuitem:hover label, modelbutton.flat:hover label { color: @wine; }
+menu menuitem accelerator { color: inherit; }
+menu menuitem:disabled, menu menuitem:disabled label { color: @shade; }
+menu menuitem arrow {
+  min-width: 9px; min-height: 9px; background-image: -gtk-scaled(url("assets/right.svg"), url("assets/right@2.svg"));
+  background-repeat: no-repeat; background-position: center; -gtk-icon-source: none;
+}
+menu menuitem check, menu menuitem radio { margin: 0; }
+menu separator, popover separator, .menu separator { min-height: 2px; margin: 0; background: linear-gradient(to bottom, @ink 1px, @high 1px); }
+separator { background: @shade; min-width: 1px; min-height: 1px; }
+
+/* Tool bars, status bars, panes. */
+toolbar, .toolbar, .inline-toolbar, searchbar > revealer > box, .location-bar, actionbar > revealer > box {
+  background: @face; border: none; padding: 3px; box-shadow: inset 0 -1px @shade, inset 0 1px @high;
+}
+toolbar separator, .toolbar separator { min-width: 2px; margin: 2px 4px; background: linear-gradient(to right, @shade 1px, @high 1px); }
+statusbar frame, statusbar frame > border { border: none; box-shadow: none; padding: 0; margin: 0; }
+statusbar { padding: 3px 7px; box-shadow: inset 0 1px @shade, inset 0 2px @high; }
+paned > separator {
+  background-color: @face; background-image: -gtk-scaled(url("assets/dimple.svg"), url("assets/dimple@2.svg"));
+  background-repeat: no-repeat; background-position: center; min-width: 8px; min-height: 8px; margin: 0; padding: 0; border: none;
+}
+.sidebar, .sidebar .view, placessidebar list, .sidebar list { background-color: @light; border: none; color: @ink; }
+.sidebar .view:selected, placessidebar row:selected { background-color: @select; color: #ffffff; }
+
+/* Scroll bars: a dark well, a knob with a dimple, both arrows at the end. */
+scrollbar { background: @mid; border: none; box-shadow: inset 0 0 0 1px @ink, inset 2px 2px @shade; padding: 1px; }
+scrollbar trough, scrollbar.overlay-indicator trough { background: none; border: none; }
+scrollbar slider, scrollbar.overlay-indicator:not(.dragging):not(.hovering) slider {
+  min-width: 16px; min-height: 16px; margin: 0; border: none; opacity: 1;
+  background: @face -gtk-scaled(url("assets/dimple.svg"), url("assets/dimple@2.svg")) center no-repeat;
+  box-shadow: inset -1px -1px @shade, inset 1px 1px @high, 0 0 0 1px @ink;
+}
+scrollbar.vertical slider { min-height: 26px; }
+scrollbar.horizontal slider { min-width: 26px; }
+scrollbar button {
+  min-width: 16px; min-height: 16px; padding: 0; margin: 1px 0 0 0; border: none; background-color: @face;
+  background-repeat: no-repeat; background-position: center; -gtk-icon-source: none;
+  box-shadow: inset -1px -1px @shade, inset 1px 1px @high, 0 0 0 1px @ink;
+}
+scrollbar.horizontal button { margin: 0 0 0 1px; }
+scrollbar button:active { background-color: @paper; }
+scrollbar.vertical button.up { background-image: -gtk-scaled(url("assets/up.svg"), url("assets/up@2.svg")); }
+scrollbar.vertical button.down { background-image: -gtk-scaled(url("assets/down.svg"), url("assets/down@2.svg")); }
+scrollbar.horizontal button.up { background-image: -gtk-scaled(url("assets/left.svg"), url("assets/left@2.svg")); }
+scrollbar.horizontal button.down { background-image: -gtk-scaled(url("assets/right.svg"), url("assets/right@2.svg")); }
+scrolledwindow undershoot, scrolledwindow overshoot { background: none; }
+scrolledwindow junction { background: @face; border: none; }
+
+/* Progress, levels and sliders. */
+progressbar trough, levelbar trough { background-color: @mid; min-height: 12px; padding: 2px; }
+progressbar progress, levelbar block.filled {
+  min-height: 12px; border: none; background: linear-gradient(to bottom, #b45a6e, @wine); box-shadow: inset 1px 1px #d98394;
+}
+levelbar block.empty { background: none; border: none; }
+scale { min-height: 20px; min-width: 20px; padding: 2px 0; }
+scale trough { min-height: 16px; min-width: 16px; background-color: @mid; padding: 1px; }
+scale highlight, scale fill { background: none; border: none; }
+scale slider {
+  min-width: 26px; min-height: 14px; margin: 0; border: none;
+  background: @face -gtk-scaled(url("assets/dimple.svg"), url("assets/dimple@2.svg")) center no-repeat;
+  box-shadow: inset -1px -1px @shade, inset 1px 1px @high, 0 0 0 1px @ink;
+}
+scale.vertical slider { min-width: 14px; min-height: 26px; }
+
+/* Tabs. */
+notebook { border: none; background: none; }
+notebook > header { background: @face; border: none; padding: 3px 4px 0 4px; }
+notebook > header tabs { margin: 0; }
+notebook > header tab {
+  background: @mid; color: @ink; border: 1px solid @ink; padding: 2px 10px; margin: 0 2px 0 0; min-height: 16px; min-width: 20px;
+  box-shadow: inset 1px 1px @light;
+}
+notebook > header.top tab { border-bottom-width: 0; margin-top: 2px; }
+notebook > header.top tab:checked { background: @face; margin-top: 0; padding-bottom: 4px; box-shadow: inset 1px 1px @high; }
+notebook > header:not(.top) tab:checked { background: @light; }
+notebook > header tab label { color: @ink; }
+notebook > stack:not(:only-child) { background: @face; padding: 4px; box-shadow: inset 0 0 0 1px @ink, inset 2px 2px @high, inset -2px -2px @shade; }
+notebook > stack:not(:only-child) > * { background: none; }
+
+/* Columns. */
+treeview.view { border: none; }
+treeview.view header button {
+  padding: 2px 7px; min-height: 16px; color: @ink; background: @face; border: none; font-weight: bold;
+  box-shadow: inset -1px -1px @shade, inset 1px 1px @high;
+}
+treeview.view header button:active { background: @light; }
+treeview.view.progressbar { background: @select; color: #ffffff; }
+treeview.view.separator { min-height: 2px; color: @shade; }
+list, list row { background-color: @paper; }
+list row:hover { background-color: @light; }
+list row:selected { background-color: @select; }
+expander arrow, treeview.view.expander {
+  min-width: 9px; min-height: 9px; -gtk-icon-source: none; background-repeat: no-repeat; background-position: center;
+  background-image: -gtk-scaled(url("assets/right.svg"), url("assets/right@2.svg"));
+}
+expander arrow:checked, treeview.view.expander:checked { background-image: -gtk-scaled(url("assets/down.svg"), url("assets/down@2.svg")); }
+
+/* Programs that draw their own title bar get one like the window manager's. */
+decoration { border-radius: 0; margin: 0; padding: 1px; background: @ink; box-shadow: none; }
+.maximized decoration, .fullscreen decoration, .tiled decoration { padding: 0; }
+headerbar, .titlebar:not(headerbar) {
+  background: linear-gradient(to right, @ink, #5a2736); color: #ffffff; border: none; padding: 2px 4px; min-height: 22px;
+  box-shadow: inset 1px 1px @shade;
+}
+headerbar:backdrop, .titlebar:backdrop:not(headerbar) { background: @mid; color: @ink; }
+headerbar .title, .titlebar .title { font-weight: bold; color: inherit; padding: 0 4px; }
+headerbar .subtitle { color: inherit; font-size: smaller; padding: 0 4px; }
+headerbar button:not(.titlebutton) { margin: 1px; }
+headerbar button:not(.titlebutton) label { color: @ink; }
+button.titlebutton { min-width: 16px; min-height: 16px; padding: 0; margin: 0 1px; }
+headerbar button.titlebutton, .titlebar button.titlebutton {
+  background: @face; border: 1px solid @ink; box-shadow: inset -1px -1px @shade, inset 1px 1px @high; color: @ink;
+}
+button.titlebutton.close {
+  -gtk-icon-source: none; background-image: -gtk-scaled(url("assets/close.svg"), url("assets/close@2.svg"));
+  background-repeat: no-repeat; background-position: center;
+}
+button.titlebutton.close image { opacity: 0; }
+
+/* Messages and hints. */
+tooltip, tooltip.background { background: #f4eaec; color: @ink; border: 1px solid @ink; box-shadow: none; padding: 2px 5px; }
+tooltip * { background: none; color: @ink; }
+infobar > revealer > box { background: #f4eaec; color: @ink; box-shadow: inset 0 -1px @shade; }
+infobar label { color: @ink; }
+.osd { background-color: @face; color: @ink; }
+spinner { -gtk-icon-source: -gtk-icontheme("process-working-symbolic"); opacity: 0; }
+spinner:checked { opacity: 1; animation: spin 1s linear infinite; }
+@keyframes spin { to { -gtk-icon-transform: rotate(1turn); } }
+calendar { background: @paper; color: @ink; padding: 2px; }
+calendar:selected { background: @select; color: #ffffff; }
+calendar.header, calendar.button { background: @face; color: @ink; }
+calendar:indeterminate { color: @mid; }
+.title-1, .title-2, .title-3, .title-4, .heading { font-weight: bold; }
+assistant .sidebar { padding: 6px; background: @light; }
+.needs-attention, .error { color: @error_color; }
+colorswatch { box-shadow: inset 0 0 0 1px @ink; }
+row, flowboxchild { padding: 1px; }
+rubberband, .rubberband { background: alpha(@select, 0.3); border: 1px solid @select; }

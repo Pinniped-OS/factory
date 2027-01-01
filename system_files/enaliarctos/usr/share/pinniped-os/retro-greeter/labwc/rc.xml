@@ -1,0 +1,30 @@
+<?xml version="1.0"?>
+<!--
+  The window manager of Enaliarctos's login screen. Nobody is logged in yet, so
+  there is no menu, no key that starts a program and no way to close the
+  window. labwc adds its own bindings wherever a file has none at all, which
+  is why each section below has one.
+-->
+<labwc_config>
+  <placement><policy>center</policy></placement>
+  <theme>
+    <name>Enaliarctos</name>
+    <icon>Enaliarctos</icon>
+    <cornerRadius>0</cornerRadius>
+    <dropShadows>no</dropShadows>
+    <titlebar><layout>icon:</layout><showTitle>yes</showTitle></titlebar>
+    <font name="Liberation Sans" size="8" weight="bold"/>
+  </theme>
+  <desktops number="1"/>
+  <keyboard>
+    <keybind key="A-Tab"><action name="NextWindow"/></keybind>
+  </keyboard>
+  <mouse>
+    <context name="Title">
+      <mousebind button="Left" action="Drag"><action name="Move"/></mousebind>
+    </context>
+    <context name="Client">
+      <mousebind button="Left" action="Press"><action name="Focus"/><action name="Raise"/></mousebind>
+    </context>
+  </mouse>
+</labwc_config>

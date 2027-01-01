@@ -1,0 +1,20 @@
+#!/usr/bin/bash
+# Started by wlmaker: the wallpaper, the bar and the helpers of a desktop.
+# wlmaker itself draws the dock, the clip and the menus.
+set -uo pipefail
+dbus-update-activation-environment --systemd WAYLAND_DISPLAY DISPLAY XDG_CURRENT_DESKTOP XDG_SESSION_TYPE \
+    XCURSOR_THEME XCURSOR_SIZE 2> /dev/null
+systemctl --user start enaliarctos-session.target 2> /dev/null
+
+start() { # start PROGRAM [ARG...]: if the image has it
+    command -v "$1" > /dev/null && "$@" > /dev/null 2>&1 &
+}
+start swaybg -m fill -i /usr/share/backgrounds/enaliarctos/slate.png
+start waybar
+start nm-applet --indicator
+start blueman-applet
+start gnome-keyring-daemon --start --components=secrets
+for agent in /usr/libexec/xfce-polkit /usr/libexec/xfce4/xfce-polkit /usr/bin/lxqt-policykit-agent; do
+    [[ -x "${agent}" ]] && { start "${agent}"; break; }
+done
+wait

@@ -540,6 +540,7 @@ check_desktop() {
         echo "--- vmtest's programs"
         guest root@127.0.0.1 'ps -u vmtest -o pid,ppid,stat,comm,args --no-headers | cut -c1-160' || true
         echo "--- vmtest's journal"
+        # shellcheck disable=SC2016 # the guest's shell expands it
         guest root@127.0.0.1 'journalctl --no-pager -b -o cat _UID=$(id -u vmtest) | tail -n 80; coredumpctl --no-pager list 2>/dev/null | tail -n 5' || true
         exit 1
     fi
@@ -553,6 +554,11 @@ check_desktop() {
     fi
     guest root@127.0.0.1 'loginctl --no-pager list-sessions'
     echo "Desktop: logged in, and ${VM_DESKTOP} stayed up"
+    # A picture of the menu, which opens with this key on these desktops.
+    qmp key ctrl-esc
+    sleep "$((settle / 5))"
+    drawn menu || true
+    qmp key esc
 
     if [[ -n "${VM_FLATPAK:-}" ]]; then
         guest root@127.0.0.1 "flatpak install --system -y --noninteractive flathub '${VM_FLATPAK}'" | tail -n 3

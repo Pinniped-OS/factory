@@ -57,6 +57,11 @@ case "${1:-}" in
         rebuilt=(/var/cache/pinniped-rebuilt/*.rpm)
         if [[ -f "${rebuilt[0]}" ]]; then
             dnf -y install "${rebuilt[@]}"
+            # What a rebuilt package brought back, or put its own file over.
+            again="${CTX}/build_files/${IMAGE_NAME}/after-rebuild/files.sh"
+            if [[ -f "${again}" ]]; then
+                bash "${again}"
+            fi
         fi
         if [[ -n "${IMAGE_PLATFORM:-}" ]]; then
             apply_files "platforms/${IMAGE_PLATFORM}"

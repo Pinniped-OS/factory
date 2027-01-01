@@ -16,6 +16,7 @@ Every Pinniped OS image is named for a pinniped. These names are final
 | Caspian | `caspian` | LuneOS card shell, the open webOS interface; experimental | phone, tablet | x86_64, aarch64 | none, the shell starts at boot |
 | Weddell | `weddell` | Lomiri, on Debian; not published yet ([debian.md](debian.md)) | phone, tablet, desktop | x86_64, aarch64 | LightDM + Lomiri's greeter |
 | Acrophoca | `acrophoca` | Mid-90s style desktop: Xfce on Wayland, with a theme of its own; experimental, not published yet | desktop, laptop | x86_64, aarch64 | greetd + our own login window |
+| Enaliarctos | `enaliarctos` | Late-80s workstation style desktop: wlmaker, with a dock and a theme of its own; experimental, not published yet | desktop, laptop | x86_64, aarch64 | greetd + our own login window |
 
 Every Fedora variant is built from the same shared base (`build_files/shared/`):
 Homebrew, the dev tools and the update and signing setup. No variant ships
@@ -53,9 +54,9 @@ says which overlay, if any, a device needs.
   the next image, not with `dnf`. The login screen is GDM, running the mobile
   shell as its greeter; how it behaves on a phone is not yet tested on a
   device. The Droidc and SDM845 overlays for Ribbon aren't built yet.
-- **Harbor**, **Hooded**, **Ribbon** and **Acrophoca** use Bazaar, not GNOME
-  Software, as their software center, and so do their droidc and device
-  overlays. It is part of the image, so it works on first boot and under
+- **Harbor**, **Hooded**, **Ribbon**, **Acrophoca** and **Enaliarctos** use
+  Bazaar, not GNOME Software, as their software center, and so do their droidc
+  and device overlays. It is part of the image, so it works on first boot and under
   droidc (no systemd). `build_files/gtk-bazaar.sh` installs Fedora's `bazaar` if there is one;
   Fedora 45 has none, so it comes from the
   [ublue-os packages Copr](https://copr.fedorainfracloud.org/coprs/ublue-os/packages/)
@@ -87,11 +88,12 @@ says which overlay, if any, a device needs.
   the only desktop session. gnome-keyring is the Secret Service, unlocked
   at login through PAM. The login screen is on tty1, in place of the
   kmscon console Fedora puts there; the other VTs keep it.
-- **The retro seals** are named for fossil pinnipeds. Acrophoca is the first.
-  Each recalls a style and copies nothing: the icons, pointers, wallpapers and
-  themes are our own work, drawn by scripts in `build_files/<name>/theme/` and
-  under this repository's license, in Pinniped's colors. Keep
-  other systems' names, artwork, fonts and sounds out of them.
+- **Acrophoca** and **Enaliarctos** are the retro seals, named for fossil
+  pinnipeds. Each recalls a style and copies nothing: the icons, pointers,
+  wallpapers and themes are our own work, drawn by scripts in
+  `build_files/<name>/theme/` and under this repository's license, in
+  Pinniped's colors. Keep other systems' names, artwork, fonts and sounds out
+  of them.
   - **The login screen** is shared. greetd starts labwc with one small login
     window (`system_files/retro-greeter/`, installed by
     `build_files/retro-greeter.sh`), drawn in the seal's theme. It lists the
@@ -113,6 +115,17 @@ says which overlay, if any, a device needs.
   labwc with flat frames. Fedora's xfdesktop is rebuilt too, because it comes
   without Wayland support. There is no on-screen keyboard yet (#449), so it
   isn't for tablets. Xfce calls its Wayland session experimental.
+- **Enaliarctos** is wlmaker, a Wayland window manager after Window Maker, with
+  Xfce's file manager, terminal and editor, and waybar for the clock, network,
+  volume and tray. wlmaker is young and has some gaps
+  ([its list](https://github.com/phkaeser/wlmaker/blob/main/doc/FEATURES.md)):
+  - It ignores touch screens, so there is no `-droidc` image and no tablet.
+  - It has no place for minimized windows yet. Our build of it
+    (`build_files/enaliarctos/wlmaker/`) rolls a window up into its title bar
+    instead, and gives GTK 3 programs the same frame as the rest. If the patch
+    stops fitting, the build warns and ships Fedora's wlmaker without these.
+  - Its settings are text files: copy them from `/etc/xdg/wlmaker/` to
+    `~/.config/wlmaker/` to change the dock, the menu or the keys.
 - **Harp** installs `plasma-mobile`, the modem and sensor stack shared with
   Hooded, and the Kirigami phone apps Fedora packages. The build fails
   without an on-screen keyboard or a Plasma Mobile session. The Plasma
