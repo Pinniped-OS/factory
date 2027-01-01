@@ -56,7 +56,6 @@ optional=(
     galculator
     tango-icon-theme
     elementary-xfce-icon-theme
-    squeekboard
     xfce-polkit
 )
 dnf -y install --skip-unavailable "${optional[@]}"

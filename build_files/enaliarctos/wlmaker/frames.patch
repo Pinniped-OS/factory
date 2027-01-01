@@ -8,6 +8,9 @@ The miniaturize button logged a TODO: there is no icon area to put a window in
 yet (planned for 0.9). Until then it rolls the window up into its title bar,
 and down again. For Pinniped OS Enaliarctos (factory#446).
 
+libbase's documentation build stops at any warning, and Fedora 45's Doxygen has
+one about it: let it warn.
+
 --- a/src/xdg_decoration.c
 +++ b/src/xdg_decoration.c
 @@ -30,6 +30,7 @@
@@ -200,3 +203,14 @@ and down again. For Pinniped OS Enaliarctos (factory#446).
  }
  
  /* ------------------------------------------------------------------------- */
+--- a/submodules/libbase/Doxyfile.in
++++ b/submodules/libbase/Doxyfile.in
+@@ -828,7 +828,7 @@
+ # Possible values are: NO, YES and FAIL_ON_WARNINGS.
+ # The default value is: NO.
+ 
+-WARN_AS_ERROR          = YES
++WARN_AS_ERROR          = NO
+ 
+ # The WARN_FORMAT tag determines the format of the warning messages that doxygen
+ # can produce. The string should contain the $file, $line, and $text tags, which

@@ -138,9 +138,9 @@ class Sessions(unittest.TestCase):
                 Path(tmp, f"{name}.desktop").write_text(text)
             found = {session["id"]: session for session in greeter.sessions(Path(tmp))}
         self.assertEqual(set(found), {"xfce-wayland", "two"})
-        self.assertEqual(found["xfce-wayland"]["cmd"], ["startxfce4", "--wayland"])
+        self.assertEqual(found["xfce-wayland"]["cmd"], ["systemd-cat", "--identifier=xfce-wayland", "startxfce4", "--wayland"])
         self.assertIn("XDG_CURRENT_DESKTOP=XFCE", found["xfce-wayland"]["env"])
-        self.assertEqual(found["two"]["cmd"], ["env", "A=b c", "two"])
+        self.assertEqual(found["two"]["cmd"][2:], ["env", "A=b c", "two"])
         self.assertIn("XDG_CURRENT_DESKTOP=Two:GNOME", found["two"]["env"])
 
 

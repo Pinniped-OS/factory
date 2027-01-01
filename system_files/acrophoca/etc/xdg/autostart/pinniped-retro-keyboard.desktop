@@ -1,8 +1,0 @@
-[Desktop Entry]
-Type=Application
-Name=On-Screen Keyboard
-Comment=Type on the screen where there is no keyboard
-Exec=/usr/libexec/pinniped-os/retro-keyboard
-Icon=input-keyboard
-NoDisplay=true
-OnlyShowIn=XFCE;

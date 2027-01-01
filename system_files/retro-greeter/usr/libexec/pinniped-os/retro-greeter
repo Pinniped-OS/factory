@@ -110,7 +110,8 @@ def sessions(directory=SESSIONS):
         found.append({
             "id": path.stem,
             "name": entry.get("Name", path.stem),
-            "cmd": shlex.split(entry["Exec"]),
+            # What the session prints goes to the journal, not to the console.
+            "cmd": ["systemd-cat", f"--identifier={path.stem}", *shlex.split(entry["Exec"])],
             "env": ["XDG_SESSION_TYPE=wayland", f"XDG_CURRENT_DESKTOP={desktops}", f"XDG_SESSION_DESKTOP={path.stem}"],
         })
     return found
