@@ -93,7 +93,8 @@ for loc in de_DE.utf8 es_ES.utf8 ja_JP.utf8 pt_BR.utf8 zh_CN.utf8; do
     locale -a | grep -qx "${loc}" || fail "locale ${loc} is missing"
 done
 
-if [[ "${IMAGE_NAME}" == harbor || "${IMAGE_NAME}" == hooded || "${IMAGE_NAME}" == ribbon ]]; then
+if [[ "${IMAGE_NAME}" == harbor || "${IMAGE_NAME}" == hooded || "${IMAGE_NAME}" == ribbon \
+    || "${IMAGE_NAME}" == nanophoca ]]; then
     systemctl is-enabled --quiet bootc-fetch-apply-updates.timer \
         || fail "bootc-fetch-apply-updates.timer is not enabled"
     rpm -q bazaar >/dev/null || fail "bazaar is not installed"
@@ -255,6 +256,43 @@ if [[ "${IMAGE_NAME}" == caspian ]]; then
     [[ "${IMAGE_PLATFORM:-}" != droidc ]] || expected=/usr/share/wayland-sessions/caspian.desktop
     [[ "${sessions}" == "${expected}" ]] \
         || fail "Caspian has no login screen, but sessions are installed: ${sessions}"
+fi
+
+if [[ "${IMAGE_NAME}" == nanophoca ]]; then
+    systemctl is-enabled --quiet greetd.service || fail "greetd.service is not enabled"
+    [[ "$(systemctl get-default)" == graphical.target ]] || fail "the default target is not graphical.target"
+    # greetd takes tty1 from the console, as phrog.service does on Hooded.
+    grep -qE '^vt = "?1"?$' /etc/greetd/config.toml || fail "greetd does not use tty1"
+    greetd_unit="$(systemctl cat greetd.service)" || fail "systemctl cat greetd.service failed"
+    consoles="$(find /etc/systemd/system /usr/lib/systemd/system \
+        -path '*.wants/*@tty1.service' -printf '%f\n')"
+    for unit in kmsconvt@tty1.service ${consoles}; do
+        for key in Conflicts After; do
+            grep -qE "^${key}=(.*[[:space:]])?${unit}([[:space:]]|$)" <<< "${greetd_unit}" \
+                || fail "greetd.service lacks ${key}=${unit}, which would share tty1 with it"
+        done
+    done
+    # The greeter and the session: each program they start must be there.
+    grep -qx 'command = "/usr/libexec/pinniped-os/nanophoca-greeter"' /etc/greetd/config.toml \
+        || fail "greetd does not start Nanophoca's greeter"
+    for program in /usr/libexec/pinniped-os/nanophoca-greeter "$(cat /etc/greetd/environments)" \
+        /usr/libexec/nugdesk/nugdesk /etc/xdg/nugdesk/autostart /usr/libexec/polkit-mate-authentication-agent-1; do
+        [[ -x "${program}" ]] || fail "${program} is missing"
+    done
+    for tool in brightnessctl firefox gio gtkgreet labwc mako nmtui swayidle swaylock wpctl; do
+        command -v "${tool}" > /dev/null || fail "${tool} is missing"
+    done
+    sessions=$(find /usr/share/wayland-sessions /usr/share/xsessions -name '*.desktop' 2>/dev/null || true)
+    [[ "${sessions}" == /usr/share/wayland-sessions/nugdesk.desktop ]] \
+        || fail "NugDesk must be the only session, found: ${sessions:-none}"
+    # NugDesk finds an app by the marker at its end, which strip would remove.
+    for app in /usr/libexec/nugdesk/apps/*; do
+        [[ "$(tail -c 8 "${app}")" == NUGAPP1 ]] || fail "${app} has lost its marker"
+    done
+    # Artwork that isn't ours to pass on (packages' nugdesk.spec).
+    for app in FrogSurf "Legend of Moof" "Great Borrow Car 6" DOOM; do
+        [[ ! -e "/usr/libexec/nugdesk/apps/${app}" ]] || fail "${app} must not ship: its artwork isn't free to share"
+    done
 fi
 
 echo "Image checks passed"

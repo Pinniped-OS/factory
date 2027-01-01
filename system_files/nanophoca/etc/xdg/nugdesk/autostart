@@ -1,0 +1,11 @@
+#!/bin/sh
+# What runs beside NugDesk in Nanophoca's session (nugdesk-shell starts it).
+
+# questions for the administrator's password
+/usr/libexec/polkit-mate-authentication-agent-1 &
+# notifications, in NugDesk's looks: black on white, square
+mako --background-color '#ffffffff' --text-color '#000000ff' --border-color '#000000ff' \
+    --border-size 1 --border-radius 0 --margin 28,8 --default-timeout 8000 &
+# the screen locked before the computer sleeps, and when it's asked to be
+lock='swaylock -f -c 888888'
+swayidle -w before-sleep "$lock" lock "$lock" &

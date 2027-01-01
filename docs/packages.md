@@ -39,7 +39,7 @@ in a bootc image, these packages are updated by the next image.
 Images without `packages = true` get an empty directory in its place, and
 their builds never pull the repository image.
 
-Today only Caspian uses it ([variants.md](variants.md)).
+Today Caspian and Nanophoca use it ([variants.md](variants.md)).
 
 ## The pin
 

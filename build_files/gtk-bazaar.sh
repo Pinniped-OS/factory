@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # Bazaar is the software center on the GTK desktops (Harbor, Hooded and Ribbon, so
-# also their droidc and device overlays; factory#194). It's baked into the
+# also their droidc and device overlays; factory#194) and on Nanophoca. It's baked into the
 # image: it has to work on first boot and under droidc, which has no systemd.
-# Run by harbor/20-bazaar.sh, hooded/20-bazaar.sh and ribbon/30-bazaar.sh.
+# Run by harbor/20-bazaar.sh, hooded/20-bazaar.sh, ribbon/30-bazaar.sh and
+# nanophoca/20-bazaar.sh.
 #
 # - Install: Fedora's package if there is one. Fedora 45 has none, so
 #   bazaar.repo adds the ublue-os packages Copr, scoped to bazaar and
@@ -12,6 +13,7 @@
 #   Bazaar doesn't list .flatpakrepo files (application/vnd.flatpak.repo)
 #   in its MimeType, so those stay unassigned.
 # - Point the favorites at Bazaar, and drop favorites that aren't installed.
+#   NugDesk (Nanophoca) has no favorites: its Apps menu lists every program.
 set -euo pipefail
 
 : "${CTX:?CTX must be set}"
@@ -68,6 +70,9 @@ for name in ("mimeapps.list", "gnome-mimeapps.list"):
         config["Default Applications"][mime] = f"{bazaar};"
     with path.open("w") as file:
         config.write(file, space_around_delimiters=False)
+
+if os.environ["IMAGE_NAME"] == "nanophoca":
+    sys.exit()
 
 # Favorites: the schema's current default, with GNOME Software swapped for
 # Bazaar (or Bazaar added, as Phosh's default has no store) and anything that

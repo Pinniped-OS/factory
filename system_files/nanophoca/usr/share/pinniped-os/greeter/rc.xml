@@ -1,0 +1,13 @@
+<?xml version="1.0"?>
+<!-- labwc for the login screen: no keys or menus of its own -->
+<labwc_config>
+  <core><decoration>server</decoration></core>
+  <keyboard>
+    <keybind key="A-F4"><action name="None" /></keybind>
+  </keyboard>
+  <mouse>
+    <context name="Root">
+      <mousebind button="Left" action="Press"><action name="None" /></mousebind>
+    </context>
+  </mouse>
+</labwc_config>

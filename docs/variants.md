@@ -14,6 +14,7 @@ Every Pinniped OS image is named for a pinniped. These names are final
 | Elephant | `elephant` | Plasma Bigscreen | TV | x86_64, aarch64 | SDDM |
 | Leopard | `leopard` | Steam game mode on gamescope | handheld, TV | x86_64, aarch64 | GDM |
 | Caspian | `caspian` | LuneOS card shell, the open webOS interface; experimental | phone, tablet | x86_64, aarch64 | none, the shell starts at boot |
+| Nanophoca | `nanophoca` | NugDesk, a classic Mac style desktop; experimental, not published yet | desktop, laptop | x86_64, aarch64 | greetd + gtkgreet |
 | Weddell | `weddell` | Lomiri, on Debian; not published yet ([debian.md](debian.md)) | phone, tablet, desktop | x86_64, aarch64 | LightDM + Lomiri's greeter |
 
 Every Fedora variant is built from the same shared base (`build_files/shared/`):
@@ -154,6 +155,34 @@ says which overlay, if any, a device needs.
   network and the display holds: the services and the shell are user
   units, and the compositor is a window in Selkie's
   ([droidc.md](droidc.md), "Caspian").
+- **Nanophoca** is the first of the retro desktops, which are named for
+  fossil seals. It runs NugDesk, the desktop of Sean Malseed's (Action
+  Retro's) [Nugget Linux](https://github.com/ActionRetro/nugget-linux), a
+  Linux for vintage Macs: a menu bar, folder windows, a Trash, a terminal, an
+  editor, small apps and games. Pinniped-OS/packages ports it to Wayland
+  ([packages.md](packages.md)), and labwc is the compositor. It is
+  experimental.
+  - **NugDesk is the desktop**, behind every window, with its menu bar in
+    front. Its own windows come forward together when one of them is clicked.
+    Other programs' windows are labwc's, with a theme to match, and their
+    launchers are in NugDesk's Apps menu, Flatpaks included. Everything of
+    NugDesk's is drawn in 256 colors at a whole-number scale.
+  - **The system's parts are Fedora's.** The Hard Disk is the home folder and
+    the Trash is the same one other programs use. The volume is PipeWire's,
+    the network is NetworkManager's (`nmtui`, from the menu bar or Settings),
+    and the clock and time zone are systemd's.
+  - **Login** is greetd with gtkgreet on tty1. swaylock locks the screen
+    before the computer sleeps.
+  - **Bazaar** is the software center, as on the GTK desktops, and Firefox is
+    the browser.
+  - **Left out:** the parts of Nugget Linux whose artwork can't be passed on
+    (OS-EX, FrogSurf, Legend of Moof, Great Borrow Car 6, DOOM) and three
+    games that only draw right on a big-endian machine.
+  `build_files/checks.sh` fails the build if the greeter or the session has
+  lost a program it starts, or if another session is installed. CI boots the
+  x86_64 image in a VM, logs in at the greeter, types a command in NugDesk's
+  terminal and opens and closes a Flatpak app, with real pointer and key
+  events, and keeps the screenshots (`tests/vm/nanophoca.py`).
 - **Leopard** is a scaffold. Steam starts in Big Picture under gamescope
   from `/usr/libexec/pinniped-os/gamescope-session`. On x86_64 it comes
   from Fedora's own `rpmfusion-nonfree-steam` repository. On aarch64 the

@@ -1,0 +1,6 @@
+#!/bin/sh
+# Nanophoca's login screen: gtkgreet in a labwc of its own, which goes when
+# gtkgreet is done. greetd runs it as its greeter user.
+share=/usr/share/pinniped-os/greeter
+export XDG_SESSION_TYPE=wayland GTK_USE_PORTAL=0
+exec labwc -C "$share" -s "sh -c 'gtkgreet -l -s $share/style.css; kill \$LABWC_PID'"
