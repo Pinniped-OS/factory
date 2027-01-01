@@ -24,3 +24,7 @@ if [[ -f "${applet}" ]]; then
     sed -i 's/^Exec=nm-applet$/Exec=nm-applet --indicator/' "${applet}"
     grep '^Exec=' "${applet}"
 fi
+
+# xfce4-screensaver needs X11; gtklock locks a Wayland session.
+python3 "${CTX}/build_files/acrophoca/session-defaults.py" \
+    /etc/xdg/xfce4/xfconf/xfce-perchannel-xml/xfce4-session.xml "gtklock --daemonize"

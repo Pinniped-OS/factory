@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=On-Screen Keyboard
+Comment=Show or hide the on-screen keyboard
+Exec=/usr/libexec/pinniped-os/retro-keyboard toggle
+TryExec=squeekboard
+Icon=input-keyboard
+Categories=Utility;Accessibility;
+OnlyShowIn=XFCE;

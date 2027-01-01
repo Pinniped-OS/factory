@@ -1,0 +1,45 @@
+#!/usr/bin/bash
+# The on-screen keyboard of a retro seal, for machines with a touch screen.
+#
+#   retro-keyboard          start it, where there is a touch screen
+#   retro-keyboard toggle   show or hide it, starting it if it isn't running
+#
+# It comes up by itself in a text field only where there is no keyboard to
+# type on. On a laptop with a touch screen it waits to be asked.
+set -euo pipefail
+
+schema=org.gnome.desktop.a11y.applications
+key=screen-keyboard-enabled
+osk=(--user --quiet call sm.puri.OSK0 /sm/puri/OSK0 sm.puri.OSK0 SetVisible b)
+
+command -v squeekboard > /dev/null || { echo "No on-screen keyboard in this image" >&2; exit 0; }
+
+has() { # has PROPERTY...: one input device with all of these
+    udevadm info --export-db | awk -v want="$*" '
+        BEGIN { RS = ""; n = split(want, w, " ") }
+        { all = 1; for (i = 1; i <= n; i++) if ($0 !~ "(^|\n)E: " w[i] "(\n|$)") all = 0
+          if (all) { found = 1; exit } }
+        END { exit !found }'
+}
+
+if [[ "${1:-}" == toggle ]]; then
+    if shown="$(busctl --user get-property sm.puri.OSK0 /sm/puri/OSK0 sm.puri.OSK0 Visible 2> /dev/null)"; then
+        [[ "${shown}" == "b true" ]] && exec busctl "${osk[@]}" false
+        exec busctl "${osk[@]}" true
+    fi
+    squeekboard &
+    for _ in {1..50}; do
+        busctl "${osk[@]}" true 2> /dev/null && break
+        sleep 0.1
+    done
+    wait
+    exit
+fi
+
+has ID_INPUT_TOUCHSCREEN=1 || exit 0
+# Leave it alone once someone has chosen for themselves.
+if [[ -z "$(dconf read "/org/gnome/desktop/a11y/applications/${key}" 2> /dev/null)" ]]; then
+    if has ID_INPUT_KEYBOARD=1 'ID_BUS=(usb|bluetooth|i8042)'; then want=false; else want=true; fi
+    [[ "$(gsettings get "${schema}" "${key}")" == "${want}" ]] || gsettings set "${schema}" "${key}" "${want}"
+fi
+exec squeekboard

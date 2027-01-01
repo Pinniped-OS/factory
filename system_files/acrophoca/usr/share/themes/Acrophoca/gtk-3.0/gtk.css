@@ -49,6 +49,9 @@
 
 .background, window, dialog, .dialog-action-area { background: @face; color: @ink; }
 window, .background.csd { box-shadow: none; }
+.xfsm-logout-dialog {
+  box-shadow: inset 2px 2px @paper, inset -2px -2px @shade, inset 1px 1px @light, inset -1px -1px @ink;
+}
 *:disabled, label:disabled { color: @shade; text-shadow: 1px 1px @paper; -gtk-icon-effect: dim; }
 .view, iconview, textview text, .content-view { background-color: @paper; color: @ink; }
 .view:selected, .view:selected:focus, iconview:selected, treeview.view:selected,
@@ -170,6 +173,7 @@ toolbar, .toolbar, .inline-toolbar, searchbar > revealer > box, .location-bar, a
   background: @face; border: none; padding: 2px; box-shadow: inset 0 -1px @shade, inset 0 1px @paper;
 }
 toolbar separator, .toolbar separator { min-width: 2px; margin: 2px 3px; background: linear-gradient(to right, @shade 1px, @paper 1px); }
+statusbar frame, statusbar frame > border { border: none; box-shadow: none; padding: 0; margin: 0; }
 statusbar { padding: 2px 5px; box-shadow: inset -1px -1px @paper, inset 1px 1px @shade; margin: 2px; }
 paned > separator { background: @face; min-width: 4px; min-height: 4px; margin: 0; padding: 0; border: none; }
 .sidebar, .sidebar .view, placessidebar list, .sidebar list { background-color: @paper; border: none; color: @ink; }

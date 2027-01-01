@@ -155,15 +155,16 @@ class Canvas:
         new.px = [[c for c in row for _ in (0, 1)] for row in self.px for _ in (0, 1)]
         return new
 
-    def rgba(self, scale=1):
+    def rgba(self, scale=1, colours=None):
+        palette = PALETTE | (colours or {})
         rows = []
         for row in self.px:
-            line = b"".join(bytes(PALETTE[c]) * scale for c in row)
+            line = b"".join(bytes(palette[c]) * scale for c in row)
             rows += [line] * scale
         return rows
 
-    def png(self, scale=1):
-        rows = self.rgba(scale)
+    def png(self, scale=1, colours=None):
+        rows = self.rgba(scale, colours)
 
         def chunk(kind, data):
             body = kind + data

@@ -32,6 +32,7 @@ dnf -y install \
     xfce4-power-manager \
     xfce4-screenshooter \
     xfce4-taskmanager \
+    gtklock \
     mousepad \
     ristretto \
     gvfs \
@@ -53,13 +54,10 @@ optional=(
     engrampa
     firefox
     galculator
-    gtklock
     tango-icon-theme
     elementary-xfce-icon-theme
-    wvkbd
     squeekboard
     xfce-polkit
-    xfce4-screensaver
 )
 dnf -y install --skip-unavailable "${optional[@]}"
 missing=()

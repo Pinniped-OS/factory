@@ -222,9 +222,11 @@ if [[ "${IMAGE_NAME}" == acrophoca ]]; then
             done
         done
     fi
-    for program in startxfce4 labwc swaybg Xwayland xfce4-panel xfdesktop thunar wpctl; do
+    for program in startxfce4 labwc swaybg Xwayland xfce4-panel xfdesktop thunar wpctl gtklock; do
         command -v "${program}" > /dev/null || fail "${program} is missing"
     done
+    grep -q 'name="LockCommand" type="string" value="gtklock --daemonize"' \
+        /etc/xdg/xfce4/xfconf/xfce-perchannel-xml/xfce4-session.xml || fail "Xfce's lock command isn't gtklock"
 fi
 
 # Fedora's plasma-nm crashes Plasma Mobile's shell on a Wi-Fi connection with

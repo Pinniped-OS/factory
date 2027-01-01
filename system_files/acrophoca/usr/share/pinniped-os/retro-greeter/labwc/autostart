@@ -1,1 +1,2 @@
 swaybg -m fill -i "${RETRO_GREETER_WALLPAPER}" >/dev/null 2>&1 &
+/usr/libexec/pinniped-os/retro-keyboard >/dev/null 2>&1 &

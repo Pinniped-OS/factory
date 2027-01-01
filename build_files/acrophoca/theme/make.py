@@ -5,13 +5,14 @@
 
 Everything under DESTDIR/usr/share/icons/Acrophoca, and the pictures the GTK
 and labwc themes in system_files/acrophoca/usr/share/themes/Acrophoca/ name.
-Run by build_files/acrophoca/20-theme.sh; needs only Python.
+Run by build_files/acrophoca/20-look.sh; needs only Python.
 """
 import os
 import sys
 from pathlib import Path
 
 from cursors import CURSORS
+from glyphs import glyphs
 from icons import ICONS
 from pixels import Canvas, xcursor
 from wallpaper import wallpaper
@@ -54,9 +55,9 @@ def icons(root):
                 dirs[f"{size}x{size}/{context}"] = (size, context)
             drawn.add(name)
             aliases += [(context, alias, name, versions) for alias in names]
-            # Panels and applets ask for the symbolic name of a status icon.
-            # Theirs are drawn here in colour, as the rest of the desktop is.
-            if context == "status":
+            # Panels, applets and side bars ask for the symbolic name. Theirs
+            # are drawn here in colour, as the rest of the desktop is.
+            if context in ("status", "places", "devices"):
                 aliases.append((context, f"{name}-symbolic", name, versions))
                 aliases += [(context, f"{alias}-symbolic", name, versions) for alias in names]
     for context, alias, name, versions in aliases:
@@ -64,6 +65,14 @@ def icons(root):
             continue
         for size in versions:
             link(root / f"{size}x{size}/{context}/{alias}.png", f"{name}.png")
+    for name, (canvas, names) in glyphs().items():
+        for size, (picture, scale) in {16: (canvas, 1), 24: (centred(canvas, 24), 1), 32: (canvas, 2),
+                                       48: (centred(canvas, 24), 2)}.items():
+            # GTK paints a .symbolic.png in the colour of the text beside it.
+            data = picture.png(scale, {"K": (0, 0, 0, 255)})
+            write(root / f"{size}x{size}/actions/{name}-symbolic.symbolic.png", data)
+            for alias in names:
+                link(root / f"{size}x{size}/actions/{alias}-symbolic.symbolic.png", f"{name}-symbolic.symbolic.png")
     kinds = {"places": "Places", "devices": "Devices", "mimetypes": "MimeTypes", "apps": "Applications",
              "categories": "Categories", "actions": "Actions", "status": "Status"}
     order = sorted(dirs, key=lambda d: (dirs[d][0], d))
