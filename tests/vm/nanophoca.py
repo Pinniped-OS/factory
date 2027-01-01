@@ -9,8 +9,9 @@ and keyboard, so they take the same way as real ones. SSH is only for setting
 things up and for looking at what came of them:
 
   1. log in at the greeter with a password;
-  2. open NugDesk's menus and the Hard Disk's window;
-  3. open NugTerm with Option-N and type a command that writes a file;
+  2. open NugDesk's menus, the Hard Disk's window and Settings;
+  3. open the network's settings from there, which are nmtui in NugTerm, then
+     a second NugTerm with Option-N, and type a command that writes a file;
   4. open a Flatpak app the way the Apps menu does, and close it with its
      window's shortcut;
   5. log out from the menu, which must bring the greeter back.
@@ -156,6 +157,16 @@ def main():
     vm.click(vm.width - 44, 44, times=2)
     vm.shot("hard-disk")
 
+    # Settings opens in the middle, with Network... near its bottom.
+    middle = (vm.width // 2, (vm.height + 20) // 2)
+    vm.click(21, 9)
+    vm.click(40, 49)
+    vm.shot("settings")
+    vm.click(middle[0] - 38, middle[1] + 110)
+    vm.wait("nmtui, from Settings", f"pgrep -u {USER} -x nmtui", 20)
+    time.sleep(1)
+    vm.shot("network")
+    # (Option-N is NugTerm's: a new one, while one is in front)
     vm.keys("alt", "n")
     time.sleep(2)
     vm.type("uname -m > typed\n")
@@ -165,11 +176,11 @@ def main():
     # Flathub is there already; its first answer can take a while.
     vm.guest(f"for i in 1 2 3; do flatpak install --system --noninteractive -y flathub {FLATPAK} && exit; sleep 20; done; exit 1")
     time.sleep(4)
+    vm.click(300, vm.height - 60)  # (the desktop: its own menus)
     vm.click(56, 9)
     vm.shot("apps-menu")
-    vm.click(vm.width // 2, vm.height - 60)
-    vm.keys("alt", "n")
-    time.sleep(2)
+    vm.click(300, vm.height - 60)
+    vm.click(middle[0] + 20, middle[1] + 50)  # (NugTerm again)
     vm.type(f"/usr/libexec/nugdesk/nugdesk-system launch {FLATPAK}.desktop\n")
     vm.wait("the Flatpak app", f"pgrep -u {USER} -f gnome-calculator")
     time.sleep(10)
