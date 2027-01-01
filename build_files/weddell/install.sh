@@ -124,14 +124,17 @@ grep -q 'user-session=lomiri' /tmp/lightdm.conf
 test -f /usr/share/wayland-sessions/lomiri.desktop
 
 # The wizard always offers en_US and en_CA; the others are a sample of the
-# languages Lomiri is translated into and Android users run.
+# languages Lomiri is translated into and Android users run. Read the whole
+# list first: with pipefail, `locale -a | grep -q` fails at random, when grep
+# finds its match and exits while locale is still writing.
+locales="$(locale -a)"
 for loc in en_US.utf8 en_CA.utf8 de_DE.utf8 es_ES.utf8 ja_JP.utf8 pt_BR.utf8 zh_CN.utf8; do
-    if ! locale -a | grep -qx "${loc}"; then
+    if ! grep -qx "${loc}" <<< "${locales}"; then
         echo "locale ${loc} is missing; the first-run wizard's language list would be short or empty" >&2
         exit 1
     fi
 done
-echo "Locales: $(locale -a | wc -l)"
+echo "Locales: $(wc -l <<< "${locales}")"
 
 # Debian's base image has no locale set, and Qt wants UTF-8.
 echo 'LANG=C.UTF-8' > /etc/default/locale
