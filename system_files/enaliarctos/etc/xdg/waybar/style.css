@@ -1,0 +1,12 @@
+/* Each part is a tile like the dock's. */
+* { font-family: "Liberation Sans"; font-size: 12px; min-height: 0; border-radius: 0; text-shadow: none; }
+window#waybar { background: transparent; box-shadow: none; }
+#clock, #network, #wireplumber, #battery, #tray {
+  padding: 0 10px; margin: 0; color: #17131a;
+  background: linear-gradient(135deg, #b9b5bb, #8d878f);
+  border: 1px solid #17131a; border-left-width: 0;
+  box-shadow: inset 2px 2px #d2cfd4, inset -2px -2px #6b656e;
+}
+#clock { font-weight: bold; }
+#battery.low { color: #ffffff; background: #8f3f54; }
+#network.disconnected, #wireplumber.muted { color: #6e2a3c; }

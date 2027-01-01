@@ -1,0 +1,13 @@
+#!/usr/bin/bash
+# Enaliarctos's session: wlmaker, with what has to be set before it starts.
+# wlmaker runs enaliarctos-start once it is up (/etc/xdg/wlmaker/Config.plist).
+set -euo pipefail
+export XDG_SESSION_TYPE=wayland XDG_CURRENT_DESKTOP=Enaliarctos:wlroots XDG_SESSION_DESKTOP=enaliarctos
+export XCURSOR_THEME="${XCURSOR_THEME:-Enaliarctos}" XCURSOR_SIZE="${XCURSOR_SIZE:-24}"
+# A machine with no GPU driver, such as most VMs, draws on the CPU.
+export WLR_RENDERER_ALLOW_SOFTWARE=1
+status=0
+wlmaker "$@" || status=$?
+systemctl --user stop enaliarctos-session.target 2> /dev/null || true
+systemctl --user unset-environment WAYLAND_DISPLAY DISPLAY XDG_CURRENT_DESKTOP XDG_SESSION_TYPE 2> /dev/null || true
+exit "${status}"

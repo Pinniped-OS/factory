@@ -1,0 +1,63 @@
+// Enaliarctos: greys lit from the top left, black title bars, a little garnet.
+{
+  Name = "Enaliarctos";
+  BackgroundColor = "argb32:ff4f4a57";
+  Cursor = {
+    OverrideSystemConfiguration = True;
+    Name = Enaliarctos;
+    Size = 24;
+  };
+  Dock = {
+    Margin = { Width = 1; Color = "argb32:ff17131a"; };
+  };
+  Tile = {
+    Size = 64;
+    ContentSize = 56;
+    BezelWidth = 2;
+    Fill = { From = "argb32:ffb9b5bb"; To = "argb32:ff827c85"; Type = DGRADIENT; };
+  };
+  Clip = {
+    Font = { Face = "Liberation Sans"; Weight = Bold; Size = 11; };
+    TextColor = "argb32:ff17131a";
+  };
+  Window = {
+    TitleBar = {
+      FocussedFill = { From = "argb32:ff17131a"; To = "argb32:ff5a2736"; Type = HGRADIENT; };
+      FocussedTextColor = "argb32:ffffffff";
+      BlurredFill = { Color = "argb32:ff8d878f"; Type = SOLID; };
+      BlurredTextColor = "argb32:ff17131a";
+      Height = 22;
+      BezelWidth = 1;
+      Margin = { Width = 1; Color = "argb32:ff17131a"; };
+      Font = { Face = "Liberation Sans"; Weight = Bold; Size = 13; };
+    };
+    ResizeBar = {
+      Fill = { Color = "argb32:ffaaa6ac"; Type = SOLID; };
+      Height = 8;
+      CornerWidth = 28;
+      BezelWidth = 1;
+    };
+    Border = { Width = 1; Color = "argb32:ff17131a"; };
+    Margin = { Width = 1; Color = "argb32:ff17131a"; };
+  };
+  Menu = {
+    Margin = { Width = 1; Color = "argb32:ff17131a"; };
+    Border = { Width = 1; Color = "argb32:ff17131a"; };
+    Item = {
+      Fill = { Color = "argb32:ffaaa6ac"; Type = SOLID; };
+      HighlightedFill = { Color = "argb32:ffffffff"; Type = SOLID; };
+      Font = { Face = "Liberation Sans"; Weight = Normal; Size = 13; };
+      EnabledTextColor = "argb32:ff17131a";
+      HighlightedTextColor = "argb32:ff6e2a3c";
+      DisabledTextColor = "argb32:ff6b656e";
+      Height = 22;
+      BezelWidth = 1;
+      Width = 190;
+    };
+  };
+  TaskList = {
+    Fill = { Color = "argb32:e03b353e"; Type = SOLID; };
+    Font = { Face = "Liberation Sans"; Weight = Bold; Size = 15; };
+    TextColor = "argb32:ffffffff";
+  };
+}

@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=X-GNOME-Metatheme
+Name=Enaliarctos
+Comment=Pinniped OS Enaliarctos: a workspace with a dock, in grey and garnet
+Encoding=UTF-8
+
+[X-GNOME-Metatheme]
+GtkTheme=Enaliarctos
+IconTheme=Enaliarctos
+CursorTheme=Enaliarctos
+CursorSize=24
