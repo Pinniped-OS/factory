@@ -43,6 +43,7 @@ dnf -y install \
     gnome-keyring-pam \
     liberation-sans-fonts \
     liberation-mono-fonts \
+    /usr/bin/dbus-update-activation-environment \
     flatpak \
     xdg-desktop-portal-gtk \
     xdg-desktop-portal-wlr

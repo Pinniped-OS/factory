@@ -3,5 +3,6 @@
 # window frames.
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
-exec "${here}/../../patch-fedora-rpm.sh" labwc "${here}/bevel.patch" ssd-border.c update_bevel \
-    "Acrophoca keeps Fedora's labwc, with flat window frames"
+exec "${here}/../../rebuild-fedora-rpm.sh" labwc \
+    --patch "${here}/bevel.patch" --adds update_bevel \
+    --without "Acrophoca keeps Fedora's labwc, with flat window frames"

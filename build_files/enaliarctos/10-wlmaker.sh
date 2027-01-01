@@ -40,6 +40,7 @@ dnf -y install \
     liberation-sans-fonts \
     liberation-mono-fonts \
     adwaita-icon-theme \
+    /usr/bin/dbus-update-activation-environment \
     flatpak \
     xdg-desktop-portal-gtk \
     xdg-desktop-portal-wlr

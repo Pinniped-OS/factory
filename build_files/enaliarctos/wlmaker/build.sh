@@ -4,6 +4,7 @@
 # stops the build at any warning, and Fedora 45's Doxygen has one.
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
-exec "${here}/../../patch-fedora-rpm.sh" wlmaker "${here}/frames.patch" xdg_decoration.c wlr_server_decoration_manager_create \
-    "Enaliarctos keeps Fedora's wlmaker, where GTK windows draw their own frames and miniaturize does nothing" \
-    "sed -i 's/^WARN_AS_ERROR .*/WARN_AS_ERROR = NO/' submodules/libbase/Doxyfile.in"
+exec "${here}/../../rebuild-fedora-rpm.sh" wlmaker \
+    --patch "${here}/frames.patch" --adds wlr_server_decoration_manager_create \
+    --without "Enaliarctos keeps Fedora's wlmaker, where GTK windows draw their own frames and miniaturize does nothing" \
+    --prep "sed -i 's/^WARN_AS_ERROR .*/WARN_AS_ERROR = NO/' submodules/libbase/Doxyfile.in"
