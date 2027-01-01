@@ -41,9 +41,10 @@ case "${FAKE_RESULT:-ok}" in
 [    0.000000] efi: EFI v2.10 by ${vendor}
 [    0.000000] Kernel command line: initrd=\\EFI\\Linux\\x rw composefs.digest=v1-sha512-12:abc console=ttyAMA0,115200n8
 [  OK  ] Finished bootc-root-setup.service - bootc setup root.
-Welcome to Pinniped OS ${FAKE_NAME:-Monk} forky!
+${FAKE_WELCOME-Welcome to Pinniped OS ${FAKE_NAME:-Monk} forky!}
 pinniped login:
 LOG
+        [[ -z "${FAKE_OS_RELEASE:-}" ]] || printf '== boot-test: os-release: Pinniped OS %s forky ==\n' "${FAKE_OS_RELEASE}" >> "${log}"
         [[ -z "${FAKE_UNIT:-}" ]] || printf '[  OK  ] Started %s - Light Display Manager.\n' "${FAKE_UNIT}" >> "${log}"
         # What the session's report ends with (WANT_SESSION).
         case "${FAKE_SESSION:-}" in
@@ -142,7 +143,17 @@ grep -qx 'ExecStart=/bin/sh /run/credentials/@system/boot-test-diag.sh' <<<"${un
 sed -n 's/^type=11,value=io\.systemd\.credential\.binary:boot-test-diag\.sh=//p' "${work}/args" | base64 -d > "${work}/diag.sh"
 sh -n "${work}/diag.sh" && grep -q '== boot-test: end ==' "${work}/diag.sh" || { echo "FAIL: the diagnostic script isn't a shell script that ends its report"; failures=$((failures + 1)); }
 sed -n 's/^type=11,value=io\.systemd\.credential\.binary:systemd\.unit-dropin\.graphical\.target=//p' "${work}/args" | base64 -d |
-    grep -qx 'Wants=boot-test-diag.service' || { echo "FAIL: nothing starts the diagnostic unit"; failures=$((failures + 1)); }
+    grep -qx 'Wants=boot-test-name.service boot-test-diag.service' || { echo "FAIL: nothing starts the diagnostic unit"; failures=$((failures + 1)); }
+# systemd's greeting can get lost on the console: the image then still says
+# its name through a unit of its own, and a wrong or missing name still fails.
+run "a lost greeting passes when os-release has the name" pass pflash "${weddell[@]}" WANT_FRAME=1 FAKE_SCREEN=desktop FAKE_WELCOME= FAKE_OS_RELEASE=Weddell
+unit="$(sed -n 's/^type=11,value=io\.systemd\.credential\.binary:systemd\.extra-unit\.boot-test-name\.service=//p' "${work}/args" | base64 -d)"
+grep -qx 'ExecStart=/bin/sh /run/credentials/@system/boot-test-name.sh' <<<"${unit}" || { echo "FAIL: WANT_FRAME passes no unit that says the image's name"; failures=$((failures + 1)); }
+sed -n 's/^type=11,value=io\.systemd\.credential\.binary:boot-test-name\.sh=//p' "${work}/args" | base64 -d > "${work}/name.sh"
+sh -n "${work}/name.sh" && grep -q 'PRETTY_NAME' "${work}/name.sh" || { echo "FAIL: the name script doesn't read PRETTY_NAME"; failures=$((failures + 1)); }
+run "a lost greeting with the wrong name fails" fail pflash "${weddell[@]}" WANT_FRAME=1 FAKE_SCREEN=desktop FAKE_WELCOME= FAKE_OS_RELEASE=Monk NAME_TIMEOUT=2
+run "no name at all fails" fail pflash "${weddell[@]}" WANT_FRAME=1 FAKE_SCREEN=desktop FAKE_WELCOME= NAME_TIMEOUT=2
+grep -q "didn't report its PRETTY_NAME" "${work}/out" || { echo "FAIL: no failure message for a missing name"; failures=$((failures + 1)); }
 run "a screen still on the text console fails" fail pflash "${weddell[@]}" WANT_FRAME=1 FAKE_SCREEN=console BOOT_TIMEOUT=3
 grep -q 'The login screen drew nothing' "${work}/out" || { echo "FAIL: no failure message for an empty screen"; failures=$((failures + 1)); }
 run "a display that can't be read fails" fail pflash "${weddell[@]}" WANT_FRAME=1 FAKE_SCREEN=refuse BOOT_TIMEOUT=3
@@ -165,7 +176,7 @@ sh -n "${work}/login.sh" && grep -q 'autologin-user=boottest' "${work}/login.sh"
 sed -n 's/^type=11,value=io\.systemd\.credential\.binary:boot-test-diag\.sh=//p' "${work}/args" | base64 -d > "${work}/diag.sh"
 sh -n "${work}/diag.sh" && grep -q '== boot-test: session up: ' "${work}/diag.sh" || { echo "FAIL: the session script isn't a shell script that reports the session"; failures=$((failures + 1)); }
 sed -n 's/^type=11,value=io\.systemd\.credential\.binary:systemd\.unit-dropin\.graphical\.target=//p' "${work}/args" | base64 -d |
-    grep -qx 'Wants=boot-test-diag.service boot-test-login.service' || { echo "FAIL: nothing starts the login unit"; failures=$((failures + 1)); }
+    grep -qx 'Wants=boot-test-name.service boot-test-diag.service boot-test-login.service' || { echo "FAIL: nothing starts the login unit"; failures=$((failures + 1)); }
 run "a session that didn't stay up fails" fail pflash "${weddell[@]}" WANT_SESSION=1 FAKE_SESSION=failed FAKE_SCREEN=desktop
 grep -q "The shell didn't come up and stay up" "${work}/out" || { echo "FAIL: no failure message for a session that failed"; failures=$((failures + 1)); }
 run "a session with no report fails" fail pflash "${weddell[@]}" WANT_SESSION=1 FAKE_SCREEN=desktop SESSION_TIMEOUT=2
