@@ -1,0 +1,33 @@
+name: Acrophoca spike
+on:
+  push:
+    branches: [claude/acrophoca]
+permissions:
+  contents: read
+  packages: read
+concurrency:
+  group: acrophoca-spike
+  cancel-in-progress: true
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/share/boost /opt/hostedtoolcache || true
+          df -h /
+      - env:
+          GH_ACTOR: ${{ github.actor }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          echo "${GH_TOKEN}" | sudo podman login ghcr.io -u "${GH_ACTOR}" --password-stdin
+          read -r base digest < <(python3 -c 'import tomllib
+          d = tomllib.load(open("images.toml", "rb"))["defaults"]
+          print(d["base_mirror"], d["base_digest"])')
+          sudo podman build --build-arg IMAGE_NAME=acrophoca --build-arg BASE_IMAGE="${base}" \
+            --build-arg BASE_DIGEST="@${digest}" --build-arg IMAGE_PRETTY_NAME=Acrophoca \
+            --target bootc -t localhost/acrophoca:45 .
