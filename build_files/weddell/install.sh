@@ -31,8 +31,11 @@ lomiri=(lomiri lomiri-greeter lomiri-desktop-session lomiri-desktop)
 # displays, the on-screen keyboard with its layouts (it crashes in a loop
 # without at least one) and the Qt 6 Wayland plugins its server draws with
 # (only recommended, and it aborts without xdg-shell), sound, networking and
-# the core apps.
+# the core apps. Every glibc locale too: the first-run wizard offers only the
+# languages `locale -a` lists, and with Debian's lone C.utf8 its list is
+# empty and its Next button never enables, so nobody gets past it.
 extra=(
+    locales-all
     lomiri-polkit-agent
     mir-platform-graphics-gbm-kms
     mir-platform-rendering-egl-generic
@@ -119,6 +122,16 @@ lightdm --show-config 2>&1 | tee /tmp/lightdm.conf
 grep -q 'greeter-session=lomiri-greeter' /tmp/lightdm.conf
 grep -q 'user-session=lomiri' /tmp/lightdm.conf
 test -f /usr/share/wayland-sessions/lomiri.desktop
+
+# The wizard always offers en_US and en_CA; the others are a sample of the
+# languages Lomiri is translated into and Android users run.
+for loc in en_US.utf8 en_CA.utf8 de_DE.utf8 es_ES.utf8 ja_JP.utf8 pt_BR.utf8 zh_CN.utf8; do
+    if ! locale -a | grep -qx "${loc}"; then
+        echo "locale ${loc} is missing; the first-run wizard's language list would be short or empty" >&2
+        exit 1
+    fi
+done
+echo "Locales: $(locale -a | wc -l)"
 
 # Debian's base image has no locale set, and Qt wants UTF-8.
 echo 'LANG=C.UTF-8' > /etc/default/locale
