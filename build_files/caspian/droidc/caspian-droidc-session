@@ -22,6 +22,9 @@ esac
 # What the session's units read, through caspian-env: the compositor's
 # (surface-manager-daemon.service and /etc/surface-manager.d/product.env),
 # and the grid unit every one of them passes to the applications it starts.
+# The desktop's name too: droidc gives it to this script from the session
+# entry, but a user unit gets only the user manager's environment
+# (factory#417).
 # The directory is the compositor's runtime directory, as on LuneOS.
 umask 077
 mkdir -p /tmp/luna-session
@@ -29,6 +32,8 @@ cat > /tmp/luna-session/session.env <<ENV
 CASPIAN_HOST_DISPLAY=${host}
 CASPIAN_GEOMETRY=${width}x${height}+0+0r0s1
 GRID_UNIT_PX=${grid_unit}
+XDG_CURRENT_DESKTOP='${XDG_CURRENT_DESKTOP:-LuneOS}'
+XDG_SESSION_DESKTOP='${XDG_SESSION_DESKTOP:-LuneOS}'
 ENV
 
 stop() {
