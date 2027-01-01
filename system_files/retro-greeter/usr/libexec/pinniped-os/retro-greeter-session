@@ -1,0 +1,18 @@
+#!/usr/bin/bash
+# What greetd starts on a retro seal's login screen: labwc, with the seal's
+# own theme and nothing else to reach, and the login window in it. labwc ends
+# when the window does. Each seal says how it looks in
+# /usr/share/pinniped-os/retro-greeter/seal.conf and labwc/rc.xml beside it.
+set -euo pipefail
+
+look=/usr/share/pinniped-os/retro-greeter
+# shellcheck source=/dev/null
+source "${look}/seal.conf"
+export GTK_THEME RETRO_GREETER_ICON RETRO_GREETER_WALLPAPER XCURSOR_THEME XCURSOR_SIZE
+export GDK_BACKEND=wayland XDG_SESSION_TYPE=wayland XDG_CURRENT_DESKTOP=labwc
+export XDG_STATE_HOME=/var/lib/greetd
+# A machine with no GPU driver, such as most VMs, still has to show a login
+# screen: let wlroots draw it on the CPU.
+export WLR_RENDERER_ALLOW_SOFTWARE=1
+
+exec labwc -C "${look}/labwc" -S /usr/libexec/pinniped-os/retro-greeter

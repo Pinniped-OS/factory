@@ -93,7 +93,7 @@ for loc in de_DE.utf8 es_ES.utf8 ja_JP.utf8 pt_BR.utf8 zh_CN.utf8; do
     locale -a | grep -qx "${loc}" || fail "locale ${loc} is missing"
 done
 
-if [[ "${IMAGE_NAME}" == harbor || "${IMAGE_NAME}" == hooded || "${IMAGE_NAME}" == ribbon ]]; then
+if [[ "${IMAGE_NAME}" =~ ^(harbor|hooded|ribbon|acrophoca)$ ]]; then
     systemctl is-enabled --quiet bootc-fetch-apply-updates.timer \
         || fail "bootc-fetch-apply-updates.timer is not enabled"
     rpm -q bazaar >/dev/null || fail "bazaar is not installed"
@@ -195,6 +195,41 @@ PY
         [[ -f "${portals}/${backend}.portal" ]] \
             || fail "${config} names ${backend}, but ${portals}/${backend}.portal is missing"
     done <<< "${backends}"
+fi
+
+# The retro seals: our login window on greetd (build_files/retro-greeter.sh)
+# and a theme of our own.
+if [[ "${IMAGE_NAME}" == acrophoca ]]; then
+    python3 "${CTX:-/ctx}/build_files/check-retro-theme.py" Acrophoca
+    session=/usr/share/wayland-sessions/xfce-wayland.desktop
+    sessions=$(find /usr/share/wayland-sessions /usr/share/xsessions -name '*.desktop' 2>/dev/null || true)
+    [[ "${sessions}" == "${session}" ]] || fail "Xfce on Wayland must be the only session, found: ${sessions:-none}"
+    for service in gdm.service lightdm.service sddm.service; do
+        ! systemctl is-enabled --quiet "${service}" 2>/dev/null || fail "${service} must not be enabled"
+    done
+    [[ "$(systemctl get-default)" == graphical.target ]] || fail "the default target is not graphical.target"
+    # Under droidc there is no login screen: Selkie starts the session.
+    if [[ "${IMAGE_PLATFORM:-}" != droidc ]]; then
+        [[ "$(readlink -f /etc/systemd/system/display-manager.service)" == /usr/lib/systemd/system/greetd.service ]] \
+            || fail "display-manager.service does not resolve to greetd.service"
+        greetd_unit="$(systemctl cat greetd.service)" || fail "systemctl cat greetd.service failed"
+        consoles="$(find /etc/systemd/system /usr/lib/systemd/system \
+            -path '*.wants/*@tty1.service' -printf '%f\n')"
+        for unit in kmsconvt@tty1.service ${consoles}; do
+            for key in Conflicts After; do
+                grep -qE "^${key}=(.*[[:space:]])?${unit}([[:space:]]|$)" <<< "${greetd_unit}" \
+                    || fail "greetd.service lacks ${key}=${unit}, which would share tty1 with it"
+            done
+        done
+    fi
+    for program in startxfce4 labwc swaybg Xwayland xfce4-panel xfdesktop thunar wpctl gtklock \
+        dbus-update-activation-environment; do
+        command -v "${program}" > /dev/null || fail "${program} is missing"
+    done
+    grep -q 'name="LockCommand" type="string" value="gtklock --daemonize"' \
+        /etc/xdg/xfce4/xfconf/xfce-perchannel-xml/xfce4-session.xml || fail "Xfce's lock command isn't gtklock"
+    # Without it, xfdesktop has no Wayland support and exits at once.
+    rpm -q --requires xfdesktop | grep -q '^libgtk-layer-shell\.so' || fail "xfdesktop isn't built for Wayland"
 fi
 
 # Fedora's plasma-nm crashes Plasma Mobile's shell on a Wi-Fi connection with

@@ -1,0 +1,158 @@
+theme: draw raised edges around windows
+
+Two optional one-pixel lines around a window's border, light on the top and
+left and dark on the bottom and right, as in mid-90s desktops. Themes set them
+with window.bevel.{outer,inner}.{light,dark}.color; without those, nothing
+changes. For Pinniped OS Acrophoca (factory#445).
+
+--- a/include/theme.h
++++ b/include/theme.h
+@@ -62,6 +62,14 @@
+ 	int border_width;
+ 
+ 	/*
++	 * Two one-pixel lines around each window's border that light it from
++	 * the top left: [outer, inner][top and left, bottom and right].
++	 * Only drawn if the theme sets them and the border has room.
++	 */
++	bool window_bevel_enabled;
++	float window_bevel_color[2][2][4];
++
++	/*
+ 	 * the space between title bar border and
+ 	 * buttons on the left/right/top
+ 	 */
+--- a/include/ssd-internal.h
++++ b/include/ssd-internal.h
+@@ -115,6 +115,8 @@
+ 		struct ssd_border_subtree {
+ 			struct wlr_scene_tree *tree;
+ 			struct wlr_scene_rect *top, *bottom, *left, *right;
++			/* [outer, inner][top, left, bottom, right] */
++			struct wlr_scene_rect *bevel[2][4];
+ 		} subtrees[2]; /* indexed by enum ssd_active_state */
+ 	} border;
+ 
+--- a/src/theme.c
++++ b/src/theme.c
+@@ -532,6 +532,8 @@
+ theme_builtin(struct theme *theme)
+ {
+ 	theme->border_width = 1;
++	theme->window_bevel_enabled = false;
++	zero_array(theme->window_bevel_color);
+ 	theme->window_titlebar_padding_height = 0;
+ 	theme->window_titlebar_padding_width = 0;
+ 
+@@ -710,6 +712,22 @@
+ 		wlr_log(WLR_INFO, "padding.height is no longer supported");
+ 	}
+ 
++	if (match_glob(key, "window.bevel.outer.light.color")) {
++		parse_color(value, theme->window_bevel_color[0][0]);
++		theme->window_bevel_enabled = true;
++	}
++	if (match_glob(key, "window.bevel.outer.dark.color")) {
++		parse_color(value, theme->window_bevel_color[0][1]);
++		theme->window_bevel_enabled = true;
++	}
++	if (match_glob(key, "window.bevel.inner.light.color")) {
++		parse_color(value, theme->window_bevel_color[1][0]);
++		theme->window_bevel_enabled = true;
++	}
++	if (match_glob(key, "window.bevel.inner.dark.color")) {
++		parse_color(value, theme->window_bevel_color[1][1]);
++		theme->window_bevel_enabled = true;
++	}
+ 	if (match_glob(key, "window.active.border.color")) {
+ 		parse_color(value, theme->window[SSD_ACTIVE].border_color);
+ 	}
+--- a/src/ssd/ssd-border.c
++++ b/src/ssd/ssd-border.c
+@@ -10,6 +10,41 @@
+ #include "theme.h"
+ #include "view.h"
+ 
++static bool
++has_bevel(struct theme *theme)
++{
++	return theme->window_bevel_enabled && theme->border_width >= 2
++		&& rc.corner_radius == 0;
++}
++
++/* Both lines go all the way round the window, title bar included. */
++static void
++update_bevel(struct ssd *ssd, struct ssd_border_subtree *subtree,
++		int width, int height)
++{
++	int border = rc.theme->border_width;
++	for (int i = 0; i < 2; i++) {
++		int x = i;
++		int y = i - ssd->titlebar.height - border;
++		int w = MAX(width + 2 * border - 2 * i, 0);
++		int h = MAX(height + ssd->titlebar.height + 2 * border - 2 * i, 0);
++		struct wlr_box lines[4] = {
++			{ x, y, w, 1 },
++			{ x, y, 1, h },
++			{ x, y + h - 1, w, 1 },
++			{ x + w - 1, y, 1, h },
++		};
++		for (int j = 0; j < 4; j++) {
++			struct wlr_scene_rect *rect = subtree->bevel[i][j];
++			if (!rect) {
++				continue;
++			}
++			wlr_scene_rect_set_size(rect, lines[j].width, lines[j].height);
++			wlr_scene_node_set_position(&rect->node, lines[j].x, lines[j].y);
++		}
++	}
++}
++
+ void
+ ssd_border_create(struct ssd *ssd)
+ {
+@@ -53,6 +88,17 @@
+ 		wlr_scene_node_set_position(&subtree->top->node,
+ 			theme->border_width + corner_width,
+ 			-(ssd->titlebar.height + theme->border_width));
++
++		if (has_bevel(theme)) {
++			for (int i = 0; i < 2; i++) {
++				for (int j = 0; j < 4; j++) {
++					subtree->bevel[i][j] = lab_wlr_scene_rect_create(
++						parent, 1, 1,
++						theme->window_bevel_color[i][j / 2]);
++				}
++			}
++			update_bevel(ssd, subtree, width, height);
++		}
+ 	}
+ 
+ 	if (view->maximized == VIEW_AXIS_BOTH) {
+@@ -152,6 +198,8 @@
+ 			top_width, theme->border_width);
+ 		wlr_scene_node_set_position(&subtree->top->node,
+ 			top_x, -(ssd->titlebar.height + theme->border_width));
++
++		update_bevel(ssd, subtree, width, height);
+ 	}
+ }
+ 
+--- a/docs/labwc-theme.5.scd
++++ b/docs/labwc-theme.5.scd
+@@ -113,6 +113,15 @@
+ 	Line width (integer) of border drawn around window frames.
+ 	Default is 1.
+ 
++*window.bevel.outer.light.color*, *window.bevel.outer.dark.color*
++	Color of a one-pixel line along the outside of the window border: light
++	on the top and left, dark on the bottom and right. Setting any
++	*window.bevel* color draws both lines, if *border.width* is at least 2
++	and the corners are square. Not drawn by default.
++
++*window.bevel.inner.light.color*, *window.bevel.inner.dark.color*
++	The same for a second line, one pixel further in.
++
+ *window.titlebar.padding.width*
+ 	Horizontal titlebar padding size, in pixels, between border and first
+ 	button on the left/right.

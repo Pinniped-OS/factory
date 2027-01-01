@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=X-GNOME-Metatheme
+Name=Acrophoca
+Comment=Pinniped OS Acrophoca: a mid-90s style desktop in Pinniped's own colors
+Encoding=UTF-8
+
+[X-GNOME-Metatheme]
+GtkTheme=Acrophoca
+IconTheme=Acrophoca
+CursorTheme=Acrophoca
+CursorSize=24

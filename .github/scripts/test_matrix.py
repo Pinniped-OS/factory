@@ -47,6 +47,30 @@ class SessionCompat(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("packages must be true or false", result.stderr)
 
+    def test_acrophoca_boots_to_its_desktop_and_is_not_published(self):
+        result = self.run_matrix((ROOT / "images.toml").read_text())
+        self.assertEqual(result.returncode, 0, result.stderr)
+        lines = result.stdout.splitlines()
+        build = json.loads(lines[0].removeprefix("build="))["include"]
+        merge = json.loads(lines[1].removeprefix("merge="))["include"]
+        rows = [entry for entry in build if entry["id"] == "acrophoca"]
+        self.assertEqual({entry["arch"] for entry in rows}, {"aarch64", "x86_64"})
+        self.assertEqual({entry["desktop"] for entry in rows}, {"labwc xfce4-panel xfdesktop"})
+        self.assertEqual({entry["publish"] for entry in rows}, {False})
+        self.assertNotIn("acrophoca", {entry["id"] for entry in merge})
+        self.assertNotIn("desktop", next(entry for entry in build if entry["id"] == "monk"))
+
+    def test_rejects_a_bad_desktop(self):
+        good = 'desktop = ["labwc", "xfce4-panel", "xfdesktop"]'
+        text = (ROOT / "images.toml").read_text()
+        for bad, message in (('desktop = "labwc"', "list of process names"),
+                             ('desktop = ["a; reboot"]', "list of process names"),
+                             (good + '\nplatform = "droidc"\nsession = "wayland"', "bootable images on the Fedora base only")):
+            with self.subTest(bad):
+                result = self.run_matrix(text.replace(good, bad))
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn(message, result.stderr)
+
     def test_ribbon_droidc_is_built_and_published_like_harbor(self):
         result = self.run_matrix((ROOT / "images.toml").read_text())
         self.assertEqual(result.returncode, 0, result.stderr)

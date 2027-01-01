@@ -1,0 +1,51 @@
+# Acrophoca's window frames. The colors are in gtk-3.0/gtk.css too.
+border.width: 4
+# Raised edges. Fedora's labwc doesn't know these four; Acrophoca's does
+# (build_files/acrophoca/labwc/bevel.patch).
+window.bevel.outer.light.color: #ede9da
+window.bevel.outer.dark.color: #141c1c
+window.bevel.inner.light.color: #ffffff
+window.bevel.inner.dark.color: #8f8a72
+window.active.border.color: #d6d1bd
+window.inactive.border.color: #d6d1bd
+
+window.titlebar.padding.width: 2
+window.titlebar.padding.height: 2
+window.active.title.bg: Solid
+window.active.title.bg.color: #1f6b62
+window.inactive.title.bg: Solid
+window.inactive.title.bg.color: #8f8a72
+window.active.label.text.color: #ffffff
+window.inactive.label.text.color: #ede9da
+window.label.text.justify: Left
+
+window.button.width: 16
+window.button.height: 14
+window.button.spacing: 0
+window.button.hover.bg.color: #00000000
+window.active.shadow.size: 0
+window.inactive.shadow.size: 0
+
+menu.border.width: 1
+menu.border.color: #141c1c
+menu.items.bg.color: #d6d1bd
+menu.items.text.color: #141c1c
+menu.items.active.bg.color: #1f6b62
+menu.items.active.text.color: #ffffff
+menu.items.padding.x: 16
+menu.items.padding.y: 3
+menu.separator.color: #8f8a72
+menu.separator.padding.width: 2
+menu.separator.padding.height: 3
+menu.title.bg.color: #1f6b62
+menu.title.text.color: #ffffff
+menu.title.text.justify: Left
+
+osd.bg.color: #d6d1bd
+osd.border.color: #141c1c
+osd.border.width: 1
+osd.label.text.color: #141c1c
+osd.window-switcher.style-classic.item.active.border.color: #1f6b62
+osd.window-switcher.style-thumbnail.item.active.border.color: #1f6b62
+snapping.overlay.region.bg.color: #1f6b6280
+snapping.overlay.edge.bg.color: #1f6b6280

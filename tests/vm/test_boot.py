@@ -7,6 +7,7 @@ fails the run, failures leave the diagnostics behind, and the phases split.
 
 import os
 import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -93,6 +94,17 @@ case "$*" in
     esac
     [ "$FAILURE" = flatpak ] || echo flathub ;;
   *"systemctl --failed"*) echo "0 loaded units listed." ;;
+  # The desktop checks (VM_DESKTOP). Typing the password logs vmtest in, and
+  # the app runs until alt-f4; the fake python3 below keeps both on disk.
+  *chpasswd*) cat > /dev/null ;;
+  *"systemctl is-active"*) [ "$FAILURE" = no-greeter ] && echo failed || echo active ;;
+  *"flatpak ps"*) [ -e "$STATE/app" ] && echo org.example.App ;;
+  *"flatpak run"*) [ "$FAILURE" = no-app ] || touch "$STATE/app" ;;
+  *"pgrep -o -u vmtest -x \"\${p:0:15}\""*)
+    [ -e "$STATE/session" ] || [ "$FAILURE" = early ] || exit 1
+    [ "$FAILURE" != no-session ] || exit 1
+    echo 100 >> "$STATE/asked"
+    if [ "$FAILURE" = restarts ]; then wc -l < "$STATE/asked"; else echo 100; fi ;;
   *journalctl*) echo "a journal line" ;;
   *poweroff*)
     [ "$FAILURE" != hang ] || exit 0
@@ -103,6 +115,20 @@ case "$*" in
       mv "$STATE/old" "$STATE/rollback"; rm "$STATE/queued"
     fi
     touch "$POWEROFF" ;;
+esac
+""",
+    # desktop.py (QMP) is faked, and everything else is the real Python.
+    "python3": r"""#!/bin/bash
+case "$1" in
+  */desktop.py) ;;
+  *) exec "$REAL_PYTHON" "$@" ;;
+esac
+shift 2
+echo "qmp $*" >> "$CALLS"
+case "$*" in
+  shot*) [ "$FAILURE" = blank ] && echo "1280x800 2" || echo "1280x800 90" ;;
+  "key ret") touch "$STATE/session" ;;
+  "key alt-f4") [ "$FAILURE" = stuck ] || rm -f "$STATE/app" ;;
 esac
 """,
 }
@@ -138,8 +164,9 @@ class BootHarness(unittest.TestCase):
             "STATE": str(self.root / "state"),
             "FAILURE": "",
             "GUARD": "",
+            "REAL_PYTHON": sys.executable,
         }
-        for name in ("VM_SWITCH_TO", "VM_SWITCH_DIGEST", "VM_INSECURE_REGISTRY",
+        for name in ("VM_DESKTOP", "VM_DESKTOP_UNIT", "VM_FLATPAK", "VM_SWITCH_TO", "VM_SWITCH_DIGEST", "VM_INSECURE_REGISTRY",
                      "GITHUB_STEP_SUMMARY", "VM_PHASE", "VM_DISK", "VM_KEY"):
             self.env.pop(name, None)
 
@@ -295,6 +322,41 @@ class BootHarness(unittest.TestCase):
                 self.assertIn("journalctl -b", calls)
                 self.assertIn("a journal line", (self.logs / "journal.log").read_text())
                 self.assertIn("0 loaded units", (self.logs / "failed.log").read_text())
+
+    DESKTOP = {"VM_DESKTOP": "labwc xfce4-panel", "VM_DESKTOP_UNIT": "greetd.service",
+               "VM_FLATPAK": "org.example.App", "DESKTOP_TIMEOUT": "2", "DESKTOP_SETTLE": "0"}
+
+    def test_desktop(self):
+        result, calls = self.run_harness(**self.DESKTOP)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("virtio-gpu-pci", calls)
+        steps = ("systemctl restart 'greetd.service'", "qmp type pinniped", "qmp key ret",
+                 "flatpak install", "flatpak run", "qmp key alt-f4", "poweroff")
+        places = [calls.index(step) for step in steps]
+        self.assertEqual(places, sorted(places))
+        self.assertIn("labwc xfce4-panel stayed up", result.stdout)
+        self.assertIn("org.example.App opened and closed", result.stdout)
+
+    def test_no_desktop(self):
+        _, calls = self.run_harness()
+        self.assertNotIn("virtio-gpu", calls)
+        self.assertNotIn("qmp", calls)
+
+    def test_desktop_failures(self):
+        for failure, message in (
+                ("blank", "a login screen did not happen"),
+                ("no-greeter", "greetd.service is not active"),
+                ("early", "before anyone logged in"),
+                ("no-session", "the session (labwc xfce4-panel) did not happen"),
+                ("restarts", "restarted within"),
+                ("no-app", "org.example.App starting did not happen"),
+                ("stuck", "org.example.App closing did not happen")):
+            with self.subTest(failure=failure):
+                self.reset()
+                result, calls = self.run_harness(FAILURE=failure, **self.DESKTOP)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn(message, result.stderr)
+                self.assertIn("journalctl -b", calls)
 
     def test_failures_before_ssh(self):
         for failure in ("install", "qemu", "ssh"):

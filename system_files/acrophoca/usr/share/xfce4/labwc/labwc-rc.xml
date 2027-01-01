@@ -1,0 +1,56 @@
+<?xml version="1.0"?>
+<!--
+  Acrophoca's window manager settings. startxfce4 copies this file to
+  ~/.config/xfce4/labwc/rc.xml the first time someone logs in; change that
+  copy. Every option: /usr/share/doc/labwc/rc.xml.all.
+-->
+<labwc_config>
+
+  <core>
+    <!-- Programs that leave the choice to us get our title bar. -->
+    <decoration>server</decoration>
+  </core>
+
+  <placement>
+    <policy>cascade</policy>
+  </placement>
+
+  <theme>
+    <name>Acrophoca</name>
+    <icon>Acrophoca</icon>
+    <cornerRadius>0</cornerRadius>
+    <dropShadows>no</dropShadows>
+    <titlebar>
+      <layout>icon:iconify,max,close</layout>
+      <showTitle>yes</showTitle>
+    </titlebar>
+    <font place="ActiveWindow" name="Liberation Sans" size="8" weight="bold"/>
+    <font place="InactiveWindow" name="Liberation Sans" size="8" weight="bold"/>
+    <font name="Liberation Sans" size="8"/>
+  </theme>
+
+  <desktops number="1"/>
+
+  <keyboard>
+    <default/>
+    <numlock>on</numlock>
+    <keybind key="W-Return"><action name="Execute" command="xfce4-terminal"/></keybind>
+    <keybind key="W-e"><action name="Execute" command="thunar"/></keybind>
+    <keybind key="W-r"><action name="Execute" command="xfce4-appfinder --collapsed"/></keybind>
+    <keybind key="W-d"><action name="ToggleShowDesktop"/></keybind>
+    <keybind key="W-l"><action name="Execute" command="xflock4"/></keybind>
+    <keybind key="C-Escape"><action name="Execute" command="xfce4-popup-applicationsmenu"/></keybind>
+    <keybind key="Super_L" onRelease="yes"><action name="Execute" command="xfce4-popup-applicationsmenu"/></keybind>
+    <keybind key="C-S-Escape"><action name="Execute" command="xfce4-taskmanager"/></keybind>
+    <keybind key="C-A-Delete"><action name="Execute" command="xfce4-session-logout"/></keybind>
+    <keybind key="Print"><action name="Execute" command="xfce4-screenshooter"/></keybind>
+    <keybind key="XF86_AudioLowerVolume"><action name="Execute" command="wpctl set-volume @DEFAULT_AUDIO_SINK@ 5%-"/></keybind>
+    <keybind key="XF86_AudioRaiseVolume"><action name="Execute" command="wpctl set-volume -l 1.0 @DEFAULT_AUDIO_SINK@ 5%+"/></keybind>
+    <keybind key="XF86_AudioMute"><action name="Execute" command="wpctl set-mute @DEFAULT_AUDIO_SINK@ toggle"/></keybind>
+  </keyboard>
+
+  <snapping>
+    <range inner="4" outer="4"/>
+  </snapping>
+
+</labwc_config>

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""Check Bazaar as the software center on Harbor, Hooded and Ribbon (factory#194).
+"""Check Bazaar as the software center on the GTK desktops (factory#194).
 
-Usage: check-gtk-desktop.py harbor|hooded|ribbon [applications-dir]
+Usage: check-gtk-desktop.py harbor|hooded|ribbon|acrophoca [applications-dir]
 """
 import ast
 import configparser
@@ -25,10 +25,13 @@ if software.exists():
     if not desktop.getboolean("Desktop Entry", "NoDisplay", fallback=False):
         sys.exit("GNOME Software has a visible launcher")
 
-schema, key, desktop_name = (
-    ("org.gnome.shell", "favorite-apps", "GNOME") if image in ("harbor", "ribbon")
-    else ("sm.puri.phosh", "favorites", "Phosh:GNOME")
-)
+# Xfce has no favorites, so Acrophoca has no schema or key to check.
+schema, key, desktop_name = {
+    "harbor": ("org.gnome.shell", "favorite-apps", "GNOME"),
+    "ribbon": ("org.gnome.shell", "favorite-apps", "GNOME"),
+    "hooded": ("sm.puri.phosh", "favorites", "Phosh:GNOME"),
+    "acrophoca": (None, None, "XFCE"),
+}[image]
 with tempfile.TemporaryDirectory(prefix="gtk-desktop-check-") as tmp:
     # No user settings, no session bus: only what the image ships, as the
     # desktop session sees it. Desktop-specific overrides and
@@ -36,20 +39,21 @@ with tempfile.TemporaryDirectory(prefix="gtk-desktop-check-") as tmp:
     env = dict(os.environ, XDG_CONFIG_HOME=tmp, XDG_DATA_HOME=tmp,
                XDG_CURRENT_DESKTOP=desktop_name, GSETTINGS_BACKEND="memory",
                LC_ALL="C")
-    favorites = ast.literal_eval(subprocess.check_output(
-        ["gsettings", "get", schema, key], env=env, text=True
-    ))
-    if not isinstance(favorites, list):
-        sys.exit(f"{schema} {key} is not a list: {favorites!r}")
-    if bazaar not in favorites:
-        sys.exit(f"{schema} {key} must include Bazaar: {favorites}")
-    for favorite in favorites:
-        if (not isinstance(favorite, str) or "/" in favorite
-                or not favorite.endswith(".desktop")
-                or not (applications / favorite).is_file()):
-            sys.exit(f"Favorite is not an installed desktop file: {favorite!r}")
-    if "org.gnome.Software.desktop" in favorites:
-        sys.exit("GNOME Software is still a favorite")
+    if schema:
+        favorites = ast.literal_eval(subprocess.check_output(
+            ["gsettings", "get", schema, key], env=env, text=True
+        ))
+        if not isinstance(favorites, list):
+            sys.exit(f"{schema} {key} is not a list: {favorites!r}")
+        if bazaar not in favorites:
+            sys.exit(f"{schema} {key} must include Bazaar: {favorites}")
+        for favorite in favorites:
+            if (not isinstance(favorite, str) or "/" in favorite
+                    or not favorite.endswith(".desktop")
+                    or not (applications / favorite).is_file()):
+                sys.exit(f"Favorite is not an installed desktop file: {favorite!r}")
+        if "org.gnome.Software.desktop" in favorites:
+            sys.exit("GNOME Software is still a favorite")
 
     for mime in ("application/vnd.flatpak.ref", "x-scheme-handler/appstream"):
         result = subprocess.check_output(["gio", "mime", mime], env=env, text=True)
