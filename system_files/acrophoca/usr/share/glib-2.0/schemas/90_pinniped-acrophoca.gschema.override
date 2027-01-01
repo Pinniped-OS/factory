@@ -1,0 +1,15 @@
+# The same look as xfconf's xsettings channel gives, for programs that ask
+# GSettings instead: the login screen, GTK programs under Wayland and, through
+# the settings portal, Flatpaks.
+[org.gnome.desktop.interface]
+gtk-theme='Acrophoca'
+icon-theme='Acrophoca'
+cursor-theme='Acrophoca'
+cursor-size=24
+font-name='Liberation Sans 8'
+document-font-name='Liberation Sans 9'
+monospace-font-name='Liberation Mono 9'
+font-antialiasing='grayscale'
+font-hinting='full'
+overlay-scrolling=false
+color-scheme='prefer-light'

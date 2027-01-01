@@ -1,0 +1,301 @@
+#!/usr/bin/python3
+"""The login window of the retro seals, for greetd.
+
+One small window: a user name, a password, and buttons to log in, restart and
+shut down. greetd does the checking (greetd-ipc(7)); this only passes on what
+PAM asks and what is typed. The look comes from the GTK theme.
+
+Run by greetd through retro-greeter-session, with GREETD_SOCK set. The
+sessions offered are /usr/share/wayland-sessions/*.desktop; with just one
+there is nothing to choose, and no list is shown.
+"""
+import configparser
+import json
+import os
+import pwd
+import shlex
+import socket
+import struct
+import subprocess
+import sys
+import threading
+from pathlib import Path
+
+import gi
+
+gi.require_version("Gtk", "3.0")
+from gi.repository import GLib, Gtk  # noqa: E402
+
+SESSIONS = Path("/usr/share/wayland-sessions")
+# Who logged in last, in the greeter's own state directory.
+STATE = Path(os.environ.get("XDG_STATE_HOME") or "/var/lib/greetd") / "retro-greeter.json"
+
+
+class GreetdError(Exception):
+    """greetd or PAM said no. auth is true for a wrong name or password."""
+
+    def __init__(self, text, auth):
+        super().__init__(text)
+        self.auth = auth
+
+
+class Greetd:
+    """A connection to greetd: a length in native order, then JSON."""
+
+    def __init__(self, path):
+        self.sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        self.sock.connect(path)
+
+    def _read(self, size):
+        data = b""
+        while len(data) < size:
+            part = self.sock.recv(size - len(data))
+            if not part:
+                raise GreetdError("The login service closed the connection.", False)
+            data += part
+        return data
+
+    def call(self, kind, **fields):
+        body = json.dumps({"type": kind, **fields}).encode()
+        self.sock.sendall(struct.pack("=I", len(body)) + body)
+        reply = json.loads(self._read(struct.unpack("=I", self._read(4))[0]))
+        if reply["type"] == "error":
+            raise GreetdError(reply.get("description", ""), reply.get("error_type") == "auth_error")
+        return reply
+
+
+def log_in(path, user, password, session, ask, tell):
+    """Log user in and start session. ask(text, visible) gets one more answer
+    from the person, or None to give up; tell(text) shows a message."""
+    greetd = Greetd(path)
+    try:
+        reply = greetd.call("create_session", username=user)
+        while reply["type"] == "auth_message":
+            kind, text = reply["auth_message_type"], reply["auth_message"]
+            answer = None
+            if kind == "secret" and password is not None:
+                # The first hidden question is the password already typed.
+                answer, password = password, None
+            elif kind in ("secret", "visible"):
+                answer = ask(text, kind == "visible")
+                if answer is None:
+                    greetd.call("cancel_session")
+                    return False
+            else:
+                tell(text)
+            reply = greetd.call("post_auth_message_response", response=answer)
+        greetd.call("start_session", cmd=session["cmd"], env=session["env"])
+        return True
+    except GreetdError:
+        try:
+            greetd.call("cancel_session")
+        except (GreetdError, OSError):
+            pass
+        raise
+    finally:
+        greetd.sock.close()
+
+
+def sessions(directory=SESSIONS):
+    found = []
+    for path in sorted(directory.glob("*.desktop")):
+        entry = configparser.ConfigParser(interpolation=None, strict=False)
+        entry.read(path)
+        if "Desktop Entry" not in entry:
+            continue
+        entry = entry["Desktop Entry"]
+        if entry.get("Hidden") == "true" or entry.get("NoDisplay") == "true" or not entry.get("Exec"):
+            continue
+        desktops = entry.get("DesktopNames", path.stem).strip(";").replace(";", ":")
+        found.append({
+            "id": path.stem,
+            "name": entry.get("Name", path.stem),
+            "cmd": shlex.split(entry["Exec"]),
+            "env": ["XDG_SESSION_TYPE=wayland", f"XDG_CURRENT_DESKTOP={desktops}", f"XDG_SESSION_DESKTOP={path.stem}"],
+        })
+    return found
+
+
+def people():
+    """Ordinary accounts that can log in, by uid (login.defs' range)."""
+    return [p.pw_name for p in sorted(pwd.getpwall(), key=lambda p: p.pw_uid)
+            if 1000 <= p.pw_uid <= 60000 and not p.pw_shell.endswith(("nologin", "false"))]
+
+
+def recall():
+    try:
+        return json.loads(STATE.read_text())
+    except (OSError, ValueError):
+        return {}
+
+
+def remember(user, session):
+    try:
+        STATE.write_text(json.dumps({"user": user, "session": session}))
+    except OSError as error:
+        print(f"retro-greeter: {error}", file=sys.stderr)
+
+
+def pretty_name():
+    try:
+        for line in Path("/etc/os-release").read_text().splitlines():
+            if line.startswith("PRETTY_NAME="):
+                return line.split("=", 1)[1].strip('"')
+    except OSError:
+        pass
+    return "Pinniped OS"
+
+
+class Window(Gtk.Window):
+    def __init__(self, icon):
+        super().__init__(title=f"Log in to {os.uname().nodename}")
+        self.set_resizable(False)
+        self.set_icon_name(icon)
+        self.set_position(Gtk.WindowPosition.CENTER)
+        self.get_style_context().add_class("retro-greeter")
+        self.connect("delete-event", lambda *_: True)  # it is the only window
+        self.sessions, last = sessions(), recall()
+
+        grid = Gtk.Grid(row_spacing=8, column_spacing=10, margin=14)
+        self.add(grid)
+        grid.attach(Gtk.Image.new_from_icon_name(icon, Gtk.IconSize.DIALOG), 0, 0, 1, 2)
+        heading = Gtk.Label(label=pretty_name(), xalign=0)
+        heading.get_style_context().add_class("heading")
+        grid.attach(heading, 1, 0, 2, 1)
+        self.message = Gtk.Label(label="Type your user name and password.", xalign=0, wrap=True, max_width_chars=44)
+        self.message.set_size_request(290, 30)
+        grid.attach(self.message, 1, 1, 2, 1)
+
+        self.user = Gtk.ComboBoxText.new_with_entry()
+        names = people()
+        for name in names:
+            self.user.append_text(name)
+        known = last.get("user") if last.get("user") in names else names[0] if len(names) == 1 else ""
+        self.user.get_child().set_text(known)
+        self.password = Gtk.Entry(visibility=False, input_purpose=Gtk.InputPurpose.PASSWORD, hexpand=True)
+        row = 2
+        for text, widget in (("_User name:", self.user), ("_Password:", self.password)):
+            label = Gtk.Label.new_with_mnemonic(text)
+            label.set_xalign(0)
+            label.set_mnemonic_widget(widget)
+            grid.attach(label, 1, row, 1, 1)
+            grid.attach(widget, 2, row, 1, 1)
+            row += 1
+        self.choice = None
+        if len(self.sessions) > 1:
+            self.choice = Gtk.ComboBoxText()
+            for session in self.sessions:
+                self.choice.append(session["id"], session["name"])
+            ids = [session["id"] for session in self.sessions]
+            self.choice.set_active_id(last["session"] if last.get("session") in ids else ids[0])
+            label = Gtk.Label.new_with_mnemonic("_Desktop:")
+            label.set_xalign(0)
+            label.set_mnemonic_widget(self.choice)
+            grid.attach(label, 1, row, 1, 1)
+            grid.attach(self.choice, 2, row, 1, 1)
+            row += 1
+
+        buttons = Gtk.ButtonBox(orientation=Gtk.Orientation.HORIZONTAL, spacing=6, layout_style=Gtk.ButtonBoxStyle.END, margin_top=6)
+        self.ok = Gtk.Button.new_with_mnemonic("_Log in")
+        self.ok.set_can_default(True)
+        self.ok.connect("clicked", self.start)
+        buttons.add(self.ok)
+        for text, verb in (("_Restart", "reboot"), ("_Shut down", "poweroff")):
+            button = Gtk.Button.new_with_mnemonic(text)
+            button.connect("clicked", self.power, verb)
+            buttons.add(button)
+        grid.attach(buttons, 0, row, 3, 1)
+        self.set_default(self.ok)
+        # Enter goes from the name to the password, and from there logs in.
+        self.user.get_child().connect("activate", lambda _: self.password.grab_focus())
+        self.password.connect("activate", self.start)
+        self.fields = [self.user, self.password, self.ok] + ([self.choice] if self.choice else [])
+        self.show_all()
+        (self.password if known else self.user.get_child()).grab_focus()
+
+    def power(self, _button, verb):
+        subprocess.Popen(["systemctl", verb])
+
+    def say(self, text):
+        self.message.set_text(text)
+
+    def busy(self, busy):
+        for field in self.fields:
+            field.set_sensitive(not busy)
+
+    def start(self, _widget):
+        user = self.user.get_child().get_text().strip()
+        if not user:
+            self.say("Type your user name first.")
+            self.user.get_child().grab_focus()
+            return
+        if not self.sessions:
+            self.say("No desktop is installed, so there is nothing to log in to.")
+            return
+        session = self.sessions[0]
+        if self.choice:
+            session = next(s for s in self.sessions if s["id"] == self.choice.get_active_id())
+        password = self.password.get_text()
+        self.password.set_text("")
+        self.busy(True)
+        self.say("Logging in…")
+        # PAM takes its time over a wrong password, so not on the drawing thread.
+        threading.Thread(target=self.work, args=(user, password, session), daemon=True).start()
+
+    def work(self, user, password, session):
+        try:
+            done = log_in(os.environ["GREETD_SOCK"], user, password, session,
+                          self.ask, lambda text: GLib.idle_add(self.say, text.strip()))
+            text = None if done else "Type your user name and password."
+        except GreetdError as error:
+            text = ("That user name and password don't match. Try again." if error.auth
+                    else f"The login didn't work: {error}")
+        except (OSError, KeyError, ValueError) as error:
+            text = f"The login service can't be reached: {error}"
+        if text is None:
+            remember(user, session["id"])
+            GLib.idle_add(Gtk.main_quit)
+        else:
+            GLib.idle_add(self.again, text)
+
+    def again(self, text):
+        self.busy(False)
+        self.say(text)
+        self.password.grab_focus()
+
+    def ask(self, text, visible):
+        """From the login thread: one more question, such as a new password."""
+        answer, ready = [None], threading.Event()
+
+        def show():
+            dialog = Gtk.Dialog(title="Log in", transient_for=self, modal=True, resizable=False)
+            dialog.add_buttons("_Cancel", Gtk.ResponseType.CANCEL, "_OK", Gtk.ResponseType.OK)
+            dialog.set_default_response(Gtk.ResponseType.OK)
+            box = dialog.get_content_area()
+            box.set_spacing(8)
+            box.set_border_width(12)
+            box.add(Gtk.Label(label=text.strip(), xalign=0, wrap=True))
+            entry = Gtk.Entry(visibility=visible, activates_default=True)
+            box.add(entry)
+            dialog.show_all()
+            if dialog.run() == Gtk.ResponseType.OK:
+                answer[0] = entry.get_text()
+            dialog.destroy()
+            ready.set()
+
+        GLib.idle_add(show)
+        ready.wait()
+        return answer[0]
+
+
+def main():
+    if "GREETD_SOCK" not in os.environ:
+        sys.exit("retro-greeter: GREETD_SOCK is not set; greetd starts this program")
+    icon = os.environ.get("RETRO_GREETER_ICON", "computer")
+    GLib.set_prgname(icon)  # the Wayland app id, by which labwc finds the title bar's icon
+    Window(icon)
+    Gtk.main()
+
+
+if __name__ == "__main__":
+    main()

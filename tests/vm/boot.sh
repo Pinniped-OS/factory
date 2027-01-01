@@ -32,6 +32,14 @@
 # pass them, and the rolled-back boot must do as well as the first. The
 # image, digest and power-off checks always fail the run.
 #
+# With VM_DESKTOP set, the VM also gets a display and a keyboard, and the
+# first boot goes on to the desktop, as a person would see it: the login
+# screen must draw, a password typed there must log the user in, every
+# process named in VM_DESKTOP must come up for that user and stay up, and the
+# desktop must draw. With VM_FLATPAK, that app is then installed from
+# Flathub, opened in the session and closed from the keyboard. The pictures
+# (login.png, desktop.png, app.png) are kept in VM_WORK.
+#
 # Environment:
 #   VM_WORK      logs (default ./vm-logs): install.log, serial.log,
 #                status.json, and failed.log and journal.log on failure
@@ -49,6 +57,12 @@
 #                pull VM_SWITCH_TO from, such as a registry on the runner
 #                at 10.0.2.2:5000. Test-only transport config written into
 #                the guest; the signature policy is left as shipped.
+#   VM_DESKTOP   process names (space-separated) a logged-in user's desktop
+#                must run, such as "labwc xfce4-panel xfdesktop"
+#   VM_DESKTOP_UNIT  the login screen's unit (display-manager.service)
+#   VM_FLATPAK   a Flathub app id to open and close in that session
+#   DESKTOP_TIMEOUT  seconds for each step of the desktop checks (180)
+#   DESKTOP_SETTLE   seconds the desktop, and then the app, must stay up (20)
 #   OVMF_CODE, OVMF_VARS  firmware, found under /usr/share if unset
 set -euo pipefail
 
@@ -173,6 +187,14 @@ port=""
 # set soft_failed. Image, digest and power-off checks always fail.
 soft=""
 soft_failed=""
+here="$(cd "$(dirname "$0")" && pwd)"
+# Asked for a display: the devices a desktop needs, and QMP to see and type.
+display=(-display none)
+if [[ -n "${VM_DESKTOP:-}" ]]; then
+    display+=(-vga none -device "virtio-gpu-pci,xres=1280,yres=800"
+        -device virtio-keyboard-pci -device virtio-tablet-pci
+        -qmp "unix:${work}/qmp.sock,server=on,wait=off")
+fi
 
 fail() {
     if [[ -n "${soft}" ]]; then
@@ -205,7 +227,7 @@ start_vm() {
         -drive if=virtio,format=raw,cache=unsafe,file="${disk}" \
         -netdev "user,id=net0,hostfwd=tcp:127.0.0.1:${port}-:22" \
         -device virtio-net-pci,netdev=net0 -device virtio-rng-pci \
-        -display none -monitor none -serial "file:${logs}/serial.log" \
+        "${display[@]}" -monitor none -serial "file:${logs}/serial.log" \
         -no-reboot &
     qemu=$!
 
@@ -456,6 +478,89 @@ check_paused() {
     echo "Automatic updates are paused after the rollback from ${from}"
 }
 
+# wait_for WHAT COMMAND...: retry COMMAND until it works or time is up.
+wait_for() {
+    local what="$1" end=$((SECONDS + ${DESKTOP_TIMEOUT:-180}))
+    shift
+    until "$@"; do
+        if ((SECONDS >= end)); then
+            echo "Desktop: ${what} did not happen in ${DESKTOP_TIMEOUT:-180}s" >&2
+            return 1
+        fi
+        sleep 3
+    done
+}
+
+qmp() { python3 "${here}/desktop.py" "${work}/qmp.sock" "$@"; }
+
+# More colours than a text console or an empty screen has.
+drawn() {
+    local shot
+    shot="$(qmp shot "${logs}/$1.png")" || return 1
+    [[ "${shot##* }" -gt "${2:-16}" ]] && echo "Desktop: $1 screen ${shot% *}, ${shot##* } colours"
+}
+
+# The oldest process of that name vmtest has, one per name in VM_DESKTOP, or
+# nothing if one is missing. pgrep sees 15 characters of a name.
+desktop_pids() {
+    guest root@127.0.0.1 "for p in ${VM_DESKTOP}; do pgrep -o -u vmtest -x \"\${p:0:15}\" || exit 1; done" 2>/dev/null
+}
+desktop_up() { pids="$(desktop_pids)"; }
+
+# A command in vmtest's desktop session, with that session's environment.
+in_session() {
+    guest root@127.0.0.1 "
+        pid=\$(pgrep -o -u vmtest -x '${VM_DESKTOP##* }')
+        mapfile -d '' -t env < <(grep -zE '^(WAYLAND_DISPLAY|DISPLAY|DBUS_SESSION_BUS_ADDRESS|XDG_[A-Z_]*|HOME|USER|PATH|LANG)=' /proc/\${pid}/environ)
+        cd / && exec runuser -u vmtest -- env -i \"\${env[@]}\" $*"
+}
+app_running() { in_session flatpak ps --columns=application 2>/dev/null | grep -qx "${VM_FLATPAK}"; }
+app_closed() { ! app_running; }
+
+check_desktop() {
+    local unit="${VM_DESKTOP_UNIT:-display-manager.service}" pids="" before settle="${DESKTOP_SETTLE:-20}"
+    echo "Desktop: checking ${VM_DESKTOP}"
+    # The user came after the login screen did: start it again to offer them.
+    echo "vmtest:pinniped" | guest root@127.0.0.1 chpasswd
+    guest root@127.0.0.1 "systemctl restart '${unit}'"
+    wait_for "a login screen" drawn login
+    sleep "$((settle / 4))"
+    drawn login
+    [[ "$(guest root@127.0.0.1 "systemctl is-active '${unit}'")" == active ]] || { echo "${unit} is not active" >&2; exit 1; }
+    if desktop_up; then
+        echo "The desktop is running before anyone logged in" >&2
+        exit 1
+    fi
+
+    # The only user is already filled in, and the password has the keyboard.
+    qmp type pinniped
+    qmp key ret
+    wait_for "the session (${VM_DESKTOP})" desktop_up
+    before="${pids}"
+    sleep "${settle}"
+    drawn desktop || { echo "The desktop drew nothing" >&2; exit 1; }
+    desktop_up || { echo "Part of the desktop is gone ${settle}s after the login" >&2; exit 1; }
+    if [[ "${pids}" != "${before}" ]]; then
+        echo "Part of the desktop restarted within ${settle}s of the login" >&2
+        exit 1
+    fi
+    guest root@127.0.0.1 'loginctl --no-pager list-sessions'
+    echo "Desktop: logged in, and ${VM_DESKTOP} stayed up"
+
+    if [[ -n "${VM_FLATPAK:-}" ]]; then
+        guest root@127.0.0.1 "flatpak install --system -y --noninteractive flathub '${VM_FLATPAK}'" | tail -n 3
+        in_session "systemd-run --user --quiet --collect --setenv=WAYLAND_DISPLAY flatpak run '${VM_FLATPAK}'"
+        wait_for "${VM_FLATPAK} starting" app_running
+        sleep "${settle}"
+        drawn app
+        app_running || { echo "${VM_FLATPAK} did not stay open" >&2; exit 1; }
+        qmp key alt-f4
+        wait_for "${VM_FLATPAK} closing" app_closed
+        [[ "$(desktop_pids)" == "${before}" ]] || { echo "The desktop did not survive ${VM_FLATPAK}" >&2; exit 1; }
+        echo "Desktop: ${VM_FLATPAK} opened and closed"
+    fi
+}
+
 boot_and_check() {
     [[ -f "${disk}" && -f "${key}" ]] || { echo "No disk at ${disk} or key at ${key}" >&2; exit 1; }
     firmware
@@ -480,6 +585,9 @@ boot_and_check() {
     start_vm
     check_booted installed "${target}"
     check_user
+    if [[ -n "${VM_DESKTOP:-}" ]]; then
+        check_desktop
+    fi
     if [[ -n "${VM_SWITCH_TO:-}" ]]; then
         switch_and_rollback
     fi

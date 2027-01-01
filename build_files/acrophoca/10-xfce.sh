@@ -1,5 +1,9 @@
 #!/usr/bin/env bash
 # Acrophoca: a mid-90s style desktop. Xfce's Wayland session on labwc.
+#
+# Named package by package rather than through Fedora's xfce-desktop group,
+# which brings LightDM, xfwm4 and other X11 parts that the Wayland session
+# doesn't use.
 set -euo pipefail
 
 dnf -y group install \
@@ -8,8 +12,6 @@ dnf -y group install \
     hardware-support \
     multimedia
 
-# The desktop, package by package: Fedora's xfce-desktop group brings LightDM,
-# xfwm4 and X11 helpers that the Wayland session doesn't use.
 dnf -y install \
     labwc \
     xorg-x11-server-Xwayland \
@@ -38,47 +40,42 @@ dnf -y install \
     network-manager-applet \
     gnome-keyring \
     gnome-keyring-pam \
+    liberation-sans-fonts \
+    liberation-mono-fonts \
     flatpak \
     xdg-desktop-portal-gtk \
-    xdg-desktop-portal-wlr \
-    greetd \
-    gtkgreet
+    xdg-desktop-portal-wlr
 
-# Best effort; the build log lists any that Fedora doesn't have.
+# Smaller things that Fedora may drop; the build log lists any it lacks.
 optional=(
     atril
     blueman
     engrampa
     firefox
     galculator
-    xfce-polkit
-    xfce4-screensaver
     gtklock
-    squeekboard
-    wvkbd
-    wlr-randr
-    grim
     tango-icon-theme
     elementary-xfce-icon-theme
-    cage
-    regreet
-    tuigreet
+    wvkbd
+    squeekboard
+    xfce-polkit
+    xfce4-screensaver
 )
 dnf -y install --skip-unavailable "${optional[@]}"
 missing=()
 for pkg in "${optional[@]}"; do
-    rpm -q "${pkg}" >/dev/null 2>&1 || missing+=("${pkg}")
+    rpm -q "${pkg}" > /dev/null 2>&1 || missing+=("${pkg}")
 done
 if ((${#missing[@]})); then
     echo "Not available in this Fedora release, skipped: ${missing[*]}"
 fi
 
-ls /usr/share/wayland-sessions/ /usr/share/xsessions/ 2>/dev/null || true
-cat /usr/share/wayland-sessions/*.desktop
-rpm -ql greetd gtkgreet labwc | grep -vE '/(doc|man|locale|licenses)/'
-cat /etc/greetd/*.toml /usr/lib/systemd/system/greetd.service
-ls -R /etc/xdg/xfce4 /usr/share/xfce4/labwc 2>/dev/null || true
-ls /usr/share/xdg-desktop-portal /usr/share/xdg-desktop-portal/portals
-rpm -q --whatrequires lightdm xfwm4 xorg-x11-server-Xorg || true
-systemctl enable greetd.service
-systemctl set-default graphical.target
+# labwc's own session has no panel and no desktop, and Xfce's X11 one has no X
+# server here: the Wayland session is the only one the login window offers.
+find /usr/share/wayland-sessions /usr/share/xsessions -name '*.desktop' \
+    ! -name 'xfce-wayland.desktop' -print -delete 2> /dev/null || true
+[[ -f /usr/share/wayland-sessions/xfce-wayland.desktop ]] || {
+    echo "No Xfce Wayland session" >&2
+    ls /usr/share/wayland-sessions/ >&2 || true
+    exit 1
+}
