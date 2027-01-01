@@ -222,8 +222,9 @@ out of user units instead:
   the scale and gives Qt the inverse (`QT_SCALE_FACTOR`).
 - **The session entry** is `caspian.desktop`: `X-Droidc-Renderer=wayland`
   and `caspian-droidc-session {width} {height} {scale}`. The script writes
-  the window's size, the host's display and the shell's grid unit (8
-  pixels times Android's scale) to `/tmp/luna-session/session.env`, starts
+  the window's size, the host's display, the shell's grid unit (8 pixels
+  times Android's scale) and the desktop's name (`XDG_CURRENT_DESKTOP`,
+  which a user unit doesn't inherit) to `/tmp/luna-session/session.env`, starts
   `caspian-session.target`, and lasts as long as the compositor's unit.
   Each unit starts its command through `caspian-env`, which reads that
   file; an `EnvironmentFile=%t/...` would need droidc's stand-in for
