@@ -535,7 +535,14 @@ check_desktop() {
     # The only user is already filled in, and the password has the keyboard.
     qmp type pinniped
     qmp key ret
-    wait_for "the session (${VM_DESKTOP})" desktop_up
+    if ! wait_for "the session (${VM_DESKTOP})" desktop_up; then
+        drawn desktop || true
+        echo "--- vmtest's programs"
+        guest root@127.0.0.1 'ps -u vmtest -o pid,ppid,stat,comm,args --no-headers | cut -c1-160' || true
+        echo "--- vmtest's journal"
+        guest root@127.0.0.1 'journalctl --no-pager -b -o cat _UID=$(id -u vmtest) | tail -n 80; coredumpctl --no-pager list 2>/dev/null | tail -n 5' || true
+        exit 1
+    fi
     before="${pids}"
     sleep "${settle}"
     drawn desktop || { echo "The desktop drew nothing" >&2; exit 1; }
