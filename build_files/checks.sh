@@ -222,11 +222,14 @@ if [[ "${IMAGE_NAME}" == acrophoca ]]; then
             done
         done
     fi
-    for program in startxfce4 labwc swaybg Xwayland xfce4-panel xfdesktop thunar wpctl gtklock; do
+    for program in startxfce4 labwc swaybg Xwayland xfce4-panel xfdesktop thunar wpctl gtklock \
+        dbus-update-activation-environment; do
         command -v "${program}" > /dev/null || fail "${program} is missing"
     done
     grep -q 'name="LockCommand" type="string" value="gtklock --daemonize"' \
         /etc/xdg/xfce4/xfconf/xfce-perchannel-xml/xfce4-session.xml || fail "Xfce's lock command isn't gtklock"
+    # Without it, xfdesktop has no Wayland support and exits at once.
+    rpm -q --requires xfdesktop | grep -q '^libgtk-layer-shell\.so' || fail "xfdesktop isn't built for Wayland"
 fi
 
 # Fedora's plasma-nm crashes Plasma Mobile's shell on a Wi-Fi connection with

@@ -34,7 +34,7 @@ jobs:
             echo "== greetd"; dnf -q repoquery -l greetd | head -40
             echo "== wlmaker"; dnf -q repoquery -l wlmaker | grep -v locale | head -60
             echo "== xfce4-session"; dnf -q repoquery -l xfce4-session xfce4-session-wayland-session | grep -v locale | head -60
-            echo "== xfdesktop requires"; dnf -q repoquery --requires xfdesktop; dnf -q group info xfce-desktop' || true
+            for p in xfdesktop xfce4-panel xfce4-settings xfce4-screenshooter xfce4-appfinder xfce4-power-manager xfce4-notifyd xfce4-taskmanager xfce4-terminal ristretto blueman; do echo "== $p:" $(dnf -q repoquery --arch x86_64 --requires $p | grep -iE "layer|wayland|windowing" | sort -u); done; dnf -q group info xfce-desktop' || true
       - name: Build
         run: |
           sudo podman build --build-arg IMAGE_NAME=acrophoca --build-arg BASE_IMAGE="${BASE}" \
