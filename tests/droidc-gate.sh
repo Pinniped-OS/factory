@@ -426,10 +426,11 @@ fi
 cat "$browser_log"
 rm -f "$browser_log"
 for t in git gh rg jq make gcc node python3 ssh adb xdg-open flatpak; do
-  [ "$armhf" = 1 ] && [ "$t" = gh ] && continue
+  # Flathub has no 32-bit ARM apps, so armhf images leave Flatpak out (#370).
+  [ "$armhf" = 1 ] && { [ "$t" = gh ] || [ "$t" = flatpak ]; } && continue
   command -v "$t" >/dev/null || P "$t is missing"
 done
-if command -v flatpak >/dev/null; then
+if [ "$armhf" = 0 ] && command -v flatpak >/dev/null; then
   flatpak remotes --columns=name 2>&1 | grep -qx flathub || P "Flathub isn't a Flatpak remote: $(flatpak remotes 2>&1 | head -n3)"
 fi
 echo "terminal done"
