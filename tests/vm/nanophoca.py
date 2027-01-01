@@ -16,7 +16,8 @@ things up and for looking at what came of them:
      window's shortcut;
   5. log out from the menu, which must bring the greeter back.
 
-A screenshot of each step is left in LOGS as a PNG.
+A screenshot of each step is left in LOGS as a PNG. Once logged in, a step
+that fails doesn't stop the rest, so that one run shows all that's wrong.
 """
 import json
 import secrets
@@ -44,6 +45,7 @@ class VM:
         json.loads(self.file.readline())
         self.qmp("qmp_capabilities")
         self.width, self.height = 0, 0
+        self.failures = []
 
     def qmp(self, command, **arguments):
         self.file.write(json.dumps({"execute": command, "arguments": arguments}) + "\n")
@@ -61,15 +63,22 @@ class VM:
             sys.exit(f"{command!r} failed in the VM ({done.returncode}):\n{done.stdout}{done.stderr}")
         return done.stdout.strip()
 
-    def wait(self, what, command, seconds=60):
-        """Until command succeeds in the VM."""
+    def wait(self, what, command, seconds=60, fatal=False):
+        """Until command succeeds in the VM; False, and noted, if it never does."""
         end = time.monotonic() + seconds
         while time.monotonic() < end:
             if self.guest(f"{{ {command}; }} > /dev/null 2>&1 && echo yes", check=False) == "yes":
-                return
+                return True
             time.sleep(1)
+        problem = f"{what}: not after {seconds} seconds"
+        print(f"FAILED {problem}", flush=True)
+        print(self.guest(f"ps -u {USER} -o pid,args --forest | cut -c1-160; "
+                         f"journalctl -b --no-pager -o cat _UID=$(id -u {USER}) | grep -v audit | tail -25", check=False), flush=True)
         self.shot("failed")
-        sys.exit(f"{what}: not after {seconds} seconds")
+        if fatal:
+            sys.exit(problem)
+        self.failures.append(problem)
+        return False
 
     # ---- a hand ----
 
@@ -138,14 +147,14 @@ def main():
     password = secrets.token_hex(6)
     vm.guest("chpasswd", text=f"{USER}:{password}\n")
 
-    vm.wait("the greeter", "pgrep -x gtkgreet", 120)
+    vm.wait("the greeter", "pgrep -x gtkgreet", 120, fatal=True)
     time.sleep(6)
     if vm.shot("greeter") < 8:
         sys.exit("The greeter's screen is blank")
     vm.type(f"{USER}\n")
     time.sleep(3)
     vm.type(f"{password}\n")
-    vm.wait("NugDesk, after logging in", running)
+    vm.wait("NugDesk, after logging in", running, fatal=True)
     time.sleep(6)
     if vm.shot("desktop") < 8:
         sys.exit("NugDesk's screen is blank")
@@ -174,7 +183,7 @@ def main():
     vm.shot("terminal")
 
     # Flathub is there already; its first answer can take a while.
-    vm.guest(f"for i in 1 2 3; do flatpak install --system --noninteractive -y flathub {FLATPAK} && exit; sleep 20; done; exit 1")
+    vm.wait("installing a Flatpak app", f"flatpak install --system --noninteractive -y flathub {FLATPAK}", 900)
     time.sleep(4)
     vm.click(300, vm.height - 60)  # (the desktop: its own menus)
     vm.click(56, 9)
@@ -198,7 +207,9 @@ def main():
 
     crashes = vm.guest("coredumpctl list --no-legend --no-pager 2>/dev/null", check=False)
     if crashes:
-        sys.exit(f"Programs crashed:\n{crashes}")
+        vm.failures.append(f"programs crashed:\n{crashes}")
+    if vm.failures:
+        sys.exit("Nanophoca's desktop:\n- " + "\n- ".join(vm.failures))
     print("Nanophoca's desktop works: logged in, used and logged out")
 
 
