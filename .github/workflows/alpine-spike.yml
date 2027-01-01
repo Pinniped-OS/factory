@@ -75,7 +75,7 @@ jobs:
 
       - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
         with:
-          cosign-release: v2.6.3
+          cosign-release: v2.6.6
 
       # The same check as build.yml's signing job: a cosign signature made the
       # way publish signs, accepted by a policy build_files/signing.sh writes,
