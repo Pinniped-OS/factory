@@ -1,12 +1,12 @@
-name: Acrophoca spike
+name: Enaliarctos spike
 on:
   push:
-    branches: [claude/acrophoca]
+    branches: [claude/enaliarctos]
 permissions:
   contents: read
   packages: read
 concurrency:
-  group: acrophoca-spike
+  group: enaliarctos-spike
   cancel-in-progress: true
 jobs:
   build:
@@ -37,15 +37,15 @@ jobs:
             echo "== xfdesktop requires"; dnf -q repoquery --requires xfdesktop; dnf -q group info xfce-desktop' || true
       - name: Build
         run: |
-          sudo podman build --build-arg IMAGE_NAME=acrophoca --build-arg BASE_IMAGE="${BASE}" \
-            --build-arg BASE_DIGEST="${DIGEST}" --build-arg IMAGE_PRETTY_NAME=Acrophoca \
-            --target bootc -t localhost/acrophoca:45 . 2>&1 | grep -vE '^\[ *[0-9]+/[0-9]+\] (Installing|Upgrading|Verify|Prepare)|^ [a-zA-Z0-9_+.-]+ +(x86_64|noarch) '
+          sudo podman build --build-arg IMAGE_NAME=enaliarctos --build-arg BASE_IMAGE="${BASE}" \
+            --build-arg BASE_DIGEST="${DIGEST}" --build-arg IMAGE_PRETTY_NAME=Enaliarctos \
+            --target bootc -t localhost/enaliarctos:45 . 2>&1 | grep -vE '^\[ *[0-9]+/[0-9]+\] (Installing|Upgrading|Verify|Prepare)|^ [a-zA-Z0-9_+.-]+ +(x86_64|noarch) '
           exit "${PIPESTATUS[0]}"
       - name: Boot
         env:
-          TARGET: ghcr.io/pinniped-os/acrophoca:45
+          TARGET: ghcr.io/pinniped-os/enaliarctos:45
           VM_WORK: ${{ runner.temp }}/vm-desktop
-          VM_DESKTOP: labwc xfce4-panel xfdesktop
+          VM_DESKTOP: wlmaker waybar swaybg
           VM_DESKTOP_UNIT: greetd.service
           VM_FLATPAK: org.gnome.Calculator
           VM_DISK_SIZE: 24G
@@ -55,7 +55,7 @@ jobs:
           sudo apt-get install -y -q --no-install-recommends qemu-system-x86 ovmf > /dev/null
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
           sudo udevadm control --reload-rules; sudo udevadm trigger --name-match=kvm; sleep 1
-          tests/vm/boot.sh localhost/acrophoca:45 "${TARGET}"
+          tests/vm/boot.sh localhost/enaliarctos:45 "${TARGET}"
       - name: Pictures
         if: always()
         run: |
@@ -63,4 +63,4 @@ jobs:
             [ -f "$f" ] || continue
             echo "PNG $(basename "$f")"; base64 -w 4000 "$f"; echo "END"
           done
-          grep -iE 'labwc|xfce|greet|xfdesktop|denied' "${RUNNER_TEMP}"/vm-desktop/journal.log | cut -c1-300 | head -150 || true
+          grep -iE 'labwc|wlmaker|waybar|greet|enaliarctos|denied' "${RUNNER_TEMP}"/vm-desktop/journal.log | cut -c1-300 | head -150 || true

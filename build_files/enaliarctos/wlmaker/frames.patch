@@ -1,0 +1,202 @@
+Frame GTK 3 windows, and make the miniaturize button do something
+
+GTK 3 asks for a server-side frame only through KDE's older decoration
+protocol, which wlmaker 0.8 doesn't offer, so its windows drew frames of their
+own, without a resize bar. Offer it, next to xdg-decoration.
+
+The miniaturize button logged a TODO: there is no icon area to put a window in
+yet (planned for 0.9). Until then it rolls the window up into its title bar,
+and down again. For Pinniped OS Enaliarctos (factory#446).
+
+--- a/src/xdg_decoration.c
++++ b/src/xdg_decoration.c
+@@ -30,6 +30,7 @@
+ #include <wayland-util.h>
+ #define WLR_USE_UNSTABLE
+ #include <wlr/types/wlr_compositor.h>
++#include <wlr/types/wlr_server_decoration.h>
+ #include <wlr/types/wlr_xdg_decoration_v1.h>
+ #undef WLR_USE_UNSTABLE
+ 
+@@ -57,8 +58,27 @@
+     /** Listener for `destroy` of `wlr_xdg_decoration_manager_v1`. */
+     struct wl_listener        destroy_listener;
+ 
++    /** KDE's older protocol, the only one that GTK 3 asks with. */
++    struct wlr_server_decoration_manager *wlr_server_decoration_manager_ptr;
++    /** Listener for `new_decoration` of `wlr_server_decoration_manager`. */
++    struct wl_listener        new_server_decoration_listener;
+ };
+ 
++/** A decoration handle of KDE's protocol. */
++typedef struct {
++    /** Points to the wlroots decoration. */
++    struct wlr_server_decoration *wlr_server_decoration_ptr;
++    /** The mode last handed to the toplevel. */
++    uint32_t                  applied_mode;
++
++    /** Listener for `mode` of `wlr_server_decoration`. */
++    struct wl_listener        mode_listener;
++    /** Listener for `destroy` of `wlr_server_decoration`. */
++    struct wl_listener        destroy_listener;
++    /** Listener for `commit` of `wlr_surface::events`. */
++    struct wl_listener        surface_commit_listener;
++} wlmaker_server_decoration_t;
++
+ /** A decoration handle. */
+ typedef struct {
+     /** Points to the wlroots `wlr_xdg_toplevel_decoration_v1`. */
+@@ -82,6 +102,9 @@
+ static void handle_destroy(
+     struct wl_listener *listener_ptr,
+     void *data_ptr);
++static void _wlmaker_handle_new_server_decoration(
++    struct wl_listener *listener_ptr,
++    void *data_ptr);
+ 
+ static wlmaker_xdg_decoration_t *wlmaker_xdg_decoration_create(
+     wlmaker_xdg_decoration_manager_t *decoration_manager_ptr,
+@@ -174,6 +197,26 @@
+         &decoration_manager_ptr->destroy_listener,
+         handle_destroy);
+ 
++    decoration_manager_ptr->wlr_server_decoration_manager_ptr =
++        wlr_server_decoration_manager_create(wl_display_ptr);
++    if (NULL != decoration_manager_ptr->wlr_server_decoration_manager_ptr) {
++        bool server_side =
++            WLMAKER_CONFIG_DECORATION_SUGGEST_SERVER ==
++            decoration_manager_ptr->mode ||
++            WLMAKER_CONFIG_DECORATION_ENFORCE_SERVER ==
++            decoration_manager_ptr->mode;
++        wlr_server_decoration_manager_set_default_mode(
++            decoration_manager_ptr->wlr_server_decoration_manager_ptr,
++            server_side ?
++            WLR_SERVER_DECORATION_MANAGER_MODE_SERVER :
++            WLR_SERVER_DECORATION_MANAGER_MODE_CLIENT);
++        wlmtk_util_connect_listener_signal(
++            &decoration_manager_ptr->wlr_server_decoration_manager_ptr->
++            events.new_decoration,
++            &decoration_manager_ptr->new_server_decoration_listener,
++            _wlmaker_handle_new_server_decoration);
++    }
++
+     return decoration_manager_ptr;
+ }
+ 
+@@ -181,6 +224,7 @@
+ void wlmaker_xdg_decoration_manager_destroy(
+     wlmaker_xdg_decoration_manager_t *decoration_manager_ptr)
+ {
++    wlmtk_util_disconnect_listener(&decoration_manager_ptr->new_server_decoration_listener);
+     wlmtk_util_disconnect_listener(&decoration_manager_ptr->new_toplevel_decoration_listener);
+     wlmtk_util_disconnect_listener(&decoration_manager_ptr->destroy_listener);
+ 
+@@ -190,6 +234,87 @@
+ /* == Local (static) methods =============================================== */
+ 
+ /* ------------------------------------------------------------------------- */
++/** Hands the mode of a KDE decoration to its toplevel, once there is one. */
++static void _wlmaker_server_decoration_apply(
++    wlmaker_server_decoration_t *decoration_ptr)
++{
++    uint32_t mode = decoration_ptr->wlr_server_decoration_ptr->mode;
++    if (mode == decoration_ptr->applied_mode) return;
++
++    struct wlr_xdg_surface *wlr_xdg_surface_ptr =
++        wlr_xdg_surface_try_from_wlr_surface(
++            decoration_ptr->wlr_server_decoration_ptr->surface);
++    if (NULL == wlr_xdg_surface_ptr ||
++        WLR_XDG_SURFACE_ROLE_TOPLEVEL != wlr_xdg_surface_ptr->role ||
++        NULL == wlr_xdg_surface_ptr->data) return;
++
++    wlmaker_xdg_toplevel_set_server_side_decorated(
++        wlr_xdg_surface_ptr->data,
++        WLR_SERVER_DECORATION_MANAGER_MODE_SERVER == mode);
++    decoration_ptr->applied_mode = mode;
++}
++
++/* ------------------------------------------------------------------------- */
++/** Handles `mode` of `wlr_server_decoration`. */
++static void _wlmaker_server_decoration_handle_mode(
++    struct wl_listener *listener_ptr,
++    __UNUSED__ void *data_ptr)
++{
++    _wlmaker_server_decoration_apply(BS_CONTAINER_OF(
++        listener_ptr, wlmaker_server_decoration_t, mode_listener));
++}
++
++/* ------------------------------------------------------------------------- */
++/** Handles `commit` of the surface: It may have become a toplevel. */
++static void _wlmaker_server_decoration_handle_surface_commit(
++    struct wl_listener *listener_ptr,
++    __UNUSED__ void *data_ptr)
++{
++    _wlmaker_server_decoration_apply(BS_CONTAINER_OF(
++        listener_ptr, wlmaker_server_decoration_t, surface_commit_listener));
++}
++
++/* ------------------------------------------------------------------------- */
++/** Handles `destroy`, which also comes when the surface goes first. */
++static void _wlmaker_server_decoration_handle_destroy(
++    struct wl_listener *listener_ptr,
++    __UNUSED__ void *data_ptr)
++{
++    wlmaker_server_decoration_t *decoration_ptr = BS_CONTAINER_OF(
++        listener_ptr, wlmaker_server_decoration_t, destroy_listener);
++    wlmtk_util_disconnect_listener(&decoration_ptr->surface_commit_listener);
++    wlmtk_util_disconnect_listener(&decoration_ptr->mode_listener);
++    wlmtk_util_disconnect_listener(&decoration_ptr->destroy_listener);
++    free(decoration_ptr);
++}
++
++/* ------------------------------------------------------------------------- */
++/** Handles `new_decoration` of `wlr_server_decoration_manager`. */
++void _wlmaker_handle_new_server_decoration(
++    __UNUSED__ struct wl_listener *listener_ptr,
++    void *data_ptr)
++{
++    wlmaker_server_decoration_t *decoration_ptr = logged_calloc(
++        1, sizeof(wlmaker_server_decoration_t));
++    if (NULL == decoration_ptr) return;
++    decoration_ptr->wlr_server_decoration_ptr = data_ptr;
++    decoration_ptr->applied_mode = UINT32_MAX;
++    wlmtk_util_connect_listener_signal(
++        &decoration_ptr->wlr_server_decoration_ptr->events.mode,
++        &decoration_ptr->mode_listener,
++        _wlmaker_server_decoration_handle_mode);
++    wlmtk_util_connect_listener_signal(
++        &decoration_ptr->wlr_server_decoration_ptr->events.destroy,
++        &decoration_ptr->destroy_listener,
++        _wlmaker_server_decoration_handle_destroy);
++    wlmtk_util_connect_listener_signal(
++        &decoration_ptr->wlr_server_decoration_ptr->surface->events.commit,
++        &decoration_ptr->surface_commit_listener,
++        _wlmaker_server_decoration_handle_surface_commit);
++    _wlmaker_server_decoration_apply(decoration_ptr);
++}
++
++/* ------------------------------------------------------------------------- */
+ /**
+  * Handler for the `new_toplevel_decoration` signal of
+  * `wlr_xdg_decoration_manager_v1`.
+@@ -230,6 +355,8 @@
+     wlmaker_xdg_decoration_manager_t *decoration_manager_ptr = BS_CONTAINER_OF(
+         listener_ptr, wlmaker_xdg_decoration_manager_t, destroy_listener);
+ 
++    wlmtk_util_disconnect_listener(
++        &decoration_manager_ptr->new_server_decoration_listener);
+     free(decoration_manager_ptr);
+ }
+ 
+--- a/src/toolkit/window.c
++++ b/src/toolkit/window.c
+@@ -573,7 +573,8 @@
+ /* ------------------------------------------------------------------------- */
+ void wlmtk_window_request_minimize(wlmtk_window_t *window_ptr)
+ {
+-    bs_log(BS_ERROR, "TODO: Request minimize for window %p", window_ptr);
++    // Until there is an icon area to put it in: roll it up into its title bar.
++    wlmtk_window_request_shaded(window_ptr, !window_ptr->shaded);
+ }
+ 
+ /* ------------------------------------------------------------------------- */

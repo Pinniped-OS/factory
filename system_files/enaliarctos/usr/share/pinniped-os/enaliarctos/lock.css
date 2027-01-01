@@ -1,0 +1,8 @@
+/* The lock screen: a window in the middle of the wallpaper. */
+window { background: #4f4a57 url("/usr/share/backgrounds/enaliarctos/slate.png") center / cover no-repeat; }
+#window-box {
+  padding: 22px 30px; background: #aaa6ac; color: #17131a; border: 1px solid #17131a;
+  box-shadow: inset 1px 1px #ffffff, inset -1px -1px #6b656e;
+}
+#clock-label { font-size: 34px; font-weight: bold; }
+#date-label { font-size: 13px; }

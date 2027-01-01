@@ -1,0 +1,26 @@
+// What starts on the dock, the clip and the workspaces.
+{
+  Dock = {
+    Output = { Name = "*"; };
+    Edge = RIGHT;
+    Anchor = TOP;
+    Launchers = (
+      { CommandLine = "/usr/bin/thunar"; Icon = "enaliarctos-files-56x56.png"; },
+      { CommandLine = "/usr/libexec/pinniped-os/enaliarctos-web"; Icon = "enaliarctos-web-56x56.png"; },
+      { CommandLine = "/usr/bin/xfce4-terminal"; Icon = "enaliarctos-terminal-56x56.png"; },
+      { CommandLine = "/usr/bin/mousepad"; Icon = "enaliarctos-editor-56x56.png"; },
+      { CommandLine = "/usr/bin/bazaar"; Icon = "enaliarctos-software-56x56.png"; },
+      { CommandLine = "/usr/bin/xfce4-appfinder"; Icon = "enaliarctos-seal-56x56.png"; },
+    );
+  };
+  Clip = {
+    Output = { Name = "*"; };
+    Edge = BOTTOM;
+    Anchor = RIGHT;
+  };
+  Workspaces = (
+    { Name = One; },
+    { Name = Two; },
+    { Name = Three; },
+  );
+}

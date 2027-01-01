@@ -93,7 +93,7 @@ for loc in de_DE.utf8 es_ES.utf8 ja_JP.utf8 pt_BR.utf8 zh_CN.utf8; do
     locale -a | grep -qx "${loc}" || fail "locale ${loc} is missing"
 done
 
-if [[ "${IMAGE_NAME}" =~ ^(harbor|hooded|ribbon|acrophoca)$ ]]; then
+if [[ "${IMAGE_NAME}" =~ ^(harbor|hooded|ribbon|acrophoca|enaliarctos)$ ]]; then
     systemctl is-enabled --quiet bootc-fetch-apply-updates.timer \
         || fail "bootc-fetch-apply-updates.timer is not enabled"
     rpm -q bazaar >/dev/null || fail "bazaar is not installed"
@@ -197,13 +197,14 @@ PY
     done <<< "${backends}"
 fi
 
-# The retro seals: our login window on greetd (build_files/retro-greeter.sh)
-# and a theme of our own.
-if [[ "${IMAGE_NAME}" == acrophoca ]]; then
-    python3 "${CTX:-/ctx}/build_files/check-retro-theme.py" Acrophoca
-    session=/usr/share/wayland-sessions/xfce-wayland.desktop
+# The retro seals: a theme of their own, one Wayland session, and greetd with
+# our login window (build_files/retro-greeter.sh).
+if [[ "${IMAGE_NAME}" =~ ^(acrophoca|enaliarctos)$ ]]; then
+    python3 "${CTX:-/ctx}/build_files/check-retro-theme.py" "${IMAGE_NAME^}"
+    session=/usr/share/wayland-sessions/enaliarctos.desktop
+    [[ "${IMAGE_NAME}" == enaliarctos ]] || session=/usr/share/wayland-sessions/xfce-wayland.desktop
     sessions=$(find /usr/share/wayland-sessions /usr/share/xsessions -name '*.desktop' 2>/dev/null || true)
-    [[ "${sessions}" == "${session}" ]] || fail "Xfce on Wayland must be the only session, found: ${sessions:-none}"
+    [[ "${sessions}" == "${session}" ]] || fail "${session} must be the only session, found: ${sessions:-none}"
     for service in gdm.service lightdm.service sddm.service; do
         ! systemctl is-enabled --quiet "${service}" 2>/dev/null || fail "${service} must not be enabled"
     done
@@ -222,11 +223,24 @@ if [[ "${IMAGE_NAME}" == acrophoca ]]; then
             done
         done
     fi
-    for program in startxfce4 labwc swaybg Xwayland xfce4-panel xfdesktop thunar wpctl gtklock; do
+    for program in labwc swaybg Xwayland thunar wpctl gtklock; do
+        command -v "${program}" > /dev/null || fail "${program} is missing"
+    done
+fi
+if [[ "${IMAGE_NAME}" == acrophoca ]]; then
+    for program in startxfce4 xfce4-panel xfdesktop; do
         command -v "${program}" > /dev/null || fail "${program} is missing"
     done
     grep -q 'name="LockCommand" type="string" value="gtklock --daemonize"' \
         /etc/xdg/xfce4/xfconf/xfce-perchannel-xml/xfce4-session.xml || fail "Xfce's lock command isn't gtklock"
+fi
+if [[ "${IMAGE_NAME}" == enaliarctos ]]; then
+    for program in wlmaker wlmtool waybar xfce4-appfinder xfce4-terminal mousepad pavucontrol nm-connection-editor brightnessctl; do
+        command -v "${program}" > /dev/null || fail "${program} is missing"
+    done
+    # wlmaker starts with its own defaults, and says so only in its log, when
+    # it can't read one of these.
+    python3 "${CTX:-/ctx}/build_files/check-wlmaker.py"
 fi
 
 # Fedora's plasma-nm crashes Plasma Mobile's shell on a Wi-Fi connection with

@@ -107,6 +107,14 @@ experimental = true
 
 # The retro seals: desktops in the style of earlier decades, named for fossil
 # pinnipeds. Not published until Kepler says so for each one (#445).
+[images.enaliarctos]
+pretty_name = "Enaliarctos"
+description = "Pinniped OS with a late-80s workstation style desktop: wlmaker, with a dock and a theme of its own"
+form_factors = ["desktop"]
+desktop = ["wlmaker", "waybar", "swaybg"]
+publish = false
+experimental = true
+
 [images.acrophoca]
 pretty_name = "Acrophoca"
 description = "Pinniped OS with a mid-90s style desktop: Xfce on Wayland, with a theme of its own"

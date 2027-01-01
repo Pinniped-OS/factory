@@ -546,6 +546,11 @@ check_desktop() {
     fi
     guest root@127.0.0.1 'loginctl --no-pager list-sessions'
     echo "Desktop: logged in, and ${VM_DESKTOP} stayed up"
+    # A picture of the menu, which opens with this key on these desktops.
+    qmp key ctrl-esc
+    sleep "$((settle / 5))"
+    drawn menu || true
+    qmp key esc
 
     if [[ -n "${VM_FLATPAK:-}" ]]; then
         guest root@127.0.0.1 "flatpak install --system -y --noninteractive flathub '${VM_FLATPAK}'" | tail -n 3

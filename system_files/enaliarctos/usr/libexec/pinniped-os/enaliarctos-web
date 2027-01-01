@@ -1,0 +1,5 @@
+#!/usr/bin/bash
+# The dock's web browser: the default one, whatever it is, or Bazaar to get one.
+browser="$(xdg-settings get default-web-browser 2> /dev/null)"
+[[ -n "${browser}" ]] && exec gtk-launch "${browser}"
+exec bazaar

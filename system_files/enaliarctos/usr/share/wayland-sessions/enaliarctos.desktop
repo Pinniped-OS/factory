@@ -1,0 +1,7 @@
+[Desktop Entry]
+Name=Enaliarctos
+Comment=A workspace with a dock, on WaylandMaker
+Exec=/usr/libexec/pinniped-os/enaliarctos-session
+TryExec=wlmaker
+Type=Application
+DesktopNames=Enaliarctos;wlroots

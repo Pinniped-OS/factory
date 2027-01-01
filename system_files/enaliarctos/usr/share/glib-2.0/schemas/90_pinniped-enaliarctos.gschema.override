@@ -1,0 +1,14 @@
+# The look, for every GTK program, the login screen and, through the
+# settings portal, Flatpaks.
+[org.gnome.desktop.interface]
+gtk-theme='Enaliarctos'
+icon-theme='Enaliarctos'
+cursor-theme='Enaliarctos'
+cursor-size=24
+font-name='Liberation Sans 9'
+document-font-name='Liberation Sans 9'
+monospace-font-name='Liberation Mono 9'
+font-antialiasing='grayscale'
+font-hinting='full'
+overlay-scrolling=false
+color-scheme='prefer-light'
