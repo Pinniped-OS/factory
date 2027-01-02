@@ -4,6 +4,11 @@ set -euo pipefail
 
 fail() { echo "check failed: $*" >&2; exit 1; }
 
+# bootc writes /boot; the image must not (cleanup.sh). `bootc container lint`
+# only warns about it.
+leftover="$(find /boot -mindepth 1 -print -quit)"
+[[ -z "${leftover}" ]] || fail "/boot isn't empty (${leftover}); bootc writes it, the image must not"
+
 [[ -x /usr/share/homebrew/.linuxbrew/Homebrew/bin/brew ]] || fail "no Homebrew seed"
 [[ -L /usr/share/homebrew/.linuxbrew/bin/brew ]] || fail "no brew link in the Homebrew seed"
 [[ -x /usr/libexec/pinniped-os/brew-setup ]] || fail "no brew-setup"

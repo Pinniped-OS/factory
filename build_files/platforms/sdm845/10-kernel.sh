@@ -48,8 +48,8 @@ dnf -y remove \
     kernel-modules-extra
 rm -rf /usr/lib/modules/*
 
-# The kernel's scripts may write DTBs to /boot; bootc owns /boot, so give them
-# a place to write and clear it after.
+# The kernel's scripts may write DTBs to /boot/dtb; give them a place to
+# write. All of /boot is cleared after the install.
 mkdir -p /boot/dtb
 
 # kernel-core's %posttrans runs kernel-install, whose rpm-ostree hook builds
@@ -70,13 +70,25 @@ dnf -y install kernel kernel-modules-extra
 for hook in "${stubbed[@]}"; do
     mv -f "${hooks}/${hook}.pinniped" "${hooks}/${hook}"
 done
-rm -rf /boot/dtb
+
+# The other kernel-install plugins still ran and wrote the kernel, a BLS entry
+# with a QEMU command line and "$tuned_initrd", every DTB, System.map, config
+# and the .hmac into /boot: 95 MB that bootc's composefs code can't parse.
+# bootc owns /boot and writes it at install and upgrade from
+# /usr/lib/modules; the base image ships it empty, and so must we.
+# cleanup.sh empties it again for every image, and checks.sh fails if not.
+find /boot -mindepth 1 -delete
 
 mapfile -t kvers < <(ls /usr/lib/modules)
 [[ ${#kvers[@]} -eq 1 ]] || { echo "expected one kernel, found: ${kvers[*]}" >&2; exit 1; }
 kver="${kvers[0]}"
 
 # Build the initramfs the way bootc expects: generic, with the ostree module.
+# usr/lib/dracut/dracut.conf.d/90-pinniped-sdm845.conf (system_files) scopes it
+# to the phones: no firmware, and no drivers or dracut modules for hardware
+# they don't have. Its firmware directory is empty on purpose; create it here,
+# since git keeps no empty directories, so a rebuild on the phone finds it too.
+mkdir -p /usr/lib/pinniped-os/no-initramfs-firmware
 build_initramfs() {
     DRACUT_NO_XATTR=1 dracut --no-hostonly --kver "$1" --reproducible --zstd \
         --add ostree -f "/usr/lib/modules/$1/initramfs.img"
