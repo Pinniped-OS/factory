@@ -16,7 +16,7 @@
 # into layers by package (.github/scripts/rechunk.sh).
 
 ARG BASE_IMAGE=quay.io/fedora/fedora-bootc
-ARG RELEASE=45
+ARG RELEASE=45@sha256:0f6147380a0ad6e95c1cd59b903d2c25f0ca5a661cf10dd06f62540405fa9a22
 # "@sha256:..." to pin the base, or empty to follow the tag. CI passes the
 # digest from images.toml, with BASE_IMAGE set to its ghcr.io mirror.
 ARG BASE_DIGEST=
