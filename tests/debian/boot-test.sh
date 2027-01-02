@@ -32,10 +32,12 @@
 # Debian kernel flavour (amd64, arm64 or armmp). Fails on a kernel panic,
 # an emergency shell, a firmware that finds nothing to boot, or no login
 # within BOOT_TIMEOUT seconds (TCG is slow). PRETTY_NAME is the image's name
-# in os-release (default Monk). WANT_UNIT names a unit systemd must also report
-# started on the console, such as a graphical image's login screen. On amd64
-# and arm64 the first boot must also have added Flathub as a Flatpak remote
-# (armhf has neither). With
+# in os-release (default Monk): systemd greets with it once, and a boot with a
+# display prints it again, since kernel messages share the console and a
+# greeting can get lost among them. WANT_UNIT names a unit systemd must also
+# report started on the console, such as a graphical image's login screen. On
+# amd64 and arm64 the first boot must also have added Flathub as a Flatpak
+# remote (armhf has neither). With
 # WANT_FRAME=1 the machine also gets a display (virtio-gpu) and, once that
 # unit has started, its screen must show more than a text console does: the
 # login screen drew (screen.py; the frame is kept beside the log as .ppm).
@@ -63,6 +65,8 @@ FRAME="${LOG%.log}.ppm"
 FRAME_COLOURS="${FRAME_COLOURS:-16}"
 # How long after WANT_UNIT started the screen may take to draw, in seconds.
 FRAME_TIMEOUT="${FRAME_TIMEOUT:-300}"
+# How long after WANT_UNIT started the image's name may take to reach the log.
+NAME_TIMEOUT="${NAME_TIMEOUT:-30}"
 here="$(cd "$(dirname "$0")" && pwd)"
 FIRMWARE="${FIRMWARE:-auto}"
 UBOOT="${UBOOT_BIN:-/usr/lib/u-boot/qemu_arm/u-boot.bin}"
@@ -198,6 +202,20 @@ Type=oneshot
 StandardOutput=journal+console
 ExecStart=/bin/sh /run/credentials/@system/boot-test-diag.sh
 UNIT
+    # Says the image's name a second time (see PRETTY_NAME above).
+    cat > "${work}/name.service" <<'UNIT'
+[Unit]
+Description=Boot test: the image's name
+Before=display-manager.service
+[Service]
+Type=oneshot
+StandardOutput=journal+console
+ExecStart=/bin/sh /run/credentials/@system/boot-test-name.sh
+UNIT
+    cat > "${work}/name.sh" <<'NAME'
+. /usr/lib/os-release
+echo "== boot-test: os-release: ${PRETTY_NAME} =="
+NAME
     cat > "${work}/diag.sh" <<'DIAG'
 counted() { sed -E 's/^\[[^]]*\] //' "$1" | sort | uniq -c | sort -rn | head -n "$2"; }
 sleep 60
@@ -274,11 +292,13 @@ DIAG
             -smbios "type=11,value=io.systemd.credential.binary:systemd.extra-unit.boot-test-login.service=$(base64 -w0 "${work}/login.service")"
             -smbios "type=11,value=io.systemd.credential.binary:boot-test-login.sh=$(base64 -w0 "${work}/login.sh")"
         )
-        printf '[Unit]\nWants=boot-test-diag.service boot-test-login.service\n' > "${work}/diag.conf"
+        printf '[Unit]\nWants=boot-test-name.service boot-test-diag.service boot-test-login.service\n' > "${work}/diag.conf"
     else
-        printf '[Unit]\nWants=boot-test-diag.service\n' > "${work}/diag.conf"
+        printf '[Unit]\nWants=boot-test-name.service boot-test-diag.service\n' > "${work}/diag.conf"
     fi
     display_args+=(
+        -smbios "type=11,value=io.systemd.credential.binary:systemd.extra-unit.boot-test-name.service=$(base64 -w0 "${work}/name.service")"
+        -smbios "type=11,value=io.systemd.credential.binary:boot-test-name.sh=$(base64 -w0 "${work}/name.sh")"
         -smbios "type=11,value=io.systemd.credential.binary:systemd.extra-unit.boot-test-diag.service=$(base64 -w0 "${work}/diag.service")"
         -smbios "type=11,value=io.systemd.credential.binary:systemd.unit-dropin.graphical.target=$(base64 -w0 "${work}/diag.conf")"
         -smbios "type=11,value=io.systemd.credential.binary:boot-test-diag.sh=$(base64 -w0 "${work}/diag.sh")"
@@ -348,8 +368,6 @@ grep -a -q -E 'Finished .*bootc-root-setup' "${LOG}" ||
     fail "bootc-root-setup didn't finish in the initramfs"
 grep -a -q 'pinniped login:' "${LOG}" ||
     fail "The login prompt doesn't carry the image's hostname (pinniped)"
-grep -a -q "Pinniped OS ${PRETTY_NAME:-Monk} ${RELEASE:-forky}" "${LOG}" ||
-    fail "systemd didn't report the image's PRETTY_NAME"
 grep -a -q -E "Linux version [^ ]*${flavour}" "${LOG}" ||
     fail "The image's ${flavour#-} kernel didn't boot"
 if [[ "${ARCH}" != armhf ]]; then
@@ -370,6 +388,13 @@ if [[ -n "${WANT_UNIT:-}" ]]; then
         sleep "${POLL}"
     done
 fi
+# After WANT_UNIT, which starts once a boot with a display has said its name.
+# The journal passes that line on to the console, so allow it a moment.
+name_deadline=$((SECONDS + (WANT_FRAME == 1 ? NAME_TIMEOUT : 0)))
+until grep -a -q "Pinniped OS ${PRETTY_NAME:-Monk} ${RELEASE:-forky}" "${LOG}"; do
+    ((SECONDS < name_deadline)) || fail "The image didn't report its PRETTY_NAME"
+    sleep 1
+done
 if [[ "${WANT_SESSION}" == 1 ]]; then
     session_deadline=$((SECONDS + SESSION_TIMEOUT))
     ((session_deadline < deadline)) || session_deadline=${deadline}
