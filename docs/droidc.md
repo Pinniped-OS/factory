@@ -134,6 +134,12 @@ Baikal, the watch image, is on Debian too and has no bootable image yet:
   `cannot clone: Invalid argument`. The first time either runs in a login
   shell, it says so and points to `skopeo`, which the overlay adds and
   which works.
+- **A note on dnf.** `dnf install` can't change `/usr` under droidc, but
+  unlike a booted bootc host, dnf doesn't know it: it resolves and downloads
+  the transaction, then fails on its history database with `attempt to write
+  a readonly database`. The first time `dnf install`, `upgrade`, `remove`,
+  `swap` or `reinstall` runs in a login shell, it says why and points to
+  `brew install` (and Flatpak for apps), then runs `dnf` anyway.
 
 No account, token, API key or setting is baked in.
 
