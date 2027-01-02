@@ -15,7 +15,7 @@ on:
         type: string
         required: true
       vm-image:
-        description: Prepare the x86_64 Monk image and its VM switch baseline
+        description: Save the x86_64 image for a VM test, and for Monk find its VM switch baseline
         type: boolean
         default: false
     outputs:
@@ -83,7 +83,7 @@ jobs:
       # A failed lookup fails the switch gate without discarding the new image.
       - name: Resolve the published VM switch baseline
         id: baseline
-        if: inputs.vm-image
+        if: inputs.vm-image && matrix.image == 'monk'
         continue-on-error: true
         env:
           REPO: ${{ matrix.registry }}/${{ matrix.image }}
@@ -192,7 +192,7 @@ jobs:
           OVERLAY: ${{ matrix.overlay }}
           DEST: ${{ env.PUSH == 'true' && env.GATE != 'true' && format('{0}/{1}', matrix.registry, matrix.image) || format('localhost:5000/{0}', matrix.image) }}
           VM_IMAGE: ${{ inputs.vm-image && format('{0}/vm-image.tar', runner.temp) || '' }}
-          CHECK_REPEAT: ${{ (inputs.vm-image || matrix.image == 'monk' && matrix.overlay == 'droidc') && '1' || '' }}
+          CHECK_REPEAT: ${{ matrix.image == 'monk' && (inputs.vm-image || matrix.overlay == 'droidc') && '1' || '' }}
         run: |
           docker buildx prune --all --force > /dev/null
           .github/scripts/rechunk.sh "${RUNNER_TEMP}/build.tar"
@@ -247,11 +247,11 @@ jobs:
           skopeo copy --quiet --preserve-digests --retry-times 3 --src-tls-verify=false \
             "docker://${SOURCE}@${DIGEST}" "docker://${REPO}@${DIGEST}"
 
-      # The VM boot gate (vm-boot below) boots the generic x86_64 Monk.
+      # build.yml's VM tests boot the generic x86_64 Monk and Nanophoca.
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: inputs.vm-image
         with:
-          name: vm-image-monk-x86_64
+          name: vm-image-${{ matrix.image }}-x86_64
           path: ${{ runner.temp }}/vm-image.tar
           compression-level: 0
           if-no-files-found: error

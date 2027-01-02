@@ -49,6 +49,9 @@
 #                pull VM_SWITCH_TO from, such as a registry on the runner
 #                at 10.0.2.2:5000. Test-only transport config written into
 #                the guest; the signature policy is left as shipped.
+#   VM_DESKTOP_TEST  a program to run once the first boot's checks are done:
+#                it gets the QMP socket, root's SSH command and VM_WORK, and
+#                uses the desktop with the VM's tablet and keyboard
 #   OVMF_CODE, OVMF_VARS  firmware, found under /usr/share if unset
 set -euo pipefail
 
@@ -80,6 +83,12 @@ qemu=""
 ssh_ready=0
 ssh_opts=()
 accel=()
+# A pointer and keys for VM_DESKTOP_TEST, and a socket to work them with.
+desktop=()
+if [[ -n "${VM_DESKTOP_TEST:-}" ]]; then
+    desktop=(-device virtio-vga -device virtio-tablet-pci -device virtio-keyboard-pci
+        -vga none -qmp "unix:${work}/qmp,server=on,wait=off")
+fi
 
 # The commands are meant to expand on the guest.
 # shellcheck disable=SC2029
@@ -206,6 +215,7 @@ start_vm() {
         -netdev "user,id=net0,hostfwd=tcp:127.0.0.1:${port}-:22" \
         -device virtio-net-pci,netdev=net0 -device virtio-rng-pci \
         -display none -monitor none -serial "file:${logs}/serial.log" \
+        "${desktop[@]}" \
         -no-reboot &
     qemu=$!
 
@@ -480,6 +490,9 @@ boot_and_check() {
     start_vm
     check_booted installed "${target}"
     check_user
+    if [[ -n "${VM_DESKTOP_TEST:-}" ]]; then
+        python3 "${VM_DESKTOP_TEST}" "${work}/qmp" "${logs}" ssh "${ssh_opts[@]}" root@127.0.0.1
+    fi
     if [[ -n "${VM_SWITCH_TO:-}" ]]; then
         switch_and_rollback
     fi

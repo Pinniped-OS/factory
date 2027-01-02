@@ -99,6 +99,18 @@ form_factors = ["phone", "tablet"]
 packages = true
 experimental = true
 
+# Nanophoca is built and booted in CI on every change, and not published:
+# a new public image waits for a maintainer's yes (factory#442). To publish it,
+# remove publish = false.
+[images.nanophoca]
+pretty_name = "Nanophoca"
+description = "Pinniped OS with NugDesk, a classic Mac style desktop, for desktops and laptops"
+form_factors = ["desktop"]
+# NugDesk is Pinniped-OS/packages' RPM (docs/packages.md).
+packages = true
+publish = false
+experimental = true
+
 # Debian, the second base (factory#147). An entry with base = "debian" takes
 # its base settings from here and never from [defaults]: release word, pinned
 # digest, arches and Containerfile (debian/Containerfile). Tags carry the

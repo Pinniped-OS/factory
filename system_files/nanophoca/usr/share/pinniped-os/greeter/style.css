@@ -1,0 +1,45 @@
+/* The login screen, in NugDesk's looks: its gray desktop, a white box with a
+ * black line round it, square corners. */
+window {
+    background-color: #888888;
+    color: #000000;
+}
+box#body {
+    background-color: #ffffff;
+    border: 1px solid #000000;
+    box-shadow: 2px 2px 0 #000000;
+    padding: 28px;
+}
+#clock {
+    color: #000000;
+    font-size: 28px;
+}
+label {
+    color: #000000;
+}
+entry {
+    background-color: #ffffff;
+    background-image: none;
+    border: 1px solid #000000;
+    border-radius: 0;
+    box-shadow: none;
+    color: #000000;
+    caret-color: #000000;
+}
+button,
+combobox button {
+    background-color: #ffffff;
+    background-image: none;
+    border: 1px solid #000000;
+    border-radius: 6px;
+    box-shadow: none;
+    color: #000000;
+    text-shadow: none;
+}
+button.suggested-action {
+    border-width: 3px;
+}
+button:active {
+    background-color: #000000;
+    color: #ffffff;
+}
