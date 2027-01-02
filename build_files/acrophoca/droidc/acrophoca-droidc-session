@@ -1,0 +1,10 @@
+#!/usr/bin/bash
+# acrophoca-droidc-session WIDTH HEIGHT SCALE: Acrophoca in Selkie's window.
+# startxfce4 sets up labwc's settings as on a computer. Its compositor command
+# is the one it would use itself, with droidc-nested-start ahead of
+# xfce4-session. (It splits the command at spaces.)
+set -euo pipefail
+labwc="${XDG_CONFIG_HOME:-${HOME}/.config}/xfce4/labwc"
+here=/usr/libexec/pinniped-os
+exec "${here}/droidc-nested-session" "$1" "$2" "$3" startxfce4 --wayland \
+    labwc --config-dir "${labwc}" --config "${labwc}/rc.xml" --session "${here}/acrophoca-droidc-start"

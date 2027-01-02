@@ -162,6 +162,8 @@ elif rpm -q luna-surfacemanager >/dev/null 2>&1; then
     # The databases run as the guest's user, which owns /etc too (db8 -2).
     grep -q geteuid /usr/lib64/libmojodb.so.3 \
         || fail "db8 only trusts root's system files, so SettingsService can't load its defaults"
+elif [[ -f "${CTX}/build_files/${IMAGE_NAME}/droidc/checks.sh" ]]; then
+    bash "${CTX}/build_files/${IMAGE_NAME}/droidc/checks.sh"
 fi
 
 # Read the effective defaults without a user database or a session bus.

@@ -276,6 +276,28 @@ experimental = true
 
 # The session is the webOS services and the shell as user units, the shell's
 # compositor a window in Selkie's (docs/droidc.md).
+# The retro seals on tablets. Like their generic images, not published until
+# there is a yes for each one (#445).
+[images.acrophoca-droidc]
+repo = "acrophoca"
+platform = "droidc"
+pretty_name = "Acrophoca"
+description = "Pinniped OS Acrophoca (a mid-90s style desktop) tuned for droidc and Selkie on Android tablets and desktop windows"
+session = "wayland"
+arches = ["aarch64", "x86_64"]
+publish = false
+experimental = true
+
+[images.enaliarctos-droidc]
+repo = "enaliarctos"
+platform = "droidc"
+pretty_name = "Enaliarctos"
+description = "Pinniped OS Enaliarctos (a late-80s workstation style desktop) tuned for droidc and Selkie on Android tablets and desktop windows"
+session = "wayland"
+arches = ["aarch64", "x86_64"]
+publish = false
+experimental = true
+
 [images.caspian-droidc]
 repo = "caspian"
 platform = "droidc"

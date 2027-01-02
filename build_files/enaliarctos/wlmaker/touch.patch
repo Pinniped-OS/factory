@@ -1,0 +1,536 @@
+diff --git a/src/input/cursor.c b/src/input/cursor.c
+index 7d194b0..a9d8e0c 100644
+--- a/src/input/cursor.c
++++ b/src/input/cursor.c
+@@ -35,6 +35,7 @@
+ #include <wlr/types/wlr_input_device.h>
+ #include <wlr/types/wlr_keyboard.h>
+ #include <wlr/types/wlr_seat.h>
++#include <wlr/types/wlr_touch.h>
+ #include <wlr/types/wlr_xcursor_manager.h>
+ #undef WLR_USE_UNSTABLE
+ 
+@@ -43,6 +44,23 @@
+ 
+ /* == Declarations ========================================================= */
+ 
++/** How long a finger must rest to click the right button, in milliseconds. */
++#define _WLMIM_TOUCH_HOLD_MSEC 600
++/** How far a finger may stray and still tap or hold, in layout pixels. */
++#define _WLMIM_TOUCH_SLOP 10.0
++
++/** What the fingers on a touch screen are doing. */
++typedef enum {
++    /** None is down, or what they did is over and they have yet to lift. */
++    WLMIM_TOUCH_IDLE,
++    /** One is down. Could become a tap, a drag, a right click or a scroll. */
++    WLMIM_TOUCH_PENDING,
++    /** One moves, with the left button down. */
++    WLMIM_TOUCH_DRAG,
++    /** Two are down, and scroll. */
++    WLMIM_TOUCH_SCROLL
++} wlmim_touch_mode_t;
++
+ /** State and tools for handling wlmaker cursors. */
+ struct _wlmim_cursor_t {
+     /** Points to a `wlr_cursor`. */
+@@ -78,6 +96,29 @@ struct _wlmim_cursor_t {
+ 
+     /** Whether the current left-button press emulates a right button. */
+     bool                      left_button_emulates_right;
++
++    /** Listener for the `touch_down` event of `wlr_cursor`. */
++    struct wl_listener        touch_down_listener;
++    /** Listener for the `touch_up` event of `wlr_cursor`. */
++    struct wl_listener        touch_up_listener;
++    /** Listener for the `touch_motion` event of `wlr_cursor`. */
++    struct wl_listener        touch_motion_listener;
++    /** Listener for the `touch_cancel` event of `wlr_cursor`. */
++    struct wl_listener        touch_cancel_listener;
++    /** Listener for the `touch_frame` event of `wlr_cursor`. */
++    struct wl_listener        touch_frame_listener;
++    /** Fires when a finger has rested long enough. */
++    struct wl_event_source    *touch_timer_ptr;
++    /** What the fingers are doing. */
++    wlmim_touch_mode_t        touch_mode;
++    /** Number of fingers that are down. */
++    int                       touch_points;
++    /** Identifies the finger that moves the pointer. */
++    int32_t                   touch_id;
++    /** Where that finger went down, or last scrolled. In layout pixels. */
++    double                    touch_x, touch_y;
++    /** Time of that finger's latest event. */
++    uint32_t                  touch_msec;
+ };
+ 
+ static void _wlmim_cursor_handle_motion(
+@@ -96,6 +137,23 @@ static void _wlmim_cursor_handle_frame(
+     struct wl_listener *listener_ptr,
+     void *data_ptr);
+ 
++static void _wlmim_cursor_handle_touch_down(
++    struct wl_listener *listener_ptr,
++    void *data_ptr);
++static void _wlmim_cursor_handle_touch_up(
++    struct wl_listener *listener_ptr,
++    void *data_ptr);
++static void _wlmim_cursor_handle_touch_motion(
++    struct wl_listener *listener_ptr,
++    void *data_ptr);
++static void _wlmim_cursor_handle_touch_cancel(
++    struct wl_listener *listener_ptr,
++    void *data_ptr);
++static void _wlmim_cursor_handle_touch_frame(
++    struct wl_listener *listener_ptr,
++    void *data_ptr);
++static int _wlmim_cursor_handle_touch_timer(void *data_ptr);
++
+ static void _wlmim_cursor_handle_seat_request_set_cursor(
+     struct wl_listener *listener_ptr,
+     void *data_ptr);
+@@ -211,6 +269,31 @@ wlmim_cursor_t *wlmim_cursor_create(
+         &cursor_ptr->wlr_cursor_ptr->events.frame,
+         &cursor_ptr->frame_listener,
+         _wlmim_cursor_handle_frame);
++    wlmtk_util_connect_listener_signal(
++        &cursor_ptr->wlr_cursor_ptr->events.touch_down,
++        &cursor_ptr->touch_down_listener,
++        _wlmim_cursor_handle_touch_down);
++    wlmtk_util_connect_listener_signal(
++        &cursor_ptr->wlr_cursor_ptr->events.touch_up,
++        &cursor_ptr->touch_up_listener,
++        _wlmim_cursor_handle_touch_up);
++    wlmtk_util_connect_listener_signal(
++        &cursor_ptr->wlr_cursor_ptr->events.touch_motion,
++        &cursor_ptr->touch_motion_listener,
++        _wlmim_cursor_handle_touch_motion);
++    wlmtk_util_connect_listener_signal(
++        &cursor_ptr->wlr_cursor_ptr->events.touch_cancel,
++        &cursor_ptr->touch_cancel_listener,
++        _wlmim_cursor_handle_touch_cancel);
++    wlmtk_util_connect_listener_signal(
++        &cursor_ptr->wlr_cursor_ptr->events.touch_frame,
++        &cursor_ptr->touch_frame_listener,
++        _wlmim_cursor_handle_touch_frame);
++    // Without the timer, holding a finger does nothing. The rest still works.
++    cursor_ptr->touch_timer_ptr = wl_event_loop_add_timer(
++        wl_display_get_event_loop(cursor_ptr->wlr_seat_ptr->display),
++        _wlmim_cursor_handle_touch_timer,
++        cursor_ptr);
+ 
+     wlmtk_util_connect_listener_signal(
+         &cursor_ptr->wlr_seat_ptr->events.request_set_cursor,
+@@ -225,7 +308,16 @@ void wlmim_cursor_destroy(wlmim_cursor_t *cursor_ptr)
+ {
+     wlmtk_util_disconnect_listener(
+         &cursor_ptr->seat_request_set_cursor_listener);
++    if (NULL != cursor_ptr->touch_timer_ptr) {
++        wl_event_source_remove(cursor_ptr->touch_timer_ptr);
++        cursor_ptr->touch_timer_ptr = NULL;
++    }
+     if (NULL != cursor_ptr->wlr_cursor_ptr) {
++        wlmtk_util_disconnect_listener(&cursor_ptr->touch_frame_listener);
++        wlmtk_util_disconnect_listener(&cursor_ptr->touch_cancel_listener);
++        wlmtk_util_disconnect_listener(&cursor_ptr->touch_motion_listener);
++        wlmtk_util_disconnect_listener(&cursor_ptr->touch_up_listener);
++        wlmtk_util_disconnect_listener(&cursor_ptr->touch_down_listener);
+         wlmtk_util_disconnect_listener(&cursor_ptr->frame_listener);
+         wlmtk_util_disconnect_listener(&cursor_ptr->axis_listener);
+         wlmtk_util_disconnect_listener(&cursor_ptr->button_listener);
+@@ -294,6 +386,12 @@ struct wlr_cursor *wlmim_cursor_wlr_cursor(wlmim_cursor_t *cursor_ptr)
+     return cursor_ptr->wlr_cursor_ptr;
+ }
+ 
++/* ------------------------------------------------------------------------- */
++bool wlmim_cursor_touching(wlmim_cursor_t *cursor_ptr)
++{
++    return 0 < cursor_ptr->touch_points;
++}
++
+ /* ------------------------------------------------------------------------- */
+ void wlmim_cursor_attach_input_device(
+     wlmim_cursor_t *cursor_ptr,
+@@ -457,6 +555,270 @@ void _wlmim_cursor_handle_frame(
+     wlr_seat_pointer_notify_frame(cursor_ptr->wlr_seat_ptr);
+ }
+ 
++/* ------------------------------------------------------------------------- */
++/** Arms the timer for a finger that rests; 0 disarms it. */
++static void _wlmim_cursor_touch_arm(wlmim_cursor_t *cursor_ptr, int msec)
++{
++    if (NULL != cursor_ptr->touch_timer_ptr) {
++        wl_event_source_timer_update(cursor_ptr->touch_timer_ptr, msec);
++    }
++}
++
++/* ------------------------------------------------------------------------- */
++/** Moves the pointer to where a finger is. */
++static void _wlmim_cursor_touch_move(
++    wlmim_cursor_t *cursor_ptr,
++    double x,
++    double y)
++{
++    wlr_cursor_warp_closest(cursor_ptr->wlr_cursor_ptr, NULL, x, y);
++    _wlmim_cursor_process_motion(cursor_ptr, cursor_ptr->touch_msec);
++}
++
++/* ------------------------------------------------------------------------- */
++/** Presses or releases a button where the pointer is, as a mouse would. */
++static void _wlmim_cursor_touch_button(
++    wlmim_cursor_t *cursor_ptr,
++    uint32_t button,
++    enum wl_pointer_button_state state)
++{
++    struct wlr_pointer_button_event event = {
++        .time_msec = cursor_ptr->touch_msec,
++        .button = button,
++        .state = state
++    };
++    struct wlr_keyboard *wlr_keyboard_ptr = wlr_seat_get_keyboard(
++        cursor_ptr->wlr_seat_ptr);
++    wlmtk_root_pointer_button(
++        cursor_ptr->root_ptr,
++        &event,
++        NULL != wlr_keyboard_ptr ?
++        wlr_keyboard_get_modifiers(wlr_keyboard_ptr) : 0);
++    wlr_seat_pointer_notify_frame(cursor_ptr->wlr_seat_ptr);
++}
++
++/* ------------------------------------------------------------------------- */
++/** Scrolls by a distance, as a finger on a touchpad would. */
++static void _wlmim_cursor_touch_scroll(
++    wlmim_cursor_t *cursor_ptr,
++    enum wl_pointer_axis orientation,
++    double delta)
++{
++    struct wlr_pointer_axis_event event = {
++        .time_msec = cursor_ptr->touch_msec,
++        .source = WL_POINTER_AXIS_SOURCE_FINGER,
++        .orientation = orientation,
++        .relative_direction = WL_POINTER_AXIS_RELATIVE_DIRECTION_IDENTICAL,
++        .delta = delta
++    };
++    wlmtk_root_pointer_axis(cursor_ptr->root_ptr, &event);
++}
++
++/* ------------------------------------------------------------------------- */
++/** Ends what the fingers do: Releases the button that is down, if any. */
++static void _wlmim_cursor_touch_end(wlmim_cursor_t *cursor_ptr)
++{
++    _wlmim_cursor_touch_arm(cursor_ptr, 0);
++    wlmim_touch_mode_t mode = cursor_ptr->touch_mode;
++    cursor_ptr->touch_mode = WLMIM_TOUCH_IDLE;
++    switch (mode) {
++    case WLMIM_TOUCH_DRAG:
++        _wlmim_cursor_touch_button(
++            cursor_ptr, BTN_LEFT, WL_POINTER_BUTTON_STATE_RELEASED);
++        break;
++    case WLMIM_TOUCH_SCROLL:
++        // A delta of zero: The fingers stopped.
++        _wlmim_cursor_touch_scroll(
++            cursor_ptr, WL_POINTER_AXIS_VERTICAL_SCROLL, 0);
++        _wlmim_cursor_touch_scroll(
++            cursor_ptr, WL_POINTER_AXIS_HORIZONTAL_SCROLL, 0);
++        wlr_seat_pointer_notify_frame(cursor_ptr->wlr_seat_ptr);
++        break;
++    default:
++        break;
++    }
++}
++
++/* ------------------------------------------------------------------------- */
++/**
++ * Handler for the `touch_down` event of `wlr_cursor`.
++ *
++ * Fingers stand in for a mouse: A tap is a click, a moving finger drags, one
++ * that rests clicks the right button, and two scroll.
++ *
++ * @param listener_ptr
++ * @param data_ptr Points to a `wlr_touch_down_event`.
++ */
++void _wlmim_cursor_handle_touch_down(
++    struct wl_listener *listener_ptr,
++    void *data_ptr)
++{
++    wlmim_cursor_t *cursor_ptr = BS_CONTAINER_OF(
++        listener_ptr, wlmim_cursor_t, touch_down_listener);
++    struct wlr_touch_down_event *event_ptr = data_ptr;
++
++    wlmim_report_activity(cursor_ptr->input_manager_ptr);
++    cursor_ptr->touch_msec = event_ptr->time_msec;
++    ++cursor_ptr->touch_points;
++
++    if (1 == cursor_ptr->touch_points) {
++        cursor_ptr->touch_id = event_ptr->touch_id;
++        wlr_cursor_absolute_to_layout_coords(
++            cursor_ptr->wlr_cursor_ptr, &event_ptr->touch->base,
++            event_ptr->x, event_ptr->y,
++            &cursor_ptr->touch_x, &cursor_ptr->touch_y);
++        cursor_ptr->touch_mode = WLMIM_TOUCH_PENDING;
++        _wlmim_cursor_touch_move(
++            cursor_ptr, cursor_ptr->touch_x, cursor_ptr->touch_y);
++        wlr_seat_pointer_notify_frame(cursor_ptr->wlr_seat_ptr);
++        _wlmim_cursor_touch_arm(cursor_ptr, _WLMIM_TOUCH_HOLD_MSEC);
++    } else if (2 == cursor_ptr->touch_points &&
++               WLMIM_TOUCH_PENDING == cursor_ptr->touch_mode) {
++        _wlmim_cursor_touch_arm(cursor_ptr, 0);
++        cursor_ptr->touch_mode = WLMIM_TOUCH_SCROLL;
++    }
++}
++
++/* ------------------------------------------------------------------------- */
++/**
++ * Handler for the `touch_up` event of `wlr_cursor`.
++ *
++ * @param listener_ptr
++ * @param data_ptr Points to a `wlr_touch_up_event`.
++ */
++void _wlmim_cursor_handle_touch_up(
++    struct wl_listener *listener_ptr,
++    void *data_ptr)
++{
++    wlmim_cursor_t *cursor_ptr = BS_CONTAINER_OF(
++        listener_ptr, wlmim_cursor_t, touch_up_listener);
++    struct wlr_touch_up_event *event_ptr = data_ptr;
++
++    wlmim_report_activity(cursor_ptr->input_manager_ptr);
++    cursor_ptr->touch_msec = event_ptr->time_msec;
++
++    if (WLMIM_TOUCH_PENDING == cursor_ptr->touch_mode) {
++        // Neither moved nor rested: A tap.
++        _wlmim_cursor_touch_button(
++            cursor_ptr, BTN_LEFT, WL_POINTER_BUTTON_STATE_PRESSED);
++        cursor_ptr->touch_mode = WLMIM_TOUCH_DRAG;
++    }
++    if (event_ptr->touch_id == cursor_ptr->touch_id ||
++        WLMIM_TOUCH_SCROLL == cursor_ptr->touch_mode ||
++        1 >= cursor_ptr->touch_points) {
++        _wlmim_cursor_touch_end(cursor_ptr);
++    }
++    if (0 < cursor_ptr->touch_points) --cursor_ptr->touch_points;
++}
++
++/* ------------------------------------------------------------------------- */
++/**
++ * Handler for the `touch_motion` event of `wlr_cursor`.
++ *
++ * @param listener_ptr
++ * @param data_ptr Points to a `wlr_touch_motion_event`.
++ */
++void _wlmim_cursor_handle_touch_motion(
++    struct wl_listener *listener_ptr,
++    void *data_ptr)
++{
++    wlmim_cursor_t *cursor_ptr = BS_CONTAINER_OF(
++        listener_ptr, wlmim_cursor_t, touch_motion_listener);
++    struct wlr_touch_motion_event *event_ptr = data_ptr;
++
++    wlmim_report_activity(cursor_ptr->input_manager_ptr);
++    if (event_ptr->touch_id != cursor_ptr->touch_id) return;
++    cursor_ptr->touch_msec = event_ptr->time_msec;
++
++    double x, y;
++    wlr_cursor_absolute_to_layout_coords(
++        cursor_ptr->wlr_cursor_ptr, &event_ptr->touch->base,
++        event_ptr->x, event_ptr->y, &x, &y);
++    double dx = x - cursor_ptr->touch_x;
++    double dy = y - cursor_ptr->touch_y;
++
++    switch (cursor_ptr->touch_mode) {
++    case WLMIM_TOUCH_PENDING:
++        if (dx * dx + dy * dy <
++            _WLMIM_TOUCH_SLOP * _WLMIM_TOUCH_SLOP) break;
++        // The button goes down where the finger did, then moves with it.
++        _wlmim_cursor_touch_arm(cursor_ptr, 0);
++        cursor_ptr->touch_mode = WLMIM_TOUCH_DRAG;
++        _wlmim_cursor_touch_button(
++            cursor_ptr, BTN_LEFT, WL_POINTER_BUTTON_STATE_PRESSED);
++        _wlmim_cursor_touch_move(cursor_ptr, x, y);
++        break;
++
++    case WLMIM_TOUCH_DRAG:
++        _wlmim_cursor_touch_move(cursor_ptr, x, y);
++        break;
++
++    case WLMIM_TOUCH_SCROLL:
++        // What is under the fingers moves with them.
++        if (0 != dy) _wlmim_cursor_touch_scroll(
++            cursor_ptr, WL_POINTER_AXIS_VERTICAL_SCROLL, -dy);
++        if (0 != dx) _wlmim_cursor_touch_scroll(
++            cursor_ptr, WL_POINTER_AXIS_HORIZONTAL_SCROLL, -dx);
++        cursor_ptr->touch_x = x;
++        cursor_ptr->touch_y = y;
++        break;
++
++    default:
++        break;
++    }
++}
++
++/* ------------------------------------------------------------------------- */
++/**
++ * Handler for the `touch_cancel` event of `wlr_cursor`.
++ *
++ * @param listener_ptr
++ * @param data_ptr Points to a `wlr_touch_cancel_event`.
++ */
++void _wlmim_cursor_handle_touch_cancel(
++    struct wl_listener *listener_ptr,
++    __UNUSED__ void *data_ptr)
++{
++    wlmim_cursor_t *cursor_ptr = BS_CONTAINER_OF(
++        listener_ptr, wlmim_cursor_t, touch_cancel_listener);
++
++    if (0 < cursor_ptr->touch_points) --cursor_ptr->touch_points;
++    _wlmim_cursor_touch_end(cursor_ptr);
++}
++
++/* ------------------------------------------------------------------------- */
++/**
++ * Handler for the `touch_frame` event of `wlr_cursor`.
++ *
++ * @param listener_ptr
++ * @param data_ptr
++ */
++void _wlmim_cursor_handle_touch_frame(
++    struct wl_listener *listener_ptr,
++    __UNUSED__ void *data_ptr)
++{
++    wlmim_cursor_t *cursor_ptr = BS_CONTAINER_OF(
++        listener_ptr, wlmim_cursor_t, touch_frame_listener);
++    wlr_seat_pointer_notify_frame(cursor_ptr->wlr_seat_ptr);
++}
++
++/* ------------------------------------------------------------------------- */
++/** A finger rested: The right button, which opens menus. */
++int _wlmim_cursor_handle_touch_timer(void *data_ptr)
++{
++    wlmim_cursor_t *cursor_ptr = data_ptr;
++    if (WLMIM_TOUCH_PENDING != cursor_ptr->touch_mode) return 0;
++
++    cursor_ptr->touch_msec += _WLMIM_TOUCH_HOLD_MSEC;
++    cursor_ptr->touch_mode = WLMIM_TOUCH_IDLE;
++    // A full click: A menu that opens stays, for a tap on one of its items.
++    _wlmim_cursor_touch_button(
++        cursor_ptr, BTN_RIGHT, WL_POINTER_BUTTON_STATE_PRESSED);
++    _wlmim_cursor_touch_button(
++        cursor_ptr, BTN_RIGHT, WL_POINTER_BUTTON_STATE_RELEASED);
++    return 0;
++}
++
+ /* ------------------------------------------------------------------------- */
+ /**
+  * Handler for the `request_set_cursor` event of `wlr_seat`.
+diff --git a/src/input/cursor.h b/src/input/cursor.h
+index e11e569..eabf0b1 100644
+--- a/src/input/cursor.h
++++ b/src/input/cursor.h
+@@ -101,6 +101,13 @@ bool wlmim_cursor_set_style(
+ /** @return @ref wlmim_cursor_t::wlr_cursor_ptr. */
+ struct wlr_cursor *wlmim_cursor_wlr_cursor(wlmim_cursor_t *cursor_ptr);
+ 
++/**
++ * @return Whether a finger on a touch screen is what moves the pointer now.
++ *
++ * @param cursor_ptr
++ */
++bool wlmim_cursor_touching(wlmim_cursor_t *cursor_ptr);
++
+ /**
+  * Attaches the input device. May be a pointer, touch or tablet_tool device.
+  *
+diff --git a/src/input/manager.c b/src/input/manager.c
+index 2df9fc8..d1518a8 100644
+--- a/src/input/manager.c
++++ b/src/input/manager.c
+@@ -254,6 +254,13 @@ struct wlr_cursor *wlmim_wlr_cursor(wlmim_t *input_manager_ptr)
+     return wlmim_cursor_wlr_cursor(input_manager_ptr->cursor_ptr);
+ }
+ 
++/* ------------------------------------------------------------------------- */
++bool wlmim_touching(wlmim_t *input_manager_ptr)
++{
++    return NULL != input_manager_ptr->cursor_ptr &&
++        wlmim_cursor_touching(input_manager_ptr->cursor_ptr);
++}
++
+ /* ------------------------------------------------------------------------- */
+ void wlmim_report_activity(wlmim_t *input_manager_ptr)
+ {
+@@ -370,6 +377,13 @@ void _wlmim_handle_new_input_device(
+         break;
+ 
+     case WLR_INPUT_DEVICE_TOUCH:
++        // The cursor makes a mouse of it, so that clients need nothing else.
++        // wlroots detaches the device by itself when it goes away.
++        if (NULL != input_manager_ptr->cursor_ptr) {
++            wlmim_cursor_attach_input_device(
++                input_manager_ptr->cursor_ptr,
++                wlr_input_device_ptr);
++        }
+         break;
+ 
+     case WLR_INPUT_DEVICE_TABLET_PAD:
+diff --git a/src/input/manager.h b/src/input/manager.h
+index 59598cd..e1a92d1 100644
+--- a/src/input/manager.h
++++ b/src/input/manager.h
+@@ -151,6 +151,9 @@ bool wlmim_set_style(
+ /** @return Pointer to struct wlr_cursor of @ref wlmim_t::cursor_ptr. */
+ struct wlr_cursor *wlmim_wlr_cursor(wlmim_t *input_manager_ptr);
+ 
++/** @return See @ref wlmim_cursor_touching. */
++bool wlmim_touching(wlmim_t *input_manager_ptr);
++
+ /**
+  * Reports input activity. Used to reset idle timers.
+  *
+diff --git a/src/server.c b/src/server.c
+index 501c70c..483d535 100644
+--- a/src/server.c
++++ b/src/server.c
+@@ -471,7 +471,10 @@ struct wlr_output *wlmaker_server_get_output_at_cursor(
+ /* == Local (static) methods =============================================== */
+ 
+ /* ------------------------------------------------------------------------- */
+-/** Handles unclaimed button events: Right 'down' opens root menu. */
++/**
++ * Handles unclaimed button events: Right 'down' opens the root menu, and a tap
++ * beside it closes it.
++ */
+ void _wlmaker_server_unclaimed_button_event_handler(
+     struct wl_listener *listener_ptr,
+     void *data_ptr)
+@@ -479,6 +482,7 @@ void _wlmaker_server_unclaimed_button_event_handler(
+     wlmaker_server_t *server_ptr = BS_CONTAINER_OF(
+         listener_ptr, wlmaker_server_t, unclaimed_button_event_listener);
+     wlmtk_button_event_t *button_event_ptr = data_ptr;
++    bool touching = wlmim_touching(server_ptr->input_manager_ptr);
+ 
+     if (BTN_RIGHT == button_event_ptr->button &&
+         WLMTK_BUTTON_DOWN == button_event_ptr->type &&
+@@ -497,12 +501,23 @@ void _wlmaker_server_unclaimed_button_event_handler(
+         wlmtk_workspace_confine_within(
+             wlmtk_root_get_current_workspace(server_ptr->root_ptr),
+             wlmaker_root_menu_window(server_ptr->root_menu_ptr));
++        // A mouse chooses by letting go of the button over an item. A finger
++        // lifts and then taps one, so there the menu has to stay.
+         wlmtk_menu_set_mode(
+             wlmaker_root_menu_menu(server_ptr->root_menu_ptr),
+-            WLMTK_MENU_MODE_RIGHTCLICK);
++            touching ? WLMTK_MENU_MODE_NORMAL : WLMTK_MENU_MODE_RIGHTCLICK);
+         wlmtk_menu_set_open(
+             wlmaker_root_menu_menu(server_ptr->root_menu_ptr),
+             true);
++    } else if (touching &&
++               BTN_LEFT == button_event_ptr->button &&
++               WLMTK_BUTTON_DOWN == button_event_ptr->type &&
++               NULL != server_ptr->root_menu_ptr &&
++               wlmtk_menu_is_open(
++                   wlmaker_root_menu_menu(server_ptr->root_menu_ptr))) {
++        // And a tap beside it puts it away.
++        wlmtk_window_request_close(
++            wlmaker_root_menu_window(server_ptr->root_menu_ptr));
+     }
+ }
+ 

@@ -1,0 +1,12 @@
+#!/usr/bin/bash
+# droidc-nested-session WIDTH HEIGHT SCALE COMMAND [ARG]...: start a wlroots
+# desktop in Selkie's window. Selkie's compositor gives a tablet's session real
+# pixels and no scale, so droidc passes Android's along ({scale}), and
+# droidc-nested-start sets it once the desktop's compositor is up.
+set -euo pipefail
+export PINNIPED_DROIDC_WIDTH=$1 PINNIPED_DROIDC_HEIGHT=$2 PINNIPED_DROIDC_SCALE=$3
+shift 3
+# In Selkie's window, whatever else the desktop's own start script would pick,
+# and with no GPU.
+export WLR_BACKENDS=wayland WLR_RENDERER_ALLOW_SOFTWARE=1
+exec "$@"

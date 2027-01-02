@@ -231,8 +231,11 @@ if [[ "${IMAGE_NAME}" == acrophoca ]]; then
     for program in startxfce4 xfce4-panel xfdesktop; do
         command -v "${program}" > /dev/null || fail "${program} is missing"
     done
-    grep -q 'name="LockCommand" type="string" value="gtklock --daemonize"' \
-        /etc/xdg/xfce4/xfconf/xfce-perchannel-xml/xfce4-session.xml || fail "Xfce's lock command isn't gtklock"
+    # Under droidc Android locks the screen (build_files/acrophoca/droidc).
+    lock="gtklock --daemonize"
+    [[ "${IMAGE_PLATFORM:-}" != droidc ]] || lock=/usr/bin/true
+    grep -q "name=\"LockCommand\" type=\"string\" value=\"${lock}\"" \
+        /etc/xdg/xfce4/xfconf/xfce-perchannel-xml/xfce4-session.xml || fail "Xfce's lock command isn't ${lock}"
     # Without it, xfdesktop has no Wayland support and exits at once.
     rpm -q --requires xfdesktop | grep -q '^libgtk-layer-shell\.so' || fail "xfdesktop isn't built for Wayland"
 fi

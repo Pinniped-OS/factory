@@ -23,6 +23,10 @@
 # - Leopard's gamescope nests the same way with `--backend wayland`, drawing on
 #   lavapipe through the same stand-in. Its GNOME (there for GDM) gets no keys:
 #   the image is for game mode. vkcube is what the gate draws with.
+# - The others bring their own build_files/<image>/droidc/install.sh. Acrophoca
+#   (Xfce on labwc) and Enaliarctos (wlmaker) are wlroots desktops, which nest
+#   when they see WAYLAND_DISPLAY: droidc-nested-session starts them, with
+#   Android's scale.
 set -euo pipefail
 
 sessions=/usr/share/wayland-sessions
@@ -115,8 +119,8 @@ X-Droidc-FormFactors=${form_factors}
 KEYS
     echo "Plasma session for droidc:"
     cat "${entry}"
-elif [[ "${IMAGE_NAME}" == caspian ]]; then
-    bash "${CTX}/build_files/caspian/droidc/install.sh"
+elif [[ -f "${CTX}/build_files/${IMAGE_NAME}/droidc/install.sh" ]]; then
+    bash "${CTX}/build_files/${IMAGE_NAME}/droidc/install.sh"
 else
     echo "No graphical session in this image"
 fi

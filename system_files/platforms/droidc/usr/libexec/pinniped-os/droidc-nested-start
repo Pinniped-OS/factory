@@ -1,0 +1,27 @@
+#!/usr/bin/bash
+# droidc-nested-start [COMMAND [ARG]...]: the first program of a wlroots
+# desktop that droidc-nested-session started. Nothing here stops the desktop.
+#
+# - Programs that D-Bus starts (notifications, portals) have to find this
+#   desktop's compositor. They'd get Selkie's, which shows one window at a time,
+#   and theirs would cover the desktop.
+# - The output's scale is Android's, to the nearest half, and smaller where that
+#   would leave these desktops less room than they're made for: 960x600.
+set -uo pipefail
+
+dbus-update-activation-environment --systemd WAYLAND_DISPLAY DISPLAY XDG_CURRENT_DESKTOP \
+    XDG_SESSION_TYPE XDG_SESSION_DESKTOP XCURSOR_THEME XCURSOR_SIZE > /dev/null 2>&1 \
+    || dbus-update-activation-environment WAYLAND_DISPLAY DISPLAY XDG_CURRENT_DESKTOP XDG_SESSION_TYPE \
+    || echo "droidc-nested-start: programs D-Bus starts won't find this desktop" >&2
+
+scale=$(awk -v w="${PINNIPED_DROIDC_WIDTH:-0}" -v h="${PINNIPED_DROIDC_HEIGHT:-0}" \
+    -v s="${PINNIPED_DROIDC_SCALE:-1}" 'BEGIN {
+    if (w < h) { t = w; w = h; h = t }
+    s = int(s * 2 + 0.5) / 2
+    while (s > 1 && (w / s < 960 || h / s < 600)) s -= 0.5
+    print s < 1 ? 1 : s
+}')
+# WL-1 is the window: wlroots names its first output in another compositor so.
+wlr-randr --output WL-1 --scale "${scale}" || echo "droidc-nested-start: the scale stays 1" >&2
+
+(($# == 0)) || exec "$@"

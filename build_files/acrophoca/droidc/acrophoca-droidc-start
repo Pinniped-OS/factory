@@ -1,0 +1,3 @@
+#!/usr/bin/bash
+# What labwc runs in acrophoca-droidc-session.
+exec /usr/libexec/pinniped-os/droidc-nested-start xfce4-session
