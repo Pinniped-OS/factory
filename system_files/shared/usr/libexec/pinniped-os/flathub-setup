@@ -1,10 +1,34 @@
 #!/usr/bin/env bash
 # Add Flathub as a system remote from the copy the image ships. Safe to
 # run again: --if-not-exists leaves an existing remote alone.
+#
+# flatpak writes the remote first and then asks the server about it, which
+# on a first boot can be before the network is up, and has no time limit of
+# its own. So each try gets one: the remote being there is what counts, and
+# flatpak asks the server again the first time it is used.
 set -euo pipefail
 
-repo=/usr/share/flatpak/remotes.d/flathub.flatpakrepo
+repo="${FLATHUB_REPO:-/usr/share/flatpak/remotes.d/flathub.flatpakrepo}"
+done_file="${FLATHUB_DONE:-/var/lib/pinniped-os/flathub-setup.done}"
+limit="${FLATHUB_TIMEOUT:-120}"
 [[ -r "${repo}" ]] || { echo "no ${repo}" >&2; exit 1; }
-flatpak remote-add --system --if-not-exists flathub "${repo}"
-mkdir -p /var/lib/pinniped-os
-touch /var/lib/pinniped-os/flathub-setup.done
+
+added() {
+    local remotes
+    remotes="$(timeout --kill-after=10 "${limit}" flatpak remotes --system --columns=name)" || return 1
+    grep -qx flathub <<< "${remotes}"
+}
+
+for try in 1 2 3; do
+    status=0
+    timeout --kill-after=10 "${limit}" \
+        flatpak remote-add --system --if-not-exists flathub "${repo}" || status=$?
+    if added; then
+        ((status == 0)) || echo "flatpak remote-add ended with ${status}, but Flathub is there"
+        mkdir -p "${done_file%/*}"
+        touch "${done_file}"
+        exit 0
+    fi
+    echo "Flathub isn't a remote after try ${try} (flatpak remote-add ended with ${status})" >&2
+done
+exit 1
