@@ -24,6 +24,8 @@ reason for everyone else. The policy is in docs/merge-queue.md.
 Usage:
   merge_order.py feed          relabel, rank and set statuses (needs gh)
   merge_order.py merge-group   mark a merge queue commit as in order
+  merge_order.py cancel-dropped
+                               cancel image builds of groups the queue dropped
   merge_order.py plan FILE     print the plan for a JSON snapshot, offline
 """
 
@@ -260,6 +262,23 @@ def plan(prs: list[PR]) -> dict[int, tuple[str, str]]:
     return out
 
 
+# The workflow whose builds are worth cancelling, and the branches the merge
+# queue tests its groups on.
+BUILD_WORKFLOW = "build.yml"
+QUEUE_BRANCH = "gh-readonly-queue/"
+
+
+def unfinished_group_builds(runs: list[dict]) -> list[dict]:
+    """The merge queue's builds that still hold or wait for runners."""
+    return [
+        r for r in runs
+        if r.get("event") == "merge_group"
+        and r.get("path", "").split("@")[0] == f".github/workflows/{BUILD_WORKFLOW}"
+        and (r.get("head_branch") or "").startswith(QUEUE_BRANCH)
+        and r.get("status") != "completed"
+    ]
+
+
 # --- GitHub ------------------------------------------------------------
 
 QUERY = """
@@ -296,6 +315,52 @@ def gh(*args: str, input: str | None = None) -> str:
     return subprocess.run(
         ["gh", *args], input=input, text=True, check=True, stdout=subprocess.PIPE
     ).stdout
+
+
+def gh_status(*args: str) -> int:
+    """Run `gh api` and return the HTTP status, 404 and the like included."""
+    done = subprocess.run(["gh", "api", "--include", *args], text=True,
+                          stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    first = done.stdout.split("\n", 1)[0].split()
+    if len(first) < 2 or not first[0].startswith("HTTP/") or not first[1].isdigit():
+        raise RuntimeError(f"gh api {' '.join(args)}: no answer: {done.stderr.strip()}")
+    return int(first[1])
+
+
+def branch_exists(repo: str, branch: str) -> bool:
+    """Whether the branch exists. Only GitHub's own 404 counts as gone."""
+    status = gh_status(f"repos/{repo}/git/ref/heads/{branch}")
+    if status not in (200, 404):
+        raise RuntimeError(f"Looking up {branch}: HTTP {status}")
+    return status == 200
+
+
+def cancel_dropped(repo: str) -> None:
+    """Cancel image builds of merge groups whose queue branch is gone.
+
+    GitHub deletes a group's branch when it drops or rebuilds the group, but
+    leaves its workflow runs going. The branch is made before its run, so the
+    runs are listed first and each branch is looked up after that: one that's
+    missing by then is gone for good, not still to come.
+    """
+    runs = json.loads(gh(
+        "api", f"repos/{repo}/actions/workflows/{BUILD_WORKFLOW}/runs"
+               "?event=merge_group&per_page=100"))["workflow_runs"]
+    failed = []
+    for run in unfinished_group_builds(runs):
+        what = f"run {run['id']} ({run['head_branch']})"
+        if branch_exists(repo, run["head_branch"]):
+            print(f"{what}: its group is still in the queue")
+            continue
+        status = gh_status("--method", "POST", f"repos/{repo}/actions/runs/{run['id']}/cancel")
+        if status == 202:
+            print(f"{what}: cancelled, its group left the queue")
+        elif status == 409:
+            print(f"{what}: already finished")
+        else:
+            failed.append(f"{what}: HTTP {status}")
+    if failed:
+        raise RuntimeError("Couldn't cancel " + "; ".join(failed))
 
 
 def fetch(repo: str, base: str) -> list[PR]:
@@ -383,6 +448,8 @@ def main() -> int:
         # The queue tests a batch on its own commit, which needs every
         # required check too. The pull requests in it were already let in.
         set_status(repo, os.environ["GITHUB_SHA"], "success", "Let into the merge queue")
+    elif cmd == "cancel-dropped":
+        cancel_dropped(repo)
     elif cmd == "plan" and len(sys.argv) == 3:
         with open(sys.argv[2]) as f:
             prs = [PR(**p) for p in json.load(f)]
