@@ -253,3 +253,12 @@ package list (`packages.txt`, with each package's signing key in
 
 New variants take the name of another pinniped species. Pick one that hints
 at what the variant is for, and add it to this table in the same change.
+
+Which family the name comes from says what the variant is built on:
+
+- **True seals** (Monk, Harbor, Ringed and the rest) name variants with a
+  Linux userspace.
+- **Sea lions** name variants built on Android, one per form factor. None
+  exists yet. The first proposed is Steller, AOSP's phone and tablet UI; see
+  [android-seal.md](android-seal.md). Still free: California, Galápagos,
+  Australian, Hooker's, South American.

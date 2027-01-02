@@ -1,0 +1,11 @@
+# The Android spike's device file contexts on the Cuttlefish payload,
+# installed as /odm/etc/selinux/odm_file_contexts.
+
+# The file that stands in for the misc partition (initramfs/init).
+/dev/block/loop0    u:object_r:misc_block_device:s0
+
+# The buffer allocator and every process that maps a buffer open the card,
+# because mainline keeps them off the render node (build-linux.sh). Android
+# labels the card for the display stack alone and the render node for
+# everyone who draws; here the card has to be the latter.
+/dev/dri/card0      u:object_r:gpu_device:s0

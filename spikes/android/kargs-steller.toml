@@ -1,0 +1,18 @@
+# Kernel arguments for Steller, Pinniped-OS/aosp's own product.
+# build-linux.sh adds the SELinux ones in a second file, and a build's or a
+# platform's own in a third (EXTRA_KARGS).
+#
+# A platform adds its Vulkan driver, by Mesa's name for it:
+#   androidboot.hardware.vulkan=<intel|radeon|freedreno|broadcom|panfrost>
+# Without one there is no Vulkan and Android renders with GLES.
+#
+# The kernel logs to the screen and to the first serial port. The serial
+# port is named last, so where there is one it is also where a userdebug
+# build's console shell is; without one, that is the screen.
+kargs = [
+    "console=tty0",
+    "console=ttyS0,115200n8",
+    "printk.devkmsg=on",
+    "androidboot.hardware=steller",
+    "androidboot.serialno=STELLER0000",
+]

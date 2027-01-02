@@ -1,0 +1,84 @@
+; What Android's policy needs added to enforce on a bootc composefs root.
+; Compiled into the image's policy by build-linux.sh.
+
+; --- composefs is overlayfs ---------------------------------------------------
+; Mainline overlayfs opens, maps and executes every lower file a second time
+; with the credentials of whoever made the mount, and SELinux checks that
+; access too. Here the mount is made in the initramfs, which runs in the
+; kernel domain, so the kernel domain has to be able to read and execute
+; everything in the image. Android's own answer for its overlayfs mounts is
+; the override_creds=off mount option, which is not in mainline.
+(allow kernel file_type (file (read getattr open map execute)))
+(allow kernel file_type (dir (read getattr open search)))
+(allow kernel file_type (lnk_file (read getattr)))
+(allow kernel oemfs (dir (getattr search)))
+
+; The files' data is in bootc's object store on the disk, outside the image.
+; bootc labels the store system_u:object_r:usr_t:s0 whatever the image's
+; policy is. Android's policy has neither that user nor that type, so the
+; store would be unlabeled, along with anything else that is. Declaring both
+; gives the store a type of its own to write rules about.
+(user system_u)
+(userrole system_u object_r)
+(userlevel system_u (s0))
+(userrange system_u ((s0) (s0)))
+; On a disk shared with a Fedora seal, the objects that seal's bootc pulled
+; carry the SELinux user of whoever ran it: unconfined_u for an administrator
+; at a shell. One unknown user is enough to make Android unable to read its
+; own image.
+(user unconfined_u)
+(userrole unconfined_u object_r)
+(userlevel unconfined_u (s0))
+(userrange unconfined_u ((s0) (s0)))
+(type usr_t)
+(roletype object_r usr_t)
+(allow kernel usr_t (file (read getattr open map execute)))
+(allow kernel usr_t (dir (read getattr open search)))
+(allow kernel unlabeled (file (read getattr open map execute)))
+(allow kernel unlabeled (dir (read getattr open search)))
+
+; Before 7.x, mapping a file on overlayfs is also checked against the process
+; doing it: its use of the descriptor the mounter opened, and its reading of
+; the backing file. (Seen on 6.19, not on 7.3.) No domain can reach the store
+; by path, so this lets a process read only what overlayfs opened for it.
+(allow domain kernel (fd (use)))
+(allow domain usr_t (file (read)))
+; On aarch64 the same holds for making a mapping executable: bionic's loader
+; changes the protection of code it has mapped (always on CPUs with BTI, for
+; some programs without), and that check is against the backing file too.
+; Without this, init dies right after loading the policy on a BTI CPU.
+(allow domain usr_t (file (execute)))
+
+; bootc adds to the store when it pulls an image. What it creates there takes
+; the store's type, and a type has to be allowed onto a filesystem, whatever
+; the domain creating the file may do.
+(allow usr_t labeledfs (filesystem (associate)))
+
+; Overlayfs does its work on the lower files with the mounter's capabilities
+; too, checked against the mounter's domain: sys_admin to read its own
+; trusted.overlay.* attributes, the dac ones for files that root can open
+; only by overriding their modes, fowner to open without touching atime.
+; Android's kernel domain has none of them, and its policy says not to log
+; the sys_admin denial. The effect under composefs is silent: a file whose
+; attributes can't be read is served as its empty stub, all zeros.
+; These are what Android gives overlay_remounter, the domain its own init
+; mounts overlayfs from for the same reason. Android also has a neverallow
+; against the two dac capabilities for the kernel domain: a real build would
+; mount the root from a domain made for it and leave the kernel domain alone.
+(allow kernel self (capability (dac_override dac_read_search fowner sys_admin)))
+
+; --- bootc --------------------------------------------------------------------
+; A real build wants a domain for bootc. The spike borrows su, which
+; userdebug builds have and leave permissive: pinniped-bootc is labeled
+; su_exec (file_contexts), and init enters su when it runs it at shutdown.
+(typetransition init su_exec process su)
+(allow init su (process (transition siginh rlimitinh noatsecure)))
+(allow init su_exec (file (read getattr open map execute)))
+
+; --- devtmpfs -----------------------------------------------------------------
+; Fedora's kernel keeps devtmpfs up to date whether or not anything mounts
+; it, from a kernel thread. Android's /dev is a tmpfs filled by ueventd, and
+; its policy doesn't expect the kernel to make device nodes of its own.
+(allow kernel device (dir (write add_name remove_name rmdir create)))
+(allow kernel device (chr_file (create setattr unlink)))
+(allow kernel device (blk_file (create setattr unlink)))

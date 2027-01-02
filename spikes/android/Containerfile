@@ -1,0 +1,104 @@
+# Android (AOSP) as the payload of a bootc image: a spike, not a published
+# image. See spikes/android/README.md.
+#
+#   docker build -f spikes/android/Containerfile --target bootc \
+#       -t localhost/android:spike .
+#
+# The root filesystem is an unmodified AOSP userspace. Next to it sits a small
+# glibc /usr from Fedora carrying what bootc needs and Android lacks: the
+# kernel and its modules, an initramfs that mounts the composefs root and
+# hands over to Android's init, bootc itself, and systemd-boot's EFI binary.
+# Nothing in the image runs systemd.
+
+# The Android userspace, as a root filesystem in an image. Two have been tried:
+#
+#   redroid     redroid's AOSP 14 build (the default below). Boots without
+#               device emulation, but its SELinux userspace is stubbed out.
+#   cuttlefish  AOSP's own Cuttlefish build, SELinux intact, imported from
+#               the partitions AOSP's CI publishes (import-cuttlefish.sh).
+#   steller     Pinniped-OS/aosp's product, as its scripts/export-root.sh
+#               leaves it. Written for, not yet built with: no build of
+#               that product exists yet.
+#
+# PAYLOAD says which one ANDROID is. Neither is ever run as a container.
+ARG PAYLOAD=redroid
+ARG ANDROID=docker.io/redroid/redroid:14.0.0_64only-latest@sha256:0a611199ba2e0b5d60af39b3327a517f6407231f4352114ed3bd3cbfe2be69aa
+# Fedora's kernel, bootc and glibc. Not pinned: the factory's pinned base
+# digest is for the mirror the main build uses.
+ARG FEDORA_BOOTC=quay.io/fedora/fedora-bootc:45
+# Which stage bootc comes from: bootc-build (from source) or bootc-distro.
+ARG BOOTC_FROM=bootc-build
+
+# Android's hardware half (vendor, odm), when it comes from another build
+# than ANDROID: an image holding only those partitions, such as
+# import-cuttlefish.sh's aosp-cf-hardware. ANDROID is then the other half
+# alone (aosp-cf-base), or the two would be mixed file by file. The default
+# is an empty stage: ANDROID is the whole of Android.
+ARG ANDROID_HARDWARE=android-whole
+
+FROM scratch AS android-whole
+FROM ${ANDROID_HARDWARE} AS android-hardware
+FROM ${ANDROID} AS android
+# --link: these layers don't depend on the ones under them, so a new
+# hardware half reuses the base's layers and the other way round.
+COPY --link --from=android-hardware / /
+
+# --- bootc -------------------------------------------------------------------
+# Built from the release the Debian lane pins. Fedora 45 ships bootc 1.17.1,
+# which runs podman on every `bootc upgrade` and `bootc switch` (factory#329);
+# from 1.17.6 it doesn't, and podman is one more thing an Android root can't
+# reasonably carry. (/root is a dangling link in the bootc base, so cargo's
+# home goes elsewhere.)
+FROM ${FEDORA_BOOTC} AS bootc-build
+ARG BOOTC_VERSION=v1.17.6
+RUN dnf -y install cargo rust git-core gcc make pkgconf-pkg-config \
+        openssl-devel ostree-devel glib2-devel libzstd-devel libselinux-devel clang-devel
+RUN git clone --depth 1 --branch "${BOOTC_VERSION}" https://github.com/bootc-dev/bootc /src && \
+    cd /src && \
+    CARGO_HOME=/tmp/cargo cargo build --release --locked -p bootc -p bootc-initramfs-setup && \
+    install -D -m 0755 target/release/bootc /out/usr/bin/bootc && \
+    install -D -m 0755 target/release/bootc-initramfs-setup /out/usr/lib/bootc/initramfs-setup && \
+    rm -rf target /tmp/cargo && \
+    /out/usr/bin/bootc --version
+
+# The base image's own bootc, for a build where compiling one is out of reach
+# (an aarch64 image built under emulation): --build-arg BOOTC_FROM=bootc-distro.
+# It is the older release the comment above describes, so that image can
+# install, boot and report its status but shouldn't be asked to switch.
+FROM ${FEDORA_BOOTC} AS bootc-distro
+RUN install -D -m 0755 /usr/bin/bootc /out/usr/bin/bootc && \
+    install -D -m 0755 /usr/lib/bootc/initramfs-setup /out/usr/lib/bootc/initramfs-setup
+
+FROM ${BOOTC_FROM} AS bootc-pick
+
+# --- the Linux side: kernel, initramfs, bootc ---------------------------------
+# Also the image `bootc install` runs from (install.sh), since the Android
+# root has no partitioning or mkfs tools bootc can call.
+FROM ${FEDORA_BOOTC} AS linux
+ARG IMAGE_VERSION=spike
+# off, permissive or enforcing. See build-linux.sh.
+ARG SELINUX=off
+ARG PAYLOAD
+# yes or no: drivers and firmware for real hardware. Default: yes for
+# steller, no otherwise. See build-linux.sh.
+ARG HARDWARE=
+# More kernel arguments, separated by spaces. See build-linux.sh.
+ARG EXTRA_KARGS=
+# A Fedora release to take the kernel from, when the base image's is newer
+# than the Android build accepts. See build-linux.sh.
+ARG KERNEL_RELEASE=
+COPY --from=bootc-pick /out/ /
+COPY spikes/android /ctx
+RUN --mount=type=bind,from=android,source=/,target=/android \
+    IMAGE_VERSION="${IMAGE_VERSION}" SELINUX="${SELINUX}" PAYLOAD="${PAYLOAD}" KERNEL_RELEASE="${KERNEL_RELEASE}" \
+    HARDWARE="${HARDWARE}" EXTRA_KARGS="${EXTRA_KARGS}" \
+    /ctx/build-linux.sh
+
+# --- the image ----------------------------------------------------------------
+FROM android AS bootc
+ARG SELINUX=off
+COPY --from=linux /out/ /
+RUN --mount=type=bind,from=linux,source=/usr/sbin/busybox,target=/.bb/busybox \
+    --mount=type=bind,from=linux,source=/ctx/fix-etc.sh,target=/.bb/fix-etc.sh \
+    ["/.bb/busybox", "sh", "/.bb/fix-etc.sh"]
+LABEL containers.bootc=1

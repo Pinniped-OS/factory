@@ -1,0 +1,4 @@
+; What Steller's own build needs on top of pinniped.cil. Nothing yet: its
+; device policy is part of the build (steller/sepolicy in Pinniped-OS/aosp).
+; Denials from a first permissive boot belong there, or here if they come
+; from the bootc side.

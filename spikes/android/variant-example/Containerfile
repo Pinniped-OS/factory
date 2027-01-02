@@ -1,0 +1,13 @@
+# A variant made by adding a layer to an Android base: no AOSP build.
+#
+#   docker build -f spikes/android/variant-example/Containerfile \
+#       --build-arg BASE=localhost/aosp-cf-base:<tag> \
+#       -t localhost/aosp-cf-base:<tag>-example spikes/android/variant-example
+#
+# The result is a base like the one it came from, to give the main
+# Containerfile as ANDROID. Here the layer is one init script that sets a
+# property, which boot-test.sh can look for (EXPECT_PROP). A real variant's
+# would hold its apps, resource overlays and properties, all under /product.
+ARG BASE
+FROM ${BASE}
+COPY --link product/ /product/
