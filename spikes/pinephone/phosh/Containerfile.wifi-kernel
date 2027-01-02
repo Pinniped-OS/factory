@@ -1,0 +1,16 @@
+# The Phosh test card (phosh/Containerfile) on the PinePhone kernel from
+# Pinniped-OS/packages#80, which carries the reset-core fix the Wi-Fi radio
+# needs (factory#251). Not for keeping: see phosh/Containerfile.
+#
+# Build the Phosh card first, then, with spikes/pinephone as the context and the
+# RPM in spikes/pinephone/kernel-rpms/:
+#   podman build -f phosh/Containerfile.wifi-kernel --build-arg BASE=localhost/pinephone-phosh .
+ARG BASE=localhost/pinephone-phosh
+FROM ${BASE}
+
+# A bind mount, so the 120 MB RPM does not stay in a layer.
+RUN --mount=type=bind,source=kernel-rpms,target=/kernel-rpms,ro \
+    --mount=type=bind,source=phosh/swap-kernel.sh,target=/swap-kernel.sh,ro \
+    set -eux; \
+    bash /swap-kernel.sh; \
+    bootc container lint

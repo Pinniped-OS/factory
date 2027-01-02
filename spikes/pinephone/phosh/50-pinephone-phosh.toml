@@ -1,0 +1,5 @@
+# tty0 puts boot messages on the phone's screen; ttyAMA0 is QEMU's console for
+# the CI test and does not exist on the phone. devkmsg=on keeps the report
+# lines from being dropped.
+kargs = ["console=tty0", "console=ttyAMA0", "printk.devkmsg=on"]
+match-architectures = ["aarch64"]

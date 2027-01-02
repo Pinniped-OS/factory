@@ -1,0 +1,16 @@
+[connection]
+id=Pinniped USB
+type=ethernet
+interface-name=usb0
+autoconnect=true
+
+[ethernet]
+
+[ipv4]
+# NetworkManager hands the computer an address in this network, so plugging in
+# is enough.
+method=shared
+address1=172.16.42.1/24
+
+[ipv6]
+method=ignore
