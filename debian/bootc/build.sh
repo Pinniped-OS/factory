@@ -37,8 +37,11 @@ if [[ "${step}" == deps ]]; then
     fi
     apt-get update
     apt-get install -y --no-install-recommends "${tools[@]}" "${libs[@]}"
-    curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs |
-        sh -s -- -y --profile minimal --default-toolchain stable --no-modify-path
+    # To a file, not a pipe, so a retry can't leave half a script in front.
+    curl --proto '=https' --tlsv1.2 -sSf --retry 5 --retry-all-errors \
+        -o /tmp/rustup-init.sh https://sh.rustup.rs
+    sh /tmp/rustup-init.sh -y --profile minimal --default-toolchain stable --no-modify-path
+    rm /tmp/rustup-init.sh
     rustup target add "${rust}"
     exit 0
 fi
@@ -64,7 +67,13 @@ if ${cross}; then
         "BINDGEN_EXTRA_CLANG_ARGS_${var}=--target=${triplet} -I/usr/include/${triplet}"
 fi
 
-git clone --depth 1 --branch "${BOOTC_VERSION}" https://github.com/bootc-dev/bootc /src
+# git doesn't retry a dropped connection. It removes /src when a clone fails.
+for try in 1 2 3 4; do
+    git clone --depth 1 --branch "${BOOTC_VERSION}" https://github.com/bootc-dev/bootc /src && break
+    [[ ${try} -lt 4 ]] || exit 1
+    echo "Cloning bootc failed; trying again in $((try * 20))s" >&2
+    sleep $((try * 20))
+done
 cd /src
 # Lets `bootc install` lay out an EFI disk on 32-bit ARM (factory#142). It
 # only adds target_arch = "arm", so it changes nothing on amd64 or arm64.

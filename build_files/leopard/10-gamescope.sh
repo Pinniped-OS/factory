@@ -52,7 +52,7 @@ aarch64)
     # controller udev rules. Unpacked with python3 (in the shared base)
     # because the image has no dpkg.
     work="$(mktemp -d)"
-    curl -fsSL --retry 3 -o "${work}/steam-launcher.deb" \
+    curl -fsSL --retry 5 --retry-all-errors -o "${work}/steam-launcher.deb" \
         https://repo.steampowered.com/steam/archive/stable/steam-launcher_latest_all.deb
     python3 - "${work}" <<'PY'
 import os, sys, tarfile
