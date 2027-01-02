@@ -74,6 +74,13 @@ echo "$labels" | jq -e '."containers.bootc" == "1"' >/dev/null \
 echo "$S" | jq -c .data
 renderer=$(echo "$S" | jq -r '.data.renderer // "none"')
 [[ "$renderer" == "$SESSION" ]] || fail "default session renderer is '$renderer', want '$SESSION' ($(J session list | jq -c '.data'))"
+# The retro seals set Android's scale on their window themselves. On a Selkie
+# that waits for a picture with every commit, they freeze there (Enaliarctos
+# until the window changes size, which the gate does, so it passes even then).
+session_args=""
+if echo "$S" | jq -e '.data.exec | index("{scale}") and any(test("/(acrophoca-droidc|droidc-nested)-session$"))' >/dev/null; then
+  session_args="--width 1080 --height 2340 --scale 2"
+fi
 # Hooded alone has the session as labels too (images.toml, session_compat).
 if grep -Eq '^VARIANT_ID="?hooded-droidc"?$' "$RF/usr/lib/os-release"; then
   echo "$labels" | jq -e '."containers.droidc.session" == "Phosh:GNOME" and
@@ -371,12 +378,12 @@ fi
 # stand-in and the units' own output.
 # Leopard's session draws a cube in place of Steam, which would fetch itself from Valve.
 WAYLAND_DISPLAY=wayland-host WLR_RENDERER=pixman PINNIPED_GAMESCOPE_CLIENT=vkcube DROIDC_JOURNAL=stderr DROIDC_SYSTEMD_STDIO=inherit \
-  timeout 300 droidc supervise --session --systemd "${GATE_SYSTEMD:-auto}" -- /bin/bash /home/gate/.gate-wait
+  timeout 300 droidc supervise --session ${GATE_SESSION_ARGS:-} --systemd "${GATE_SYSTEMD:-auto}" -- /bin/bash /home/gate/.gate-wait
 rc=$?
 # On a line of its own: a journal line cut off without a newline would otherwise run into it.
 printf '\nsupervise exited %s\n' "$rc"
 GUEST
-  OUT=$(guest "$WORK/session.sh" GATE_SETTLE="$SETTLE") || true
+  OUT=$(guest "$WORK/session.sh" GATE_SETTLE="$SETTLE" GATE_SESSION_ARGS="$session_args") || true
   # The whole output, for the uploaded artifact.
   printf '%s\n' "$OUT" >"$WORK/session.log"
   # What systemd did with the units, from the whole output: the tail below
