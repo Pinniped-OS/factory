@@ -23,6 +23,12 @@
 #                 is set up in [defaults]; any other base has its own
 #                 [bases.<base>] table and entries opt in to it one by one.
 #   experimental  catalog only: the image is still being proven
+#   desktop       Fedora only, optional: what a logged-in user's desktop must
+#                 run, as process names. CI then boots the x86_64 image in a
+#                 VM, logs a user in at its login screen and checks them
+#                 (tests/vm/boot.sh, VM_DESKTOP)
+#   publish       false keeps an entry out of the registry and the catalog
+#                 while CI still builds and tests it
 #   apt_snapshot  Debian only: install from this snapshot.debian.org date
 #                 (20261203T000000Z) instead of the live suite
 
@@ -97,6 +103,16 @@ form_factors = ["phone", "tablet"]
 # The shell and the webOS services under it are Pinniped-OS/packages' RPMs
 # (docs/packages.md). No web apps: the web app manager isn't packaged.
 packages = true
+experimental = true
+
+# The retro seals: desktops in the style of earlier decades, named for fossil
+# pinnipeds. Not published until Kepler says so for each one (#445).
+[images.acrophoca]
+pretty_name = "Acrophoca"
+description = "Pinniped OS with a mid-90s style desktop: Xfce on Wayland, with a theme of its own"
+form_factors = ["desktop"]
+desktop = ["labwc", "xfce4-panel", "xfdesktop"]
+publish = false
 experimental = true
 
 # Debian, the second base (factory#147). An entry with base = "debian" takes

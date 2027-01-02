@@ -60,6 +60,9 @@ DEBIAN_ARCH = {"x86_64": "amd64", "aarch64": "arm64", "armv7": "armhf"}
 # snapshot.debian.org's timestamp form, for apt_snapshot.
 APT_SNAPSHOT = re.compile(r"[0-9]{8}T[0-9]{6}Z")
 
+# A process name, for desktop. It ends up in a shell command in the VM.
+PROCESS = re.compile(r"[A-Za-z0-9._-]+")
+
 # What tests/droidc-gate.sh checks for each droidc overlay.
 SESSIONS = {"none", "screencast", "wayland"}
 
@@ -129,6 +132,16 @@ def main(path: str = "images.toml") -> None:
             if not images.is_default_base(data, cfg):
                 sys.exit(f"{name}: packages is for the Fedora base only")
             common["packages"] = "repo"
+        # Additive too: what the VM boot test must find running once it has
+        # logged a user in (tests/vm/boot.sh). Only the rows that boot and
+        # have a login screen can have it.
+        desktop = cfg.get("desktop", [])
+        if not isinstance(desktop, list) or not all(isinstance(p, str) and PROCESS.fullmatch(p) for p in desktop):
+            sys.exit(f"{name}: desktop must be a list of process names")
+        if desktop:
+            if overlay or not images.is_default_base(data, cfg):
+                sys.exit(f"{name}: desktop is for bootable images on the Fedora base only")
+            common["desktop"] = " ".join(desktop)
         for t in (tag, alias):
             if (repo, t) in seen:
                 sys.exit(f"{name}: {repo}:{t} is already built by another entry")

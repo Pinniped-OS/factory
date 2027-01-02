@@ -191,7 +191,7 @@ jobs:
           PLATFORM: ${{ matrix.platform }}
           OVERLAY: ${{ matrix.overlay }}
           DEST: ${{ env.PUSH == 'true' && env.GATE != 'true' && format('{0}/{1}', matrix.registry, matrix.image) || format('localhost:5000/{0}', matrix.image) }}
-          VM_IMAGE: ${{ inputs.vm-image && format('{0}/vm-image.tar', runner.temp) || '' }}
+          VM_IMAGE: ${{ (inputs.vm-image || matrix.desktop && matrix.arch == 'x86_64') && format('{0}/vm-image.tar', runner.temp) || '' }}
           CHECK_REPEAT: ${{ (inputs.vm-image || matrix.image == 'monk' && matrix.overlay == 'droidc') && '1' || '' }}
         run: |
           docker buildx prune --all --force > /dev/null
@@ -246,6 +246,45 @@ jobs:
         run: |
           skopeo copy --quiet --preserve-digests --retry-times 3 --src-tls-verify=false \
             "docker://${SOURCE}@${DIGEST}" "docker://${REPO}@${DIGEST}"
+
+      # An image that lists its desktop's processes in images.toml: install
+      # what was just rechunked to a disk, boot it, log a user in at its login
+      # screen and check the desktop and a Flatpak app (tests/vm/boot.sh).
+      # GitHub's arm64 runners have no KVM, and a desktop under emulation is
+      # too slow to say anything, so aarch64 is built and checked but not
+      # booted. In this job, so that no artifact has to carry the image.
+      - name: Boot to the desktop in a VM
+        if: matrix.desktop && matrix.arch == 'x86_64'
+        env:
+          TARGET: ${{ matrix.registry }}/${{ matrix.image }}:${{ matrix.tag }}
+          VM_WORK: ${{ runner.temp }}/vm-desktop
+          VM_DESKTOP: ${{ matrix.desktop }}
+          VM_FLATPAK: org.gnome.Calculator
+          VM_DISK_SIZE: 24G
+          BOOT_TIMEOUT: "600"
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q --no-install-recommends qemu-system-x86 ovmf
+          if [[ -e /dev/kvm ]]; then
+            echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' |
+              sudo tee /etc/udev/rules.d/99-kvm4all.rules
+            sudo udevadm control --reload-rules
+            sudo udevadm trigger --name-match=kvm
+          fi
+          sudo skopeo copy --quiet "oci-archive:${RUNNER_TEMP}/vm-image.tar" containers-storage:localhost/vm-desktop:latest
+          rm -f "${RUNNER_TEMP}/vm-image.tar"
+          tests/vm/boot.sh localhost/vm-desktop:latest "${TARGET}"
+          sudo podman rmi --force localhost/vm-desktop:latest > /dev/null
+
+      # The login screen, the desktop and the app as the VM showed them, and
+      # the logs.
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: always() && matrix.desktop && matrix.arch == 'x86_64'
+        with:
+          name: vm-desktop-${{ matrix.id }}--${{ matrix.arch }}
+          path: ${{ runner.temp }}/vm-desktop/
+          if-no-files-found: ignore
+          retention-days: 14
 
       # The VM boot gate (vm-boot below) boots the generic x86_64 Monk.
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2

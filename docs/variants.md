@@ -15,6 +15,7 @@ Every Pinniped OS image is named for a pinniped. These names are final
 | Leopard | `leopard` | Steam game mode on gamescope | handheld, TV | x86_64, aarch64 | GDM |
 | Caspian | `caspian` | LuneOS card shell, the open webOS interface; experimental | phone, tablet | x86_64, aarch64 | none, the shell starts at boot |
 | Weddell | `weddell` | Lomiri, on Debian; not published yet ([debian.md](debian.md)) | phone, tablet, desktop | x86_64, aarch64 | LightDM + Lomiri's greeter |
+| Acrophoca | `acrophoca` | Mid-90s style desktop: Xfce on Wayland, with a theme of its own; experimental, not published yet | desktop, laptop | x86_64, aarch64 | greetd + our own login window |
 
 Every Fedora variant is built from the same shared base (`build_files/shared/`):
 Homebrew, the dev tools and the update and signing setup. No variant ships
@@ -52,10 +53,10 @@ says which overlay, if any, a device needs.
   the next image, not with `dnf`. The login screen is GDM, running the mobile
   shell as its greeter; how it behaves on a phone is not yet tested on a
   device. The Droidc and SDM845 overlays for Ribbon aren't built yet.
-- **Harbor**, **Hooded** and **Ribbon** use Bazaar, not GNOME Software, as their
-  software center, and so do their droidc and device overlays. It is part
-  of the image, so it works on first boot and under droidc (no systemd).
-  `build_files/gtk-bazaar.sh` installs Fedora's `bazaar` if there is one;
+- **Harbor**, **Hooded**, **Ribbon** and **Acrophoca** use Bazaar, not GNOME
+  Software, as their software center, and so do their droidc and device
+  overlays. It is part of the image, so it works on first boot and under
+  droidc (no systemd). `build_files/gtk-bazaar.sh` installs Fedora's `bazaar` if there is one;
   Fedora 45 has none, so it comes from the
   [ublue-os packages Copr](https://copr.fedorainfracloud.org/coprs/ublue-os/packages/)
   through `build_files/bazaar.repo`: GPG-checked, limited to `bazaar`, and
@@ -86,6 +87,32 @@ says which overlay, if any, a device needs.
   the only desktop session. gnome-keyring is the Secret Service, unlocked
   at login through PAM. The login screen is on tty1, in place of the
   kmscon console Fedora puts there; the other VTs keep it.
+- **The retro seals** are named for fossil pinnipeds. Acrophoca is the first.
+  Each recalls a style and copies nothing: the icons, pointers, wallpapers and
+  themes are our own work, drawn by scripts in `build_files/<name>/theme/` and
+  under this repository's license, in Pinniped's colors. Keep
+  other systems' names, artwork, fonts and sounds out of them.
+  - **The login screen** is shared. greetd starts labwc with one small login
+    window (`system_files/retro-greeter/`, installed by
+    `build_files/retro-greeter.sh`), drawn in the seal's theme. It lists the
+    people and sessions on the machine and remembers who logged in last. A
+    seal says how it looks in
+    `/usr/share/pinniped-os/retro-greeter/seal.conf`.
+  - **The lock screen** is gtklock, in the seal's theme.
+  - **They are tested at the screen.** An image with a `desktop` list in
+    `images.toml` is booted in a VM in CI, where `tests/vm/boot.sh` types a
+    password at the login screen, checks that each program in the list is
+    still running a while later, then opens and closes a Flatpak. The
+    pictures it takes are kept as an artifact of the run. This runs on
+    x86_64, whose build machines can run a VM at full speed.
+- **Acrophoca** is Xfce's own Wayland session on labwc, package by package
+  rather than Fedora's `xfce-desktop` group, which brings LightDM and X11
+  parts. Its labwc is Fedora's, rebuilt with one patch that draws the raised
+  edges of its window frames (`build_files/acrophoca/labwc/`). If a labwc
+  update stops the patch from fitting, the build warns and ships Fedora's
+  labwc with flat frames. Fedora's xfdesktop is rebuilt too, because it comes
+  without Wayland support. There is no on-screen keyboard yet (#449), so it
+  isn't for tablets. Xfce calls its Wayland session experimental.
 - **Harp** installs `plasma-mobile`, the modem and sensor stack shared with
   Hooded, and the Kirigami phone apps Fedora packages. The build fails
   without an on-screen keyboard or a Plasma Mobile session. The Plasma

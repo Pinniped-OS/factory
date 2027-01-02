@@ -1,0 +1,7 @@
+# Copied to ~/.config/xfce4/labwc/environment at the first login; change that
+# copy. startxfce4 sets the keyboard layout from /etc/vconsole.conf.
+XKB_DEFAULT_LAYOUT=us
+XCURSOR_THEME=Acrophoca
+XCURSOR_SIZE=24
+# Scroll bars that stay, with their arrows.
+GTK_OVERLAY_SCROLLING=0

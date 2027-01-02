@@ -1,0 +1,8 @@
+/* The lock screen: a window in the middle of the wallpaper. */
+window { background: #0c2a30 url("/usr/share/backgrounds/acrophoca/strata.png") center / cover no-repeat; }
+#window-box {
+  padding: 20px 28px; background: #d6d1bd; color: #141c1c;
+  box-shadow: inset 2px 2px #ffffff, inset -2px -2px #8f8a72, inset 1px 1px #ede9da, inset -1px -1px #141c1c;
+}
+#clock-label { font-size: 32px; font-weight: bold; }
+#date-label { font-size: 13px; }
