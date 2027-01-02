@@ -137,7 +137,8 @@ distrobox and Flatpak.
 
 ### Flathub
 
-Every image ships [Flathub](https://flathub.org) in
+Every image, except on 32-bit ARM, which Flathub has no apps for, ships
+[Flathub](https://flathub.org) in
 `/usr/share/flatpak/remotes.d`, and `pinniped-flathub-setup.service` adds it
 as a system remote on first boot, so `flatpak install` and the app stores
 work out of the box. `-droidc` images have no systemd, so they add it as a

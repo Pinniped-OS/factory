@@ -137,8 +137,10 @@ test -f /usr/share/wayland-sessions/lomiri.desktop
 
 # The wizard always offers en_US and en_CA; the others are a sample of the
 # languages Lomiri is translated into and Android users run.
+# Listed once, not piped, as in build_files/checks.sh.
+locales="$(locale -a)"
 for loc in en_US.utf8 en_CA.utf8 de_DE.utf8 es_ES.utf8 ja_JP.utf8 pt_BR.utf8 zh_CN.utf8; do
-    if ! locale -a | grep -qx "${loc}"; then
+    if ! grep -qx "${loc}" <<< "${locales}"; then
         echo "locale ${loc} is missing; the first-run wizard's language list would be short or empty" >&2
         exit 1
     fi

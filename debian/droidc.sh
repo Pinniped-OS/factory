@@ -89,6 +89,21 @@ if [[ "${image}" != monk ]]; then
     "/ctx/images/${image}/droidc.sh"
 fi
 
+# No systemd here, so the first login adds Flathub as a user remote. Run that
+# part of the login script for a user with an empty home, and look for it.
+if command -v flatpak; then
+    first_login="$(mktemp -d)"
+    sed -n '/^if command -v flatpak/,/^fi$/p' /etc/profile.d/pinniped-droidc.sh > "${first_login}/flathub.sh"
+    HOME="${first_login}" sh "${first_login}/flathub.sh"
+    remotes="$(HOME="${first_login}" flatpak remotes --user --columns=name,url)"
+    echo "Flatpak remotes after the first login: ${remotes:-none}"
+    grep -q '^flathub[[:space:]]' <<< "${remotes}"
+    rm -rf "${first_login}"
+elif [[ "$(dpkg --print-architecture)" != armhf ]]; then
+    echo "flatpak is missing" >&2
+    exit 1
+fi
+
 [[ ! -e /usr/bin/droidc ]] # Selkie binds its own there
 for tool in adb skopeo xdg-open dbus-daemon; do command -v "${tool}"; done
 echo "droidc overlay done"
