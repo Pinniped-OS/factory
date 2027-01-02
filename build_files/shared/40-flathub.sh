@@ -8,7 +8,8 @@
 set -euo pipefail
 
 mkdir -p /usr/share/flatpak/remotes.d
-curl --fail --silent --show-error --location --retry 3 \
+curl --fail --silent --show-error --location \
+    --retry 5 --retry-all-errors \
     --output /usr/share/flatpak/remotes.d/flathub.flatpakrepo \
     https://dl.flathub.org/repo/flathub.flatpakrepo
 grep -q '^\[Flatpak Repo\]' /usr/share/flatpak/remotes.d/flathub.flatpakrepo
