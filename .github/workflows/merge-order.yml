@@ -44,7 +44,7 @@ jobs:
   feed:
     name: Rank pull requests
     if: github.event_name != 'merge_group'
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     concurrency:
       group: merge-order-${{ github.repository }}
       cancel-in-progress: true
@@ -54,7 +54,7 @@ jobs:
       pull-requests: write
       statuses: write
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: pinniped-os/factory
           ref: main
@@ -67,12 +67,12 @@ jobs:
   merge-group:
     name: Mark the batch as in order
     if: github.event_name == 'merge_group'
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     permissions:
       contents: read
       statuses: write
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: pinniped-os/factory
           ref: main
