@@ -24,7 +24,7 @@ ARG DROIDC_SESSION_COMPAT=none
 # Pinniped OS's own RPMs: what Pinniped-OS/packages builds because Fedora
 # doesn't ship it, published as an image that holds only a dnf repository in
 # /repo (docs/packages.md). Pinned by digest; Renovate moves it.
-ARG PINNIPED_PACKAGES=ghcr.io/pinniped-os/packages:f45@sha256:107a2045b8173e1860dd9924081d7367339698c4a4748fcbece947404c3ccc51
+ARG PINNIPED_PACKAGES=ghcr.io/pinniped-os/packages:f45@sha256:e43081a6433f320ae48e7a6b1618467d10f847199b3c79b0301a1294ce0fd14d
 # "repo" for an image with packages = true in images.toml, which installs
 # from that repository; "none" for every other image, whose build then never
 # pulls it.
