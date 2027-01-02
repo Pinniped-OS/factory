@@ -152,6 +152,22 @@ elif rpm -q luna-surfacemanager >/dev/null 2>&1; then
         grep -q "^ExecStart=/usr/libexec/pinniped-os/caspian-env /" "${units}/${unit}.service" \
             || fail "${unit}.service doesn't start with the session's settings"
     done
+    # Every unit gets the desktop's name, which a user unit doesn't take from
+    # the session (factory#417). Run the session with no user manager to start
+    # the units with, then read what it left for them.
+    (
+        stub=$(mktemp -d)
+        printf '#!/bin/sh\nexit 1\n' > "${stub}/systemctl"
+        chmod 0755 "${stub}/systemctl"
+        rm -rf /tmp/luna-session
+        env -u XDG_CURRENT_DESKTOP -u XDG_SESSION_DESKTOP PATH="${stub}:${PATH}" \
+            XDG_RUNTIME_DIR="${stub}" "${session}" 1080 2340 2.625 || true
+        for name in XDG_CURRENT_DESKTOP XDG_SESSION_DESKTOP; do
+            value=$(env -u "${name}" /usr/libexec/pinniped-os/caspian-env printenv "${name}" || true)
+            [[ "${value}" == LuneOS ]] || fail "the session's units get ${name}=${value:-unset}, want LuneOS"
+        done
+        rm -rf "${stub}" /tmp/luna-session
+    )
     # The compositor draws in Selkie's window and takes its size from it.
     grep -Eq "^(export )?WEBOS_COMPOSITOR_PLATFORM=\"?wayland\"?$" /etc/surface-manager.d/product.env \
         || fail "the compositor isn't set to draw in another compositor"
