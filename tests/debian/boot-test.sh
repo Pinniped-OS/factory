@@ -353,10 +353,11 @@ grep -a -q "Pinniped OS ${PRETTY_NAME:-Monk} ${RELEASE:-forky}" "${LOG}" ||
 grep -a -q -E "Linux version [^ ]*${flavour}" "${LOG}" ||
     fail "The image's ${flavour#-} kernel didn't boot"
 if [[ "${ARCH}" != armhf ]]; then
-    # The service fails unless `flatpak remote-add` worked. It can finish
-    # after the console login starts.
-    until grep -a -q -E 'Finished .*pinniped-flathub-setup' "${LOG}"; do
-        ! grep -a -q -E 'Failed to start .*pinniped-flathub-setup' "${LOG}" || fail "Flathub couldn't be added as a Flatpak remote"
+    # What the service itself says counts, not only systemd's "Finished": it
+    # can end after the console login starts, and by then systemd no longer
+    # prints there, which failed slow arm64 boots that had worked.
+    until grep -a -q -E 'Finished .*pinniped-flathub-setup|Flathub is set up' "${LOG}"; do
+        ! grep -a -q -E "Failed to start .*pinniped-flathub-setup|Flathub couldn't be set up" "${LOG}" || fail "Flathub couldn't be added as a Flatpak remote"
         ((SECONDS < deadline)) || fail "The first boot didn't add Flathub as a Flatpak remote"
         kill -0 "${qemu}" 2>/dev/null || fail "QEMU exited before Flathub was added"
         sleep "${POLL}"

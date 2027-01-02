@@ -98,6 +98,14 @@ if [[ "${arch}" != armhf ]]; then
     install -D -m 0644 -t /usr/lib/systemd/system \
         /ctx/system_files/shared/usr/lib/systemd/system/pinniped-flathub-setup.service
     bash /ctx/build_files/shared/40-flathub.sh
+    if [[ -z "${platform}" ]]; then
+        # Say on the console how it went, on the first boot only. systemd stops
+        # printing there a few seconds after the login prompt is due, so a slow
+        # machine's boot would never show it (tests/debian/boot-test.sh).
+        install -d /usr/lib/systemd/system/pinniped-flathub-setup.service.d
+        printf '[Service]\nStandardOutput=journal+console\n' \
+            > /usr/lib/systemd/system/pinniped-flathub-setup.service.d/10-console.conf
+    fi
 fi
 
 if [[ -z "${platform}" ]]; then
