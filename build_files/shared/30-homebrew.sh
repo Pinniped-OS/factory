@@ -13,8 +13,8 @@
 set -euo pipefail
 
 # Renovate bumps the release and its commit together (renovate.json).
-brew_version=7.0.19
-brew_commit=b8443ca5951c6e793802490f83ebfab3c45aa338
+brew_version=7.0.24
+brew_commit=d6042f0e8dd1094cda2685bdfca8d202c6043e5a
 
 seed=/usr/share/homebrew/.linuxbrew
 repo=${seed}/Homebrew
