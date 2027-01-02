@@ -34,8 +34,10 @@
 # within BOOT_TIMEOUT seconds (TCG is slow). PRETTY_NAME is the image's name
 # in os-release (default Monk): systemd greets with it once, and a boot with a
 # display prints it again, since kernel messages share the console and a
-# greeting can get lost among them. WANT_UNIT names a unit systemd must also report
-# started on the console, such as a graphical image's login screen. With
+# greeting can get lost among them. WANT_UNIT names a unit systemd must also
+# report started on the console, such as a graphical image's login screen. On
+# amd64 and arm64 the first boot must also have added Flathub as a Flatpak
+# remote (armhf has neither). With
 # WANT_FRAME=1 the machine also gets a display (virtio-gpu) and, once that
 # unit has started, its screen must show more than a text console does: the
 # login screen drew (screen.py; the frame is kept beside the log as .ppm).
@@ -368,6 +370,16 @@ grep -a -q 'pinniped login:' "${LOG}" ||
     fail "The login prompt doesn't carry the image's hostname (pinniped)"
 grep -a -q -E "Linux version [^ ]*${flavour}" "${LOG}" ||
     fail "The image's ${flavour#-} kernel didn't boot"
+if [[ "${ARCH}" != armhf ]]; then
+    # The service fails unless `flatpak remote-add` worked. It can finish
+    # after the console login starts.
+    until grep -a -q -E 'Finished .*pinniped-flathub-setup' "${LOG}"; do
+        ! grep -a -q -E 'Failed to start .*pinniped-flathub-setup' "${LOG}" || fail "Flathub couldn't be added as a Flatpak remote"
+        ((SECONDS < deadline)) || fail "The first boot didn't add Flathub as a Flatpak remote"
+        kill -0 "${qemu}" 2>/dev/null || fail "QEMU exited before Flathub was added"
+        sleep "${POLL}"
+    done
+fi
 if [[ -n "${WANT_UNIT:-}" ]]; then
     # It can start after the console login does.
     while ! grep -a -q -E "Started .*${WANT_UNIT//./\\.}" "${LOG}"; do
