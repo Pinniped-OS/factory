@@ -22,6 +22,7 @@ The droidc overlay tunes Pinniped OS images to run under
 | `ghcr.io/pinniped-os/caspian:45-droidc` | Caspian (LuneOS card shell; experimental) | the card shell, its compositor nested in Selkie's compositor | phone, tablet |
 | `ghcr.io/pinniped-os/acrophoca:45-droidc` | Acrophoca (Xfce on labwc; experimental, not published yet) | Xfce, its labwc nested in Selkie's compositor | tablet, desktop |
 | `ghcr.io/pinniped-os/enaliarctos:45-droidc` | Enaliarctos (wlmaker; experimental, not published yet) | wlmaker, nested in Selkie's compositor | tablet, desktop |
+| `ghcr.io/pinniped-os/nanophoca:45-droidc` | Nanophoca (NugDesk; experimental, not published yet) | NugDesk, its labwc nested in Selkie's compositor | tablet, desktop |
 
 Adding another base is one entry in `images.toml` with `platform = "droidc"`.
 
@@ -78,8 +79,8 @@ Baikal, the watch image, is on Debian too and has no bootable image yet:
   bundled droidc does not yet read these desktop-entry keys. Labels take
   precedence; remove the shim when Selkie ships droidc with
   droidc-dev/droidc#127.
-- **A scale and touch for the retro seals.** Acrophoca and Enaliarctos are
-  wlroots desktops, which nest as they are. Selkie's compositor gives a
+- **A scale and touch for the retro seals.** Acrophoca, Enaliarctos and
+  Nanophoca are wlroots desktops, which nest as they are. Selkie's compositor gives a
   tablet's session real pixels and no scale, so `droidc-nested-session` takes
   Android's (`{scale}`), and `droidc-nested-start` sets it on the window's
   output, to the nearest half and never leaving less than 960x600. It also

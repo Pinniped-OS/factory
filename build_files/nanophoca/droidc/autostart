@@ -1,0 +1,7 @@
+#!/bin/sh
+# What runs beside NugDesk in Nanophoca's session under droidc (nugdesk-shell
+# starts it). Android locks the screen, and droidc answers polkit itself.
+/usr/libexec/pinniped-os/droidc-nested-start
+# notifications, in NugDesk's looks: black on white, square
+mako --background-color '#ffffffff' --text-color '#000000ff' --border-color '#000000ff' \
+    --border-size 1 --border-radius 0 --margin 28,8 --default-timeout 8000 &

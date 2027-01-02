@@ -298,6 +298,18 @@ arches = ["aarch64", "x86_64"]
 publish = false
 experimental = true
 
+[images.nanophoca-droidc]
+repo = "nanophoca"
+platform = "droidc"
+pretty_name = "Nanophoca"
+description = "Pinniped OS Nanophoca (NugDesk, a classic Mac style desktop) tuned for droidc and Selkie on Android tablets and desktop windows"
+session = "wayland"
+arches = ["aarch64", "x86_64"]
+# NugDesk is Pinniped-OS/packages' RPM (docs/packages.md).
+packages = true
+publish = false
+experimental = true
+
 [images.caspian-droidc]
 repo = "caspian"
 platform = "droidc"

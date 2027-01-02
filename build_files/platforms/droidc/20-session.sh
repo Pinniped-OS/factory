@@ -24,7 +24,7 @@
 #   lavapipe through the same stand-in. Its GNOME (there for GDM) gets no keys:
 #   the image is for game mode. vkcube is what the gate draws with.
 # - The others bring their own build_files/<image>/droidc/install.sh. Acrophoca
-#   (Xfce on labwc) and Enaliarctos (wlmaker) are wlroots desktops, which nest
+#   (Xfce on labwc), Enaliarctos (wlmaker) and Nanophoca (NugDesk) are wlroots desktops, which nest
 #   when they see WAYLAND_DISPLAY: droidc-nested-session starts them, with
 #   Android's scale.
 set -euo pipefail

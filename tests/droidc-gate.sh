@@ -13,7 +13,8 @@
 #            none        no graphical session (Monk)
 #            screencast  headless compositor shown through droidc's bridge (Harbor)
 #            wayland     nested in Selkie's compositor (Hooded, Harp, Ringed, Elephant,
-#                        Leopard, Weddell, Acrophoca, Enaliarctos)
+#                        Leopard, Weddell, Acrophoca, Enaliarctos,
+#                        Nanophoca)
 #
 # Env: GATE_UNSIGNED=1 passes --insecure-allow-unsigned (images in a local
 # registry before signing). GATE_WORK picks the work directory. GATE_SETTLE is
@@ -270,6 +271,7 @@ case "${XDG_CURRENT_DESKTOP:-}" in
   gamescope) shell=gamescope-wl ;;
   XFCE) shell=xfce4-panel ;;
   Enaliarctos:wlroots) shell=wlmaker ;;
+  NugDesk:wlroots) shell=nugdesk-wayland ;; # NugDesk's screen, which ends with it
   Asteroid) shell=asteroid-launch ;; # pgrep sees 15 characters of asteroid-launcher
   *) echo "wrong desktop identity: ${XDG_CURRENT_DESKTOP:-unset}"; exit 1 ;;
 esac
@@ -445,8 +447,11 @@ GUEST
     done
   fi
   # A desktop is more than a flat colour, and fills the phone's screen.
+  # NugDesk's own, in gray with a few small icons, has only about ten.
+  colors=16
+  [[ "$shell_unit" != nugdesk-wayland.service ]] || colors=5
   grep '^{' "$WORK/compositor.log" \
-    | jq -es 'any(.[]; .frame != null and .frame.width == 1080 and .frame.height == 2340 and .frame.sampled_colors > 16)' >/dev/null \
+    | jq -es --argjson colors "$colors" 'any(.[]; .frame != null and .frame.width == 1080 and .frame.height == 2340 and .frame.sampled_colors > $colors)' >/dev/null \
     || { echo "== compositor.log (tail)"; tail -n 5 "$WORK/compositor.log"; fail "the session drew no desktop at the output's size"; }
   echo "Session drew: $(grep '^{' "$WORK/compositor.log" | jq -c 'select(.frame) | .frame' | tail -n 1)"
   # Where Selkie can't run the image's systemd --user, droidc's own user
