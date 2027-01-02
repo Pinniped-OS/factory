@@ -45,6 +45,7 @@ Welcome to Pinniped OS ${FAKE_NAME:-Monk} forky!
 pinniped login:
 LOG
         flathub="${FAKE_FLATHUB-Finished}"
+        [[ -z "${FAKE_FLATHUB_SAYS:-}" ]] || printf '[  190.103] flathub-setup[571]: %s\n' "${FAKE_FLATHUB_SAYS}" >> "${log}"
         [[ -z "${flathub}" ]] || printf '[  OK  ] %s pinniped-flathub-setup.service - Add Flathub as a system Flatpak remote.\n' "${flathub}" >> "${log}"
         [[ -z "${FAKE_UNIT:-}" ]] || printf '[  OK  ] Started %s - Light Display Manager.\n' "${FAKE_UNIT}" >> "${log}"
         # What the session's report ends with (WANT_SESSION).
@@ -128,6 +129,11 @@ run "amd64 without Flathub fails" fail pflash ARCH=amd64 FAKE_FLAVOUR=amd64 FAKE
 grep -q "didn't add Flathub" "${work}/out" || { echo "FAIL: no failure message for a missing Flathub"; failures=$((failures + 1)); }
 run "arm64 whose Flathub setup failed fails" fail pflash ARCH=arm64 FAKE_FLAVOUR=arm64 FAKE_FLATHUB='Failed to start'
 grep -q "Flathub couldn't be added" "${work}/out" || { echo "FAIL: no failure message for a failed Flathub setup"; failures=$((failures + 1)); }
+run "arm64 passes on the service's own word, without systemd's" pass pflash \
+    ARCH=arm64 FAKE_FLAVOUR=arm64 FAKE_FLATHUB= FAKE_FLATHUB_SAYS='Flathub is set up'
+run "arm64 whose Flathub service says it failed fails" fail pflash \
+    ARCH=arm64 FAKE_FLAVOUR=arm64 FAKE_FLATHUB= FAKE_FLATHUB_SAYS="Flathub couldn't be set up"
+grep -q "Flathub couldn't be added" "${work}/out" || { echo "FAIL: no failure message for a Flathub service that says it failed"; failures=$((failures + 1)); }
 run "armhf needs no Flathub" pass pflash FAKE_FLATHUB=
 
 # Images other than Monk: their own name, and the login screen they must start.

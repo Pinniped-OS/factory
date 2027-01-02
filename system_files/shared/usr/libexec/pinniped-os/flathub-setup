@@ -27,8 +27,10 @@ for try in 1 2 3; do
         ((status == 0)) || echo "flatpak remote-add ended with ${status}, but Flathub is there"
         mkdir -p "${done_file%/*}"
         touch "${done_file}"
+        echo "Flathub is set up"
         exit 0
     fi
     echo "Flathub isn't a remote after try ${try} (flatpak remote-add ended with ${status})" >&2
 done
+echo "Flathub couldn't be set up" >&2
 exit 1
