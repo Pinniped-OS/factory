@@ -36,7 +36,7 @@ permissions: {}
 jobs:
   dtbs-check:
     name: dtbs_check (HDK, QRD, Galaxy S22, Xperia nagara)
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     timeout-minutes: 30
     permissions:
       contents: read
@@ -45,7 +45,7 @@ jobs:
       DTSCHEMA_VERSION: "2026.9"
       INPUT_KERNEL_REF: ${{ inputs.kernel_ref }}
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
@@ -88,7 +88,7 @@ jobs:
             qcom/sm8450-sony-xperia-nagara-pdx223.dtb \
             qcom/sm8450-sony-xperia-nagara-pdx224.dtb
 
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
           name: dtbs-check-sm8450
