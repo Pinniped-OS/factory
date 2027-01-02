@@ -60,7 +60,12 @@ requests first come, first served, so the ranking lives in the
 [merge_order.py](../.github/scripts/merge_order.py):
 
 - It runs when a pull request changes, when its checks finish, when a batch
-  lands, and every 15 minutes.
+  lands, and every 15 minutes. "Its checks finish" means any workflow that
+  runs on `pull_request`, not only Build images, so a pull request whose
+  last check comes from another workflow doesn't wait for the schedule
+  (GitHub skips scheduled runs under load). A new `pull_request` workflow
+  goes into `workflow_run.workflows` in `merge-order.yml`; the merge order
+  tests fail until it does.
 - It copies missing ranking labels from the issues each pull request
   closes.
 - It sets a **Merge order** commit status on every open pull request:

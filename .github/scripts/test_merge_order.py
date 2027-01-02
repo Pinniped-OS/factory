@@ -1,7 +1,9 @@
 """Tests for merge_order.py's ranking. Run: python3 -m unittest -v"""
 
 import json
+import re
 import unittest
+from pathlib import Path
 from unittest import mock
 
 import merge_order
@@ -200,6 +202,75 @@ class Fetch(unittest.TestCase):
         with mock.patch.object(merge_order, "gh", return_value=json.dumps(answer)):
             [p] = merge_order.fetch("pinniped-os/factory", "main")
         self.assertEqual(p.blocker(), "Waiting for checks to pass")
+
+
+WORKFLOWS = Path(__file__).resolve().parents[1] / "workflows"
+
+
+def top_level(text, key):
+    """Return the lines indented under a top-level `key:` of a workflow file."""
+    lines = text.splitlines()
+    for i, line in enumerate(lines):
+        if re.fullmatch(rf"{key}:\s*(#.*)?", line):
+            block = []
+            for follow in lines[i + 1:]:
+                if follow.strip() and not follow.startswith((" ", "#")):
+                    break
+                block.append(follow)
+            return block
+    return []
+
+
+def workflow_name(text):
+    match = re.search(r"^name:\s*(.+?)\s*$", text, re.MULTILINE)
+    return match.group(1).strip("\"'") if match else None
+
+
+class Triggers(unittest.TestCase):
+    """The ranker must re-run when any workflow that checks a pull request ends.
+
+    GitHub doesn't start workflows from check_suite events that Actions
+    created, so workflow_run is the only trigger; without it a pull request
+    whose last check isn't from Build images waits for the 15-minute cron.
+    """
+
+    def listed(self):
+        block = top_level((WORKFLOWS / "merge-order.yml").read_text(), "on")
+        start = next(i for i, line in enumerate(block) if re.fullmatch(r"  workflow_run:\s*", line))
+        found, in_list = [], False
+        for line in block[start + 1:]:
+            if re.match(r"  \S", line):
+                break
+            if re.fullmatch(r"\s+workflows:\s*", line):
+                in_list = True
+            elif in_list and (item := re.fullmatch(r"\s+-\s+(.+?)\s*", line)):
+                found.append(item.group(1).strip("\"'"))
+            elif in_list and line.strip():
+                break
+        return found
+
+    def test_every_pull_request_workflow_is_listed(self):
+        listed = self.listed()
+        self.assertIn("Build images", listed)
+        runs_on_pull_request = {}
+        for path in sorted(WORKFLOWS.glob("*.yml")):
+            text = path.read_text()
+            if any(re.fullmatch(r"  pull_request:\s*(#.*)?", line) for line in top_level(text, "on")):
+                runs_on_pull_request[path.name] = workflow_name(text)
+        self.assertIn("build.yml", runs_on_pull_request)
+        self.assertIn("arm32-spike.yml", runs_on_pull_request)
+        for filename, name in runs_on_pull_request.items():
+            with self.subTest(workflow=filename):
+                self.assertIn(
+                    name, listed,
+                    f"add {name!r} to workflow_run.workflows in merge-order.yml")
+
+    def test_listed_workflows_exist_and_not_merge_order_itself(self):
+        names = {workflow_name(p.read_text()) for p in WORKFLOWS.glob("*.yml")}
+        for name in self.listed():
+            with self.subTest(workflow=name):
+                self.assertIn(name, names)
+                self.assertNotEqual(name, "Merge order")
 
 
 if __name__ == "__main__":
