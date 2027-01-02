@@ -225,7 +225,7 @@ jobs:
       - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
         with:
           # cosign 2 writes the .sig tags that podman and bootc read.
-          cosign-release: v2.6.3
+          cosign-release: v2.6.6
 
       # factory#324: sign each architecture's image before any tag moves.
       # podman checks the signature of the image for its architecture, so a
