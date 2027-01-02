@@ -87,6 +87,9 @@ extra=(
     # The terminal and the browser import it, but Debian's packages don't
     # depend on it, and without it neither opens a window (factory#402).
     qml6-module-qt5compat-graphicaleffects
+    # Qt's SQLite driver, which Debian only suggests: the browser keeps its
+    # data in SQLite, and so does Qt's LocalStorage module.
+    libqt6sql6-sqlite
 )
 apt-get install -y --no-install-recommends "${lomiri[@]}" "${extra[@]}"
 

@@ -302,7 +302,7 @@ apps_probe() {
       WAYLAND_DISPLAY=lomiri-0 QT_QPA_PLATFORM=wayland timeout -k 5 20 "$app" >"/home/gate/$app.log" 2>&1
       rc=$?
       sed "s/^/app $app| /" "/home/gate/$app.log" | tail -n 40
-      if grep -qE 'is not installed|failed to load component|Type [A-Za-z]+ unavailable' "/home/gate/$app.log"; then
+      if grep -qE 'is not installed|failed to load component|Type [A-Za-z]+ unavailable|can not load requested driver' "/home/gate/$app.log"; then
         echo "app $app: didn't load"
       elif [ "$rc" != 124 ]; then
         echo "app $app: exited $rc"
