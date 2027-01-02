@@ -4,7 +4,7 @@
 #
 #   docker build -f spikes/baikal/Containerfile -t localhost/baikal-spike .
 #   docker run --rm -v "$PWD/out:/out" localhost/baikal-spike
-ARG BASE_IMAGE=docker.io/library/debian:forky
+ARG BASE_IMAGE=docker.io/library/debian:forky@sha256:d284dd278f6a1c62dccd4ec5f6a3fe6a4f332ffc73a9d9cc402886177026e754
 
 FROM ${BASE_IMAGE} AS build
 # The same build stage the image uses (debian/Containerfile, baikal-shell).
