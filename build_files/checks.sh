@@ -89,8 +89,11 @@ for path in /usr/bin/claude /usr/bin/claude-tester /usr/lib/node_modules/@anthro
 done
 
 # A few of the languages Android users run, as a sample of glibc-all-langpacks.
+# Listed once, not piped: grep -q leaves at the first match, and with pipefail a
+# `locale -a` still writing then failed the build, now and then.
+locales="$(locale -a)"
 for loc in de_DE.utf8 es_ES.utf8 ja_JP.utf8 pt_BR.utf8 zh_CN.utf8; do
-    locale -a | grep -qx "${loc}" || fail "locale ${loc} is missing"
+    grep -qx "${loc}" <<< "${locales}" || fail "locale ${loc} is missing"
 done
 
 if [[ "${IMAGE_NAME}" == harbor || "${IMAGE_NAME}" == hooded || "${IMAGE_NAME}" == ribbon \

@@ -1,0 +1,49 @@
+name: Merge queue cleanup
+
+# Cancels Build images runs of merge groups that left the queue. GitHub
+# deletes a group's branch when it drops or rebuilds the group, but lets its
+# builds run on, holding the runners the new groups need. See
+# docs/merge-queue.md and cancel_dropped in .github/scripts/merge_order.py.
+#
+# Not a job in merge-order.yml: packages calls that file, and GitHub refuses
+# to start a called workflow with a job that wants more than the caller
+# grants, which here is no `actions: write`.
+#
+# workflow_run runs with this repository's token, but only main's copy of
+# the script, and it reads nothing from the run that triggered it.
+
+on: # zizmor: ignore[dangerous-triggers] runs main's script only, no PR code
+  # Merge order starts whenever a pull request leaves the queue and whenever
+  # a new group is made, so this starts with it.
+  workflow_run:
+    workflows: [Merge order]
+    types: [requested]
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  cancel:
+    name: Cancel builds of dropped groups
+    # Not after a finished build (workflow_run) or a push: neither drops a
+    # group, and a skipped job needs no runner.
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      contains(fromJSON('["pull_request_target", "merge_group", "schedule"]'), github.event.workflow_run.event)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    # On the job, so that a run that skips it can't push a waiting one out.
+    concurrency:
+      group: merge-queue-cleanup
+      cancel-in-progress: false
+    permissions:
+      actions: write # cancel runs
+      contents: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: main
+          persist-credentials: false
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 .github/scripts/merge_order.py cancel-dropped

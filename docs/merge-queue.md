@@ -71,6 +71,19 @@ requests first come, first served, so the ranking lives in the
 
 packages calls the same workflow, so both repositories follow one policy.
 
+### Builds of dropped groups
+
+When a pull request leaves the queue, GitHub deletes the branches of its
+group and of the groups behind it and makes new ones, but the old groups'
+**Build images** runs carry on and hold the runners the new ones need. In
+factory the
+[Merge queue cleanup](../.github/workflows/merge-queue-cleanup.yml) workflow
+cancels them. It starts whenever Merge order starts for a pull request
+event, a new group or the schedule, and cancels an unfinished **Build
+images** run only when it's a `merge_group` run and GitHub says its
+`gh-readonly-queue/` branch doesn't exist. It's a workflow of its own
+because packages calls Merge order without the right to cancel runs.
+
 ## What the queue requires
 
 The `main` ruleset in each repository requires these checks, on pull
@@ -101,9 +114,10 @@ Both repositories use the same `main` ruleset:
 - Require the checks above, with "require branches to be up to date" off,
   since the queue tests on top of `main` itself.
 - Merge queue: squash, "only merge non-failing pull requests" (all green),
-  build up to 4 entries at once, merge 1 to 4 at a time, wait 1 minute to
-  gather a batch, and allow checks 2 hours, since a full image build can
-  take 90 minutes.
+  merge 1 to 4 at a time and wait 1 minute to gather a batch. In factory,
+  build 1 entry at a time and allow checks 240 minutes: a full image build
+  takes about 100 minutes with the runners to itself, and several at once
+  slow each other down until they all time out.
 - Repository admins may bypass.
 
 ## Actions policy

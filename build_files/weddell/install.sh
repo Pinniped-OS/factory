@@ -72,6 +72,11 @@ extra=(
     lomiri-camera-app
     lomiri-clock-app
     lomiri-docviewer-app
+    # The document viewer brings LibreOffice, with only its X11 backend, and
+    # Lomiri offers no X display, so it can't open a window (factory#372).
+    # On Wayland it picks its GTK backend by itself; it would try the X11 one
+    # before its Qt one. GTK is in the image already.
+    libreoffice-gtk3
     lomiri-filemanager-app
     lomiri-gallery-app
     lomiri-mediaplayer-app
@@ -108,6 +113,13 @@ if ! find /usr/lib -path '*/qt6/plugins/wayland-shell-integration/*xdg-shell*.so
     exit 1
 fi
 
+# LibreOffice's GTK backend, where LibreOffice looks for it (factory#372).
+if [[ ! -e /usr/lib/libreoffice/program/libvclplug_gtk3lo.so ]]; then
+    echo "LibreOffice has no GTK backend, so it can't open on Wayland" >&2
+    find /usr/lib/libreoffice/program -name 'libvclplug_*' >&2 || true
+    exit 1
+fi
+
 # NetworkManager, which Lomiri's network indicator talks to, has the wired
 # ports as well as Wi-Fi, so systemd-networkd stays off.
 rm -f /usr/lib/systemd/network/80-pinniped-wired.network
@@ -125,8 +137,10 @@ test -f /usr/share/wayland-sessions/lomiri.desktop
 
 # The wizard always offers en_US and en_CA; the others are a sample of the
 # languages Lomiri is translated into and Android users run.
+# Listed once, not piped, as in build_files/checks.sh.
+locales="$(locale -a)"
 for loc in en_US.utf8 en_CA.utf8 de_DE.utf8 es_ES.utf8 ja_JP.utf8 pt_BR.utf8 zh_CN.utf8; do
-    if ! locale -a | grep -qx "${loc}"; then
+    if ! grep -qx "${loc}" <<< "${locales}"; then
         echo "locale ${loc} is missing; the first-run wizard's language list would be short or empty" >&2
         exit 1
     fi
