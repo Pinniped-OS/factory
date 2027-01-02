@@ -88,9 +88,9 @@ Baikal, the watch image, is on Debian too and has no bootable image yet:
   the screen, and the menus have no suspend or shut down. wlmaker knows
   nothing of touch, so `build_files/enaliarctos/wlmaker/touch.patch` teaches
   it: a tap is a click, holding still a right click, and two fingers scroll.
-  The keyboard is Android's, from Selkie's button. They need a Selkie whose
-  compositor answers a commit that has no picture: without it, they freeze as
-  the scale is set.
+  The keyboard is Android's, from Selkie's button. They need Selkie
+  0.38.0 or newer: an older one doesn't answer a commit that has no picture
+  (droidc-dev/Selkie#425), and they freeze as the scale is set.
 - **adb and xdg-utils**, for `droidc adb` and for links opened from the
   terminal. The dev tools (git, gh, ripgrep, fd, jq, make, gcc, pkgconf,
   nodejs and npm, python3, openssh-clients) are not part of the overlay:
