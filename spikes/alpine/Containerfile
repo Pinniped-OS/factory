@@ -17,7 +17,7 @@ COPY keys /keys
 COPY build_files/signing.sh /signing.sh
 
 # --- bootc, built on musl ----------------------------------------------------
-FROM docker.io/library/alpine:edge AS bootc-build
+FROM docker.io/library/alpine:edge@sha256:2dea97a48e36f00d50cb2bb9dda99384da355affd1e2041e85dcf20321d9cc83 AS bootc-build
 
 ARG BOOTC_VERSION=v1.17.5
 
@@ -52,7 +52,7 @@ RUN git clone --depth 1 --branch "${DRACUT_VERSION}" https://github.com/dracut-n
     rm -rf /dracut
 
 # --- the image ---------------------------------------------------------------
-FROM docker.io/library/alpine:edge AS bootc
+FROM docker.io/library/alpine:edge@sha256:2dea97a48e36f00d50cb2bb9dda99384da355affd1e2041e85dcf20321d9cc83 AS bootc
 
 ARG IMAGE_VERSION=spike
 
